@@ -41,7 +41,7 @@ The following are **target capabilities**, not claims about an existing release.
 
 ## 🧩 Support matrix
 
-All rows describe intended support. Experimental entries must not be advertised as working until their integration tests pass.
+All rows describe intended support. Experimental entries must not be advertised as working until their integration tests pass. The measured status of every row, with its evidence, is in [docs/compatibility](docs/compatibility/README.md).
 
 | Workload / environment | Target | Notes | Reference |
 | --- | --- | --- | --- |
