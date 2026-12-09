@@ -442,9 +442,16 @@ def terminal_emulator() -> list[str]:
 
     if configured := os.environ.get("WRAITHDOCK_TERMINAL") or settings.load().terminal:
         return shlex.split(configured)
-    for name, flag in (("kgx", "--"), ("gnome-terminal", "--"), ("konsole", "-e"),
-                       ("xfce4-terminal", "-x"), ("foot", ""), ("kitty", ""), ("alacritty", "-e"),
-                       ("xterm", "-e")):  # fmt: skip
+    for name, flag in (
+        ("kgx", "--"),
+        ("gnome-terminal", "--"),
+        ("konsole", "-e"),
+        ("xfce4-terminal", "-x"),
+        ("foot", ""),
+        ("kitty", ""),
+        ("alacritty", "-e"),
+        ("xterm", "-e"),
+    ):
         if shutil.which(name):
             return [name, *([flag] if flag else [])]
     raise LookupError("no terminal emulator found; set WRAITHDOCK_TERMINAL")
@@ -459,10 +466,24 @@ def diagnose(reg: registry.Registry, node: registry.Node) -> int:
     )
     text = f"{node.name} is {node.state}\nlast seen: {seen}\nlast error: {node.last_error or '-'}"
     if shutil.which("zenity") and not sys.stdout.isatty():
-        retry = subprocess.run(
-            ["zenity", "--question", "--title", "WraithDock", "--text", text, "--ok-label", "Retry",
-             "--cancel-label", "Close"], check=False,
-        ).returncode == 0  # fmt: skip
+        retry = (
+            subprocess.run(
+                [
+                    "zenity",
+                    "--question",
+                    "--title",
+                    "WraithDock",
+                    "--text",
+                    text,
+                    "--ok-label",
+                    "Retry",
+                    "--cancel-label",
+                    "Close",
+                ],
+                check=False,
+            ).returncode
+            == 0
+        )
         if retry:
             node_state(reg, node, "reconnect")
             return probe(reg, node)

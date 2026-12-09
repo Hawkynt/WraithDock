@@ -457,11 +457,21 @@ def plan(
         steps.append(
             Step(
                 "pre-bind the creating client (TRUST-20)",
-                (sys.executable, "-m", "wraithdock.node.cli", "prebind", "--root", MNT,
-                 "--user", config.developer.name, "--reply", prebind_reply),
+                (
+                    sys.executable,
+                    "-m",
+                    "wraithdock.node.cli",
+                    "prebind",
+                    "--root",
+                    MNT,
+                    "--user",
+                    config.developer.name,
+                    "--reply",
+                    prebind_reply,
+                ),
                 stdin="prebind",
             )
-        )  # fmt: skip
+        )
     services = list(selection.services) + (["scx.service"] if t.scheduler != "eevdf" else [])
     if services:
         steps.append(Step("enable services", (*chroot, "systemctl", "enable", *services)))
@@ -493,8 +503,9 @@ def plan(
         steps.append(
             Step(
                 "first-boot installs",
-                file="var/lib/wraithdock/first-boot.json",
+                file="usr/share/wraithdock/first-boot.json",  # the user's installer reads it
                 content=json.dumps(selection.first_boot) + "\n",
+                mode=0o644,
             )
         )
     for name, content in loader_entries(config, ids, serial_console).items():
@@ -506,7 +517,7 @@ def plan(
             (*chroot, "bootctl", "install", "--esp-path=/boot", "--no-variables", "--graceful"),
         ),
         Step("clean the package cache", (*chroot, "pacman", "-Scc", "--noconfirm")),
-        Step("manifest", (*SELF, "manifest", MNT)),
+        Step("manifest", (*SELF, "manifest", MNT, "--workloads", ",".join(config.workloads))),
         Step(  # pacstrap -K leaves gpg-agent/dirmngr holding the target's keyring open
             "stop the keyring agents",
             ("gpgconf", "--homedir", f"{MNT}/etc/pacman.d/gnupg", "--kill", "all"),
@@ -625,7 +636,9 @@ def run(
 # -- manifest and assets -------------------------------------------------------------------------
 
 
-def manifest(root: Path, selection: Selection | None = None) -> dict[str, object]:
+def manifest(
+    root: Path, selection: Selection | None = None, selected: tuple[str, ...] = ()
+) -> dict[str, object]:
     """Packages, versions and sources on the stick (IMG-16); no secrets are in scope here."""
     listing = subprocess.run(
         ["pacman", "--root", str(root), "-Q"], capture_output=True, text=True, check=True
@@ -638,6 +651,7 @@ def manifest(root: Path, selection: Selection | None = None) -> dict[str, object
         "packages": packages,
         "assets": assets,
         "workloads": dict(selection.packages) if selection else {},
+        "selected_workloads": list(selected),
     }
 
 

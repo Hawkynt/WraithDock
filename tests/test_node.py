@@ -294,3 +294,60 @@ def test_prebinding_at_creation_registers_a_bound_node(
     assert bound.bound and bound.addresses == [f"{node.node()['hostname']}.local"]
     assert bound.id == node.node()["id"] and "ssh-ed25519" in bound.host_key
     assert len(trust.bindings(node)) == 1 and not reply.exists()
+
+
+class FakeRun:
+    """Records argv; answers npm/pacman queries from a script (clocks and inputs only, PRD-10)."""
+
+    def __init__(self, answers: dict[str, list[str]]) -> None:
+        self.answers, self.calls = answers, []  # type: ignore[var-annotated]
+
+    def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
+        self.calls.append(argv)
+        key = " ".join(argv[:2])
+        out = self.answers.get(key, [""])
+        text = out.pop(0) if len(out) > 1 else out[0]
+        return subprocess.CompletedProcess(argv, 0, text, "")
+
+
+def test_first_boot_installs_once_and_agents_report_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wraithdock.node import updates
+
+    monkeypatch.setattr(updates, "log", lambda message, run=None: None)
+    manifest = tmp_path / "first-boot.json"
+    manifest.write_text('{"npm": ["@openai/codex"]}')
+    run = FakeRun(
+        {
+            "npm ls": [
+                '{"dependencies": {"@openai/codex": {"version": "1.0"}}}',
+                '{"dependencies": {"@openai/codex": {"version": "1.2"}}}',
+            ]
+        }
+    )
+    assert updates.first_boot(tmp_path, manifest, run) == 0
+    assert run.calls[0][:3] == ["npm", "install", "-g"] and "@openai/codex" in run.calls[0]
+    assert updates.first_boot(tmp_path, manifest, run) == 0 and len(run.calls) == 1  # once only
+    assert updates.agents(tmp_path, manifest, run) == [("@openai/codex", "1.0", "1.2")]
+    assert "@openai/codex@latest" in run.calls[2]
+
+
+def test_system_update_warns_about_kernel_xpra_and_systemd() -> None:
+    from wraithdock.node import updates
+
+    assert updates.watched(["linux", "vim", "xpra", "systemd-libs", "systemd"]) == [
+        "linux",
+        "xpra",
+        "systemd",
+    ]
+
+
+def test_workload_changes_are_recorded_in_the_manifest(tmp_path: Path) -> None:
+    from wraithdock.node import updates
+
+    path = tmp_path / "manifest.json"
+    path.write_text('{"schema": 1, "selected_workloads": ["core"]}')
+    updates.record("add", ["python", "rust"], path)
+    updates.record("remove", ["rust"], path)
+    assert json.loads(path.read_text())["selected_workloads"] == ["core", "python"]

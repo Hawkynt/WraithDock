@@ -22,7 +22,7 @@ from pathlib import Path
 
 from wraithdock import __version__
 from wraithdock.common.records import RecordError, parse
-from wraithdock.node import discovery, sessions, state, trust
+from wraithdock.node import discovery, sessions, state, trust, updates
 
 SOCKET = "/run/wraithdock-sign.sock"
 RUNTIME = Path("/run/wraithdock")
@@ -147,11 +147,7 @@ def init(root: Path, user: str, hostname: str) -> None:
         pam.write_text("".join(lines[:at]) + trust.PAM_LINES + "".join(lines[at:]))
     units = files("wraithdock.node") / "units"
     for unit in units.iterdir():
-        scope = (
-            "user"
-            if unit.name.startswith("wraithdock-display") or unit.name.startswith("wraithdock-tmux")
-            else "system"
-        )
+        scope = "user" if unit.name.startswith(USER_UNITS) else "system"
         dest = root / f"etc/systemd/{scope}" / unit.name
         dest.parent.mkdir(parents=True, exist_ok=True)
         state.write(dest, unit.read_text(), 0o644)
@@ -168,12 +164,20 @@ def init(root: Path, user: str, hostname: str) -> None:
         check=False,
         capture_output=True,
     )
+    subprocess.run(
+        ["systemctl", f"--root={root}", "--global", "enable", "wraithdock-first-boot.service"],
+        check=False,
+        capture_output=True,
+    )
     linger = root / "var/lib/systemd/linger"
     linger.mkdir(parents=True, exist_ok=True)
     (linger / user).touch()
 
 
 # -- commands ------------------------------------------------------------------------------------
+
+
+USER_UNITS = ("wraithdock-display", "wraithdock-tmux", "wraithdock-first-boot")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -202,9 +206,42 @@ def parser() -> argparse.ArgumentParser:
     pb.add_argument("--root", type=Path, required=True)
     pb.add_argument("--user", required=True)
     pb.add_argument("--reply", type=Path, required=True)
+    up = sub.add_parser("update", help="agents, the system, or both (PRD-08)")
+    what = up.add_mutually_exclusive_group()
+    what.add_argument("--agents", dest="what", action="store_const", const="agents")
+    what.add_argument("--system", dest="what", action="store_const", const="system")
+    what.add_argument("--all", dest="what", action="store_const", const="all")
+    sub.add_parser("first-boot", help=argparse.SUPPRESS)
+    wl = sub.add_parser("workloads", help="add or remove workloads on this node (PROF-15)")
+    wl.add_argument("action", choices=["add", "remove", "list"])
+    wl.add_argument("names", nargs="*")
     rpc = sub.add_parser("rpc", help="one JSON request on stdin, one reply on stdout")
     rpc.add_argument("op", nargs="?", default="")
     return p
+
+
+def update(what: str) -> int:
+    """`wraithdock update <node>` runs this in an interactive `sudo` (PROF-10): the system half
+    as root, the agents half as the user who ran sudo."""
+    code = 0
+    if what in ("agents", "all"):
+        user = os.environ.get("SUDO_USER", "")
+        if os.geteuid() == 0 and user:
+            code = subprocess.run(
+                ["runuser", "-u", user, "--", "wraithdock-node", "update", "--agents"], check=False
+            ).returncode
+        else:
+            for tool, old, new in updates.agents(Path.home()):
+                print(f"{tool:32} {old:>12} -> {new}")
+    if what in ("system", "all") and code == 0:
+        if os.geteuid() != 0:
+            print(
+                "the system update needs root: sudo wraithdock-node update --system",
+                file=sys.stderr,
+            )
+            return 4
+        code = updates.system(updates.ask)
+    return code
 
 
 def prebind(root: Path, user: str, request: bytes, reply_path: Path) -> None:
@@ -292,6 +329,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _out(_ask_helper({"op": op, "client_id": args.client_id}))
         case "sign-helper":
             return sign_helper(st)
+        case "update":
+            return update(args.what or "all")
+        case "first-boot":
+            return updates.first_boot(Path.home())
+        case "workloads":
+            if args.action == "list":
+                from wraithdock.stick import workloads
+
+                for w in workloads.catalog().values():
+                    print(f"{w.id:14} {w.description}")
+                return 0
+            if os.geteuid() != 0:
+                print(
+                    "changing workloads needs root: sudo wraithdock-node workloads …",
+                    file=sys.stderr,
+                )
+                return 4
+            return updates.workloads_change(args.action, args.names)
         case "prebind":
             prebind(args.root, args.user, sys.stdin.buffer.read(LIMIT + 1), args.reply)
         case "rpc":

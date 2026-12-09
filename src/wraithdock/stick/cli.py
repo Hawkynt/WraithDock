@@ -83,6 +83,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("root", type=Path)
     m = sub.add_parser("manifest", help=argparse.SUPPRESS)
     m.add_argument("root", type=Path)
+    m.add_argument("--workloads", default="")
     return p
 
 
@@ -248,5 +249,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.command == "manifest":
         path = args.root / "var/lib/wraithdock/manifest.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(build.manifest(args.root), indent=2) + "\n")
+        selected = tuple(w for w in args.workloads.split(",") if w)
+        path.write_text(json.dumps(build.manifest(args.root, None, selected), indent=2) + "\n")
     return 0

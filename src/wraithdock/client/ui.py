@@ -99,33 +99,63 @@ def _node(name: str, state: str, hw: tuple[str, int, str], seen: str, **kw: Any)
         "last_seen": seen,
         "cert_expiry": kw.get("cert", "2026-12-10T09:30:00"),
         "addresses": [kw.get("ip", "192.168.1.20")],
-        "inventory": {"os": {"NAME": "Arch Linux"}, "cpu_model": cpu, "memory_kib": ram_gib * GIB,
-                      "gpu": gpu},
+        "inventory": {
+            "os": {"NAME": "Arch Linux"},
+            "cpu_model": cpu,
+            "memory_kib": ram_gib * GIB,
+            "gpu": gpu,
+        },
         "favourites": kw.get("favourites", []),
-    }  # fmt: skip
+    }
 
 
 def _app(desktop_id: str, name: str, categories: str, terminal: bool = False) -> Row:
-    return {"id": desktop_id, "name": name, "categories": categories,
-            "terminal": "true" if terminal else "false"}  # fmt: skip
+    return {
+        "id": desktop_id,
+        "name": name,
+        "categories": categories,
+        "terminal": "true" if terminal else "false",
+    }
 
 
 class DemoBackend(Backend):
     """Fixed, plausible data for the screenshot scenarios (DESK-17): no clock, no network."""
 
     NODES = [
-        _node("forge", "online", ("AMD Ryzen 9 7950X (32)", 64, "Radeon RX 7900 XT"),
-              "2026-12-09 14:02", favourites=[{"id": "code", "name": "Code"}]),
-        _node("build-box", "offline", ("Intel Core i7-12700 (20)", 32, "llvmpipe"),
-              "2026-12-08 22:17", ip="192.168.1.31", error="No route to host"),
-        _node("travel", "auth-failed", ("Intel Core Ultra 7 155H (22)", 16, "Intel Arc"),
-              "2026-12-01 08:45", ip="10.0.0.12", cert="2026-12-02T08:45:00",
-              error="certificate expired; renewal refused: binding revoked"),
-    ]  # fmt: skip
+        _node(
+            "forge",
+            "online",
+            ("AMD Ryzen 9 7950X (32)", 64, "Radeon RX 7900 XT"),
+            "2026-12-09 14:02",
+            favourites=[{"id": "code", "name": "Code"}],
+        ),
+        _node(
+            "build-box",
+            "offline",
+            ("Intel Core i7-12700 (20)", 32, "llvmpipe"),
+            "2026-12-08 22:17",
+            ip="192.168.1.31",
+            error="No route to host",
+        ),
+        _node(
+            "travel",
+            "auth-failed",
+            ("Intel Core Ultra 7 155H (22)", 16, "Intel Arc"),
+            "2026-12-01 08:45",
+            ip="10.0.0.12",
+            cert="2026-12-02T08:45:00",
+            error="certificate expired; renewal refused: binding revoked",
+        ),
+    ]
     DISCOVERED = [
-        {"name": "wd-hawk-test", "address": "192.168.1.44", "port": 22,
-         "id": "5f3c2a1e-8d4b-4f6a-9c7e-2b1d0a9f8e7d", "txt": {"enroll": "open", "v": "1"}},
-    ]  # fmt: skip
+        {
+            "name": "wd-hawk-test",
+            "address": "192.168.1.44",
+            "port": 22,
+            "id": "5f3c2a1e-8d4b-4f6a-9c7e-2b1d0a9f8e7d",
+            "txt": {"enroll": "open", "v": "1"},
+        },
+    ]
     APPS = [
         _app("code.desktop", "Code - OSS", "Development"),
         _app("org.gnome.Nautilus.desktop", "Files", "System"),
@@ -182,8 +212,13 @@ def _gtk() -> Any:
 
 
 GREY = "#757575"
-BADGE = {"online": "#2e7d32", "probing": "#1565c0", "offline": GREY, "unknown": GREY,
-         "disconnected": GREY}  # fmt: skip
+BADGE = {
+    "online": "#2e7d32",
+    "probing": "#1565c0",
+    "offline": GREY,
+    "unknown": GREY,
+    "disconnected": GREY,
+}
 BIND_ERRORS = {
     3: "node unreachable",
     4: "code wrong, expired or throttled",
@@ -277,9 +312,13 @@ class Manager:
         return lb
 
     def row(
-        self, lb: Any, title: str, subtitle: str, badge: str = "",
+        self,
+        lb: Any,
+        title: str,
+        subtitle: str,
+        badge: str = "",
         buttons: Sequence[tuple[str, Action]] = (),
-    ) -> Any:  # fmt: skip
+    ) -> Any:
         gtk = self.Gtk
         line = gtk.Box(spacing=12, margin=10)
         text = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=2)
