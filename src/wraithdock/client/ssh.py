@@ -119,20 +119,24 @@ def fingerprint(key_b64: str) -> str:
 def scan(host: str, port: int, attempts: int = 3, pause: float = 1.0) -> str:
     """The node's Ed25519 host key as seen on the network (compared, never trusted by itself).
     A few tries: opening the pairing window reloads sshd, which stops listening for a moment."""
+    why = ""
     for attempt in range(attempts):
-        out = subprocess.run(
+        done = subprocess.run(
             ["ssh-keyscan", "-T", "5", "-p", str(port), "-t", "ed25519", host],
             capture_output=True,
             text=True,
             check=False,
-        ).stdout
-        for line in out.splitlines():
+        )
+        for line in done.stdout.splitlines():
             parts = line.split()
             if len(parts) >= 3 and parts[1] == "ssh-ed25519":
                 return parts[2]
+        lines = [x for x in done.stderr.splitlines() if x.strip() and not x.startswith("#")]
+        why = lines[-1].strip() if lines else why
         if attempt + 1 < attempts:
             time.sleep(pause)
-    raise ConnectionError("unreachable", f"no Ed25519 host key from {host}:{port}")
+    reason = f" ({why})" if why else ""
+    raise ConnectionError("unreachable", f"no Ed25519 host key from {host}:{port}{reason}")
 
 
 def keygen(path: Path, comment: str) -> str:

@@ -153,8 +153,9 @@ class Lab:
         return self.user(self.node, "tmux", "capture-pane", "-p", "-S", "-", "-t", "wd")
 
     def resolve(self, host: str) -> str:
-        """The address `host` resolves to on the client, via nss-mdns; empty if it does not."""
-        entry = docker("exec", self.client, "getent", "ahostsv4", host, check=False)
+        """The address `host` resolves to on the client, via nss-mdns; empty if it does not.
+        Asked the way ssh asks (either family, as the user), so "resolves" means ssh can."""
+        entry = self.user(self.client, "getent", "ahosts", host, check=False)
         return entry.split()[0] if entry else ""
 
     def diagnose(self) -> str:
@@ -164,6 +165,8 @@ class Lab:
             (self.client, ["ip", "-br", "addr"]),
             (self.node, ["ip", "-br", "addr"]),
             (self.client, ["getent", "ahostsv4", f"{self.node_host}.local"]),
+            (self.client, ["runuser", "-u", "dev", "--", "getent", "ahosts",
+                           f"{self.node_host}.local"]),  # fmt: skip
             (self.client, ["avahi-resolve-host-name", "-4", f"{self.node_host}.local"]),
             (self.client, ["journalctl", "-u", "avahi-daemon", "-n", "40", "--no-pager"]),
             (self.node, ["journalctl", "-u", "avahi-daemon", "-n", "40", "--no-pager"]),

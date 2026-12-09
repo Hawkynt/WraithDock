@@ -136,5 +136,18 @@ def test_the_key_scan_rides_out_an_sshd_reload(monkeypatch: pytest.MonkeyPatch) 
     from unittest import mock
 
     answers = iter(["", f"node ssh-ed25519 {KEY}\n"])
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: mock.Mock(stdout=next(answers)))
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **k: mock.Mock(stdout=next(answers), stderr="")
+    )
     assert ssh.scan("192.0.2.7", 22, pause=0) == KEY
+
+
+def test_a_failed_key_scan_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The node's name not resolving and sshd not answering need different fixes."""
+    import subprocess
+    from unittest import mock
+
+    err = "# wd-node.local:22 SSH-2.0\nwd-node.local: Name or service not known\n"
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: mock.Mock(stdout="", stderr=err))
+    with pytest.raises(ConnectionError, match="Name or service not known"):
+        ssh.scan("wd-node.local", 22, attempts=2, pause=0)

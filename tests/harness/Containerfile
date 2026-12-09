@@ -1,5 +1,7 @@
 # One Arch guest for both lab roles (PRD-10 TEST-01, PRD-01 SPK-01..03): systemd as PID 1, OpenSSH,
 # Avahi with nss-mdns, tmux, and Xpra on its default Xdummy server; Xvfb is the client's display.
+# systemd-resolved is masked: a second mDNS stack beside Avahi on port 5353 makes names resolve
+# only some of the time (Avahi says as much at start), and nothing in the lab needs it.
 # Built from the repository root: the fixtures and WraithDock itself come along.
 #
 # Every package comes from one dated Arch Linux Archive snapshot, which pins Xpra and its whole
@@ -17,7 +19,8 @@ RUN echo "Server=https://archive.archlinux.org/repos/${ARCHIVE_DATE}/\$repo/os/\
  && sed -i 's/^rlimit-/#rlimit-/' /etc/avahi/avahi-daemon.conf \
  && useradd -m -u 1000 dev \
  && mkdir -p /var/lib/systemd/linger && touch /var/lib/systemd/linger/dev \
- && systemctl enable sshd avahi-daemon
+ && systemctl enable sshd avahi-daemon \
+ && systemctl mask systemd-resolved
 COPY tests/harness/units/ /etc/systemd/user/
 COPY tests/harness/ssh_config /etc/ssh/ssh_config.d/50-lab.conf
 COPY tests/harness/tmux.conf /etc/tmux.conf
