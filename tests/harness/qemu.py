@@ -113,6 +113,9 @@ class Machine:
         m = self.expect(rf"\nB{marker}\r?\n(.*?)\r?\nE{marker}", timeout)
         return m[1].replace("\r", "")
 
+    def sudo(self, command: str) -> str:
+        return self.run(f"printf '%s\\n' '{PASSWORD}' | sudo -S -p '' {command}")
+
     def poweroff(self) -> None:
         self.send("sudo -S systemctl poweroff\n")
         self.expect("assword", 30)

@@ -40,7 +40,9 @@ def test_boots_unlocks_persists_and_leaves_other_disks_alone(stick: Builder) -> 
     try:
         first.unlock_and_login("wd-e2e")
         assert first.run("hostname") == "wd-e2e"
-        node = first.run("grep node_id /etc/wraithdock/node.toml")
+        node = first.sudo("cat /var/lib/wraithdock/node.json")
+        assert '"hostname": "wd-e2e"' in node
+        assert "Permission denied" in first.run("cat /var/lib/wraithdock/node.json 2>&1")
         assert first.run("findmnt -no FSTYPE /") == "btrfs"
         assert "crypt" in first.run("lsblk -no TYPE | sort -u")
         assert first.run("cat /sys/block/zram0/disksize") == str(1024 * 2**20)  # 2 GiB * 0.5
@@ -56,7 +58,7 @@ def test_boots_unlocks_persists_and_leaves_other_disks_alone(stick: Builder) -> 
     try:
         second.unlock_and_login("wd-e2e")
         assert second.run("cat ~/mark") == "persisted"
-        assert second.run("grep node_id /etc/wraithdock/node.toml") == node
+        assert second.sudo("cat /var/lib/wraithdock/node.json") == node
         assert second.run("cat /sys/block/zram0/disksize") == str(2048 * 2**20)
         second.poweroff()
     finally:
@@ -65,5 +67,7 @@ def test_boots_unlocks_persists_and_leaves_other_disks_alone(stick: Builder) -> 
 
 def test_no_plaintext_identity_on_the_image(stick: Builder) -> None:
     """The node record lives only inside LUKS (IMG-18, 22): the raw image must not contain it."""
-    hits = stick.sh("grep -c --binary-files=text 'node_id = ' /work/stick.img || true")
+    hits = stick.sh(
+        """grep -c --binary-files=text '"hostname": "wd-e2e"' /work/stick.img || true"""
+    )
     assert hits.strip() == "0"

@@ -17,6 +17,7 @@ import sys
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 from wraithdock.stick.model import StickConfig
@@ -201,10 +202,14 @@ def system_files(config: StickConfig, ids: Ids, target: Target) -> dict[str, str
         "etc/locale.gen": f"{config.locale} UTF-8\n",
         "etc/locale.conf": f"LANG={config.locale}\n",
         "etc/vconsole.conf": f"KEYMAP={config.keymap}\n",
-        "etc/wraithdock/node.toml": (
-            f'schema = 1\nnode_id = "{ids.node}"\nhostname = "{config.hostname}"\n'
-            f'boot_disk = "{ids.disk}"\nboot_serial = "{target.serial}"\n'
-        ),
+        "var/lib/wraithdock/node.json": json.dumps(
+            {"schema": 1, "id": ids.node, "hostname": config.hostname, "created": created()}
+        )
+        + "\n",
+        "var/lib/wraithdock/boot-device": json.dumps(
+            {"schema": 1, "disk": ids.disk, "serial": target.serial}
+        )
+        + "\n",
         "etc/systemd/journald.conf.d/50-wraithdock.conf": "[Journal]\nSystemMaxUse=200M\n",
         "etc/udev/rules.d/60-wraithdock-disks.rules": (
             "# Only the boot stick is used: other disks are never auto-mounted (IMG-09).\n"
@@ -217,6 +222,10 @@ def system_files(config: StickConfig, ids: Ids, target: Target) -> dict[str, str
         "etc/pacman.d/hooks/90-wraithdock-previous-kernel.hook": PREVIOUS_KERNEL_HOOK,
         "usr/local/lib/wraithdock/keep-previous-kernel.sh": KEEP_PREVIOUS_KERNEL,
     }
+
+
+def created() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def pacman_conf(archive_date: str) -> str:
@@ -416,6 +425,17 @@ def plan(
     steps += [
         Step("SSH host keys", (*chroot, "ssh-keygen", "-A")),
         Step(
+            "node state is root-only (NODE-01)",
+            (
+                "install",
+                "-d",
+                "-m",
+                "0700",
+                f"{MNT}/var/lib/wraithdock",
+                f"{MNT}/var/lib/wraithdock/ca",
+            ),
+        ),
+        Step(
             "node user CA",
             (
                 "ssh-keygen",
@@ -427,7 +447,7 @@ def plan(
                 "-C",
                 f"wraithdock user CA {config.hostname}",
                 "-f",
-                f"{MNT}/etc/wraithdock/user_ca",
+                f"{MNT}/var/lib/wraithdock/ca/user_ca",
             ),
         ),
         Step(
@@ -442,7 +462,7 @@ def plan(
                 "-C",
                 f"wraithdock signing {config.hostname}",
                 "-f",
-                f"{MNT}/etc/wraithdock/signing_key",
+                f"{MNT}/var/lib/wraithdock/ca/signing_key",
             ),
         ),
     ]
@@ -477,7 +497,7 @@ def plan(
         steps.append(
             Step(
                 "first-boot installs",
-                file="etc/wraithdock/first-boot.json",
+                file="var/lib/wraithdock/first-boot.json",
                 content=json.dumps(selection.first_boot) + "\n",
             )
         )
@@ -608,7 +628,7 @@ def manifest(root: Path, selection: Selection | None = None) -> dict[str, object
         ["pacman", "--root", str(root), "-Q"], capture_output=True, text=True, check=True
     ).stdout
     packages = dict(line.split(" ", 1) for line in listing.splitlines() if " " in line)
-    assets_file = root / "etc/wraithdock/assets.json"
+    assets_file = root / "var/lib/wraithdock/assets.json"
     assets = json.loads(assets_file.read_text()) if assets_file.exists() else {}
     return {
         "schema": 1,

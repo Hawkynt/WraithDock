@@ -93,7 +93,7 @@ def install(repo: str, pattern: str, name: str, root: Path, source: str = "") ->
     link.unlink(missing_ok=True)
     link.symlink_to("/" + str(exe.relative_to(root)))
     record["entry"] = link.readlink().as_posix()
-    registry = root / "etc/wraithdock/assets.json"
+    registry = root / "var/lib/wraithdock/assets.json"
     known = json.loads(registry.read_text()) if registry.exists() else {}
     registry.write_text(json.dumps(known | {name: record}, indent=2) + "\n")
     return record
