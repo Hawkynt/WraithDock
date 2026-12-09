@@ -142,6 +142,19 @@ every branch push.
 | --- | --- |
 | ![Sessions on a node: tmux terminals, Xpra displays and background jobs with hide, reattach and stop](docs/screenshots/sessions.png) | ![Settings: discovery, reconnect policy, launchers, certificate display, preview cache, updates and terminal](docs/screenshots/settings.png) |
 
+The stick wizard (`wraithdock-stick`), from drive selection to the summary that wants the
+drive's serial typed before it erases anything:
+
+| Target stick | Security |
+| --- | --- |
+| ![Choosing the target: removable drives offered, the system disk listed with the reason it is refused](docs/screenshots/wizard-target.png) | ![The full-disk-encryption passphrase with strength check, diceware generator and root policy](docs/screenshots/wizard-security.png) |
+
+| Workloads | Tuning |
+| --- | --- |
+| ![Workloads and individual packages, with the installed size checked against the stick](docs/screenshots/wizard-workloads.png) | ![Tuning presets and the swap, /tmp, CPU scheduler and kernel choices](docs/screenshots/wizard-tuning.png) |
+
+![The summary before creation: everything chosen, secrets masked, and the serial confirmation](docs/screenshots/wizard-summary.png)
+
 Still to come, with the Relay (PRD-07) and the node console: the disconnected window, the
 reconciliation after a reconnect, and the node console with a synthetic QR code.
 

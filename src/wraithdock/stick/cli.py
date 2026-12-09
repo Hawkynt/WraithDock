@@ -42,7 +42,10 @@ def suggest_hostname() -> str:
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="wraithdock-stick", description=__doc__.split("\n")[0])
     p.add_argument("--version", action="version", version=f"wraithdock-stick {__version__}")
-    sub = p.add_subparsers(dest="command", required=True)
+    sub = p.add_subparsers(dest="command")
+    w = sub.add_parser("wizard", help="the GTK wizard (also what no command opens)")
+    w.add_argument("--profile", type=Path)
+    w.add_argument("--screenshot-demo", metavar="PAGE:FILE.png")
     sub.add_parser("workloads", help="list the workload catalog")
     d = sub.add_parser("devices", help="list target sticks and why any are refused")
     d.add_argument("--allow-fixed", action="store_true")
@@ -190,6 +193,14 @@ def install_self(root: Path) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    if args.command in (None, "wizard"):
+        from wraithdock.stick import wizard
+
+        extra = [] if args.command is None else [
+            *(["--profile", str(args.profile)] if args.profile else []),
+            *(["--screenshot-demo", args.screenshot_demo] if args.screenshot_demo else []),
+        ]  # fmt: skip
+        return wizard.main(extra)
     if args.command == "workloads":
         for w in workloads.catalog().values():
             print(f"{w.id:12} {w.name:22} {len(w.packages):3} packages  {w.description}")

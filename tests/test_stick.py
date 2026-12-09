@@ -319,3 +319,13 @@ def test_unpack_rejects_traversal_and_finds_entry(tmp_path: Path) -> None:
         t.addfile(info, io.BytesIO(data))
     assets.unpack(good, tmp_path / "opt")
     assert assets.entry_point(tmp_path / "opt", "pbc") == tmp_path / "opt/pbc/pbc"
+
+
+def test_wizard_demo_host_offers_only_the_removable_drives() -> None:
+    from wraithdock.stick import wizard
+
+    found = wizard.DemoHost().devices()
+    usable = [d.path for d in found if not d.refusals]
+    assert usable == ["/dev/sda", "/dev/sdb"]  # the NVMe system disk stays refused
+    assert model.validate(wizard.DEMO) == []
+    assert cli.parser().parse_args([]).command is None  # no command opens the wizard

@@ -52,6 +52,10 @@ jobs:
             PYTHONPATH=src xvfb-run -a -s "-screen 0 1280x800x24" \
               python3 -m wraithdock.client.ui --screenshot-demo="$scenario:docs/screenshots/$scenario.png"
           done
+          for page in target security workloads tuning summary; do
+            PYTHONPATH=src xvfb-run -a -s "-screen 0 1280x800x24" \
+              python3 -m wraithdock.stick.wizard --screenshot-demo="$page:docs/screenshots/wizard-$page.png"
+          done
       - uses: Hawkynt/RepositoryTemplate/commit-generated-file@v1
         with:
           file: docs/screenshots/*.png
