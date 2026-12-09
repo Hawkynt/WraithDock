@@ -142,6 +142,11 @@ every branch push.
 | --- | --- |
 | ![Sessions on a node: tmux terminals, Xpra displays and background jobs with hide, reattach and stop](docs/screenshots/sessions.png) | ![Settings: discovery, reconnect policy, launchers, certificate display, preview cache, updates and terminal](docs/screenshots/settings.png) |
 
+The other end of a binding is the node's own console, where `sudo wraithdock-node pair` shows the
+host-key fingerprint, the one-time code and the same as a QR code (synthetic values here):
+
+![The node console while pairing: host-key fingerprint, one-time code and QR code](docs/screenshots/console.png)
+
 The stick wizard (`wraithdock-stick`), from drive selection to the summary that wants the
 drive's serial typed before it erases anything:
 
@@ -157,8 +162,8 @@ drive's serial typed before it erases anything:
 | --- | --- |
 | ![Locale, keymap and timezone, and Wi-Fi networks with their keys imported from this machine](docs/screenshots/wizard-locale.png) | ![The summary before creation: everything chosen, secrets masked, and the serial confirmation](docs/screenshots/wizard-summary.png) |
 
-Still to come, with the Relay (PRD-07) and the node console: the disconnected window, the
-reconciliation after a reconnect, and the node console with a synthetic QR code.
+Still to come, with the Relay (PRD-07): the disconnected window and the reconciliation after a
+reconnect.
 
 No screenshot-only fake UI, live credentials or network dependencies in the deterministic screenshot suite. A local launcher error is tested but does not require a separate image if it is only a trivial message box.
 

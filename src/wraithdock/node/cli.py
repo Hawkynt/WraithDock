@@ -22,7 +22,7 @@ from pathlib import Path
 
 from wraithdock import __version__
 from wraithdock.common.records import RecordError, parse
-from wraithdock.node import discovery, sessions, state, trust, updates
+from wraithdock.node import discovery, sessions, state, trust, unlock, updates
 
 SOCKET = "/run/wraithdock-sign.sock"
 RUNTIME = Path("/run/wraithdock")
@@ -206,6 +206,8 @@ def parser() -> argparse.ArgumentParser:
     pb.add_argument("--root", type=Path, required=True)
     pb.add_argument("--user", required=True)
     pb.add_argument("--reply", type=Path, required=True)
+    us = sub.add_parser("unlock-setup", help=argparse.SUPPRESS)  # the stick build's IMG-32 step
+    us.add_argument("--root", type=Path, required=True)
     up = sub.add_parser("update", help="agents, the system, or both (PRD-08)")
     what = up.add_mutually_exclusive_group()
     what.add_argument("--agents", dest="what", action="store_const", const="agents")
@@ -255,6 +257,8 @@ def prebind(root: Path, user: str, request: bytes, reply_path: Path) -> None:
         "client_id": body["client_id"],
         "hostname": st.node()["hostname"],
     }
+    if unlock.enabled(root):  # IMG-32: the pre-bound client may also unlock the initramfs
+        answer["unlock_host_key"] = unlock.authorize(root, str(body["login_pubkey"]))
     reply_path.write_text(json.dumps(answer))
     owner = reply_path.parent.stat()
     os.chown(reply_path, owner.st_uid, owner.st_gid)
@@ -374,6 +378,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return updates.workloads_change(args.action, args.names)
         case "prebind":
             prebind(args.root, args.user, sys.stdin.buffer.read(LIMIT + 1), args.reply)
+        case "unlock-setup":
+            unlock.setup(args.root)
         case "rpc":
             body = parse(sys.stdin.buffer.read(LIMIT + 1), LIMIT) if not args.op else {}
             op = args.op or str(body.get("op", ""))
@@ -401,6 +407,14 @@ def sign_helper(st: state.State) -> int:
     return 0
 
 
+def pair_screen(hostname: str, minutes: int, fingerprint: str, code: str, uri: str) -> str:
+    """What `pair` shows on the VT; also the node-console screenshot (DESK-18)."""
+    return (
+        f"\nPairing {hostname} for {minutes} min\n  host key  {fingerprint}\n"
+        f"  code      {code[:4]}-{code[4:8]}-{code[8:]}\n\n" + trust.qr(uri)
+    )
+
+
 def pair(st: state.State, minutes: int) -> int:
     if os.geteuid() != 0:
         print("pairing needs root: sudo wraithdock-node pair", file=sys.stderr)
@@ -415,11 +429,7 @@ def pair(st: state.State, minutes: int) -> int:
     uri = trust.pair_uri(str(node["id"]), str(node["hostname"]), _port(), host_key, w.token)
     try:
         # The console is the only place the code appears (TRUST-09).
-        print(
-            f"\nPairing {node['hostname']} for {minutes} min\n  host key  {host_fingerprint()}\n"
-            f"  code      {w.code[:4]}-{w.code[4:8]}-{w.code[8:]}\n"
-        )
-        print(trust.qr(uri))
+        print(pair_screen(str(node["hostname"]), minutes, host_fingerprint(), w.code, uri))
         while trust.window_open(RUNTIME) and not json.loads(
             trust.window_path(RUNTIME).read_text()
         ).get("consumed"):

@@ -626,7 +626,35 @@ def tray(backend: Backend) -> int:
 
 # -- screenshots (DESK-17, 18) -------------------------------------------------------------------
 
-SCENARIOS = ("manager", "binding", "catalog", "sessions", "settings")
+SCENARIOS = ("manager", "binding", "console", "catalog", "sessions", "settings")
+
+
+def console_window() -> Any:
+    """The node's VT while pairing, from the node's own screen code with synthetic values: a
+    made-up host key and code, and a QR that points at nothing (DESK-18 "node console")."""
+    from wraithdock.node import cli as node_cli
+    from wraithdock.node import trust
+
+    gtk = _gtk()
+    key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyForTheScreenshotOnly0000000000 x"
+    uri = trust.pair_uri("0b6f3c2e-demo", "wd-hawk-test", 22, key, "DEMO" * 8)
+    text = node_cli.pair_screen(
+        "wd-hawk-test",
+        10,
+        "SHA256:Zm9yLXRoZS1zY3JlZW5zaG90LW9ubHktbm90LWEta2V5",
+        "7KQ2M9XW4HPD",
+        uri,
+    )
+    win = gtk.Window(title="wd-hawk-test - tty1")
+    view = gtk.TextView(editable=False, cursor_visible=False, left_margin=16, top_margin=12)
+    view.get_buffer().set_text("wd-hawk-test login: dev\n$ sudo wraithdock-node pair" + text)
+    css = gtk.CssProvider()
+    css.load_from_data(b"textview, textview text { background: #000; color: #ddd; "
+                       b"font-family: 'DejaVu Sans Mono'; font-size: 11pt; }")  # fmt: skip
+    view.get_style_context().add_provider(css, gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    win.add(view)
+    win.set_default_size(760, 720)
+    return win
 
 
 def screenshot(scenario: str, output: Path) -> None:
@@ -644,6 +672,9 @@ def screenshot(scenario: str, output: Path) -> None:
         m.stack.set_visible_child_name("settings")
     elif scenario == "binding":
         target = m.bind_dialog(DemoBackend.DISCOVERED[0])
+    elif scenario == "console":
+        m.win.hide()
+        target = console_window()
     target.show_all()
     target.set_focus(None)
     deadline = time.monotonic() + 1.5
