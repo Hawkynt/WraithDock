@@ -75,6 +75,24 @@ jobs:
           name: integration-${{ matrix.part }}
           path: test-results/
 
+  metrics:
+    # The PRD-00 success metrics over every part's results (CHECKLIST 8.10): the run summary
+    # shows them, and metrics.md is the table a release note quotes.
+    needs: integration
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: integration-*
+          path: results
+      - run: python3 tests/harness/metrics.py results | tee metrics.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics
+          path: metrics.md
 
   packages:
     name: packages (makepkg + namcap)

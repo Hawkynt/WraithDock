@@ -52,6 +52,10 @@ jobs:
           mode: release
           marker: ${{ env.REL }}
           notes: RELEASE_NOTES.md
+      - name: Add the measured success metrics (PRD-00, CHECKLIST 8.10)
+        run: |
+          [ -f docs/metrics.md ] || { echo "::error::docs/metrics.md is missing"; exit 1; }
+          { echo; echo "## Success metrics"; echo; sed '1,/^| Metric/{/^| Metric/!d}' docs/metrics.md; } >> RELEASE_NOTES.md
 
       # main takes changes only from the merge train, automation included. So the changelog is not
       # pushed: commit-generated-file, run on main, proposes it as a `generated` pull request that the
