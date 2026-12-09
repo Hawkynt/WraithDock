@@ -1,0 +1,7 @@
+# Lab guests are throwaway: trust any host key, and notice a dead link within 15 s.
+Host *
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    LogLevel ERROR
+    ServerAliveInterval 5
+    ServerAliveCountMax 3

@@ -1,0 +1,26 @@
+# One Arch guest for both lab roles (PRD-10 TEST-01, PRD-01 SPK-01..03): systemd as PID 1, OpenSSH,
+# Avahi with nss-mdns, tmux, and Xpra on its default Xdummy server; Xvfb is the client's display.
+# Built from the tests/ directory so the fixtures come along.
+#
+# Every package comes from one dated Arch Linux Archive snapshot, which pins Xpra and its whole
+# stack (SPK-07): change ARCHIVE_DATE to move the pin, and record the new versions in the report.
+FROM archlinux:base
+ARG ARCHIVE_DATE=2026/12/01
+RUN echo "Server=https://archive.archlinux.org/repos/${ARCHIVE_DATE}/\$repo/os/\$arch" \
+      > /etc/pacman.d/mirrorlist \
+ && pacman -Syyuu --noconfirm --needed openssh avahi nss-mdns tmux iproute2 iputils python tk \
+      xpra xorg-server xf86-video-dummy xorg-server-xvfb xdotool \
+ && pacman -Scc --noconfirm \
+ && sed -i 's/^hosts: .*resolve/hosts: mymachines mdns_minimal [NOTFOUND=return] resolve/' \
+      /etc/nsswitch.conf \
+ && sed -i 's/^rlimit-/#rlimit-/' /etc/avahi/avahi-daemon.conf \
+ && useradd -m -u 1000 dev \
+ && mkdir -p /var/lib/systemd/linger && touch /var/lib/systemd/linger/dev \
+ && systemctl enable sshd avahi-daemon
+COPY harness/units/ /etc/systemd/user/
+COPY harness/ssh_config /etc/ssh/ssh_config.d/50-lab.conf
+COPY harness/tmux.conf /etc/tmux.conf
+COPY fixtures/ /opt/wd/fixtures/
+ENV container=docker
+STOPSIGNAL SIGRTMIN+3
+CMD ["/usr/lib/systemd/systemd"]

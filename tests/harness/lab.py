@@ -1,0 +1,177 @@
+"""Container lab (PRD-10 TEST-01, TEST-02): a node and a client on an isolated network.
+
+Both guests boot systemd from one image (Containerfile). The node runs Xpra and tmux as lingering
+user services; the client attaches with stock `xpra attach` over OpenSSH, found by its mDNS name.
+Link faults act from outside the guests: Docker detaches or re-attaches the client's interface, and
+`tc netem` adds loss or latency. Everything goes through the `docker` CLI as argv lists.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from fixtures.counter import CounterState
+
+IMAGE = "wraithdock-lab"
+CONTEXT = Path(__file__).resolve().parent.parent
+USER = ["-u", "dev", "-e", "XDG_RUNTIME_DIR=/run/user/1000"]
+DISPLAY = "100"
+
+
+def docker(*argv: str, check: bool = True, stdin: str | None = None) -> str:
+    done = subprocess.run(["docker", *argv], input=stdin, capture_output=True, text=True)
+    if check and done.returncode != 0:
+        raise RuntimeError(f"docker {' '.join(argv)}: {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+def wait(what: str, probe: Callable[[], bool], timeout: float = 60.0) -> float:
+    """Polls `probe` until it holds and returns the seconds that took."""
+    start = time.monotonic()
+    while not probe():
+        if time.monotonic() - start > timeout:
+            raise TimeoutError(f"{what} not within {timeout:.0f} s")
+        time.sleep(0.5)
+    return time.monotonic() - start
+
+
+class Lab:
+    def __init__(self) -> None:
+        tag = secrets.token_hex(3)
+        self.net = f"wd-lab-{tag}"
+        self.subnet = f"10.{200 + secrets.randbelow(50)}.{secrets.randbelow(250)}"
+        self.node, self.client = f"wd-node-{tag}", f"wd-client-{tag}"
+        self.node_host = "wd-node"
+
+    # -- lifecycle -------------------------------------------------------------------------------
+
+    def __enter__(self) -> Lab:
+        try:
+            self.start()
+        except BaseException:
+            for name in (self.node, self.client):
+                journal = docker("exec", name, "journalctl", "--no-pager", "-n", "300",
+                                 "_TRANSPORT=stdout", "_TRANSPORT=journal", "_TRANSPORT=syslog",
+                                 check=False)  # fmt: skip
+                print(f"--- journal of {name} ---\n{journal}", file=sys.stderr)
+            self.__exit__()
+            raise
+        return self
+
+    def start(self) -> None:
+        containerfile = str(CONTEXT / "harness/Containerfile")
+        docker("build", "-q", "-t", IMAGE, "-f", containerfile, str(CONTEXT))
+        docker("network", "create", "--internal", "--subnet", f"{self.subnet}.0/24", self.net)
+        for name, host, last in ((self.node, self.node_host, 10), (self.client, "wd-client", 20)):
+            docker("run", "-d", "--privileged", "--name", name, "--hostname", host,
+                   "--network", self.net, "--ip", f"{self.subnet}.{last}", "--tmpfs", "/run",
+                   IMAGE)  # fmt: skip
+        for name in (self.node, self.client):
+            self.booted(name)
+        self.user(self.node, "systemctl", "--user", "enable", "--now", "wd-xpra", "wd-tmux")
+        keygen = "mkdir -p ~/.ssh && ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519"
+        key = self.user(self.client, "sh", "-c", f"{keygen} && cat ~/.ssh/id_ed25519.pub")
+        authorize = "mkdir -p ~/.ssh && cat > ~/.ssh/authorized_keys"
+        self.user(self.node, "sh", "-c", authorize, stdin=key)
+        wait("fixture state", self.counter_running, 120)
+
+    def __exit__(self, *_: object) -> None:
+        docker("rm", "-f", self.node, self.client, check=False)
+        docker("network", "rm", self.net, check=False)
+
+    def booted(self, name: str) -> None:
+        def up() -> bool:
+            state = docker("exec", name, "systemctl", "is-system-running", check=False)
+            return state in ("running", "degraded")
+
+        wait(f"{name} boot", up, 120)
+
+    def reboot(self, name: str) -> None:
+        docker("restart", name)
+        self.booted(name)
+
+    # -- guests ------------------------------------------------------------------------------------
+
+    def user(self, name: str, *argv: str, check: bool = True, stdin: str | None = None) -> str:
+        return docker("exec", "-i", *USER, name, *argv, check=check, stdin=stdin)
+
+    def counter(self) -> CounterState:
+        raw = self.user(self.node, "cat", "/run/user/1000/wd-counter.json", check=False)
+        if not raw:
+            raise RuntimeError("the counter fixture has written no state")
+        return CounterState(**json.loads(raw))
+
+    def counter_running(self) -> bool:
+        try:
+            return self.counter().counter > 0
+        except RuntimeError:
+            return False
+
+    def unit_pid(self, name: str, unit: str) -> int:
+        return int(self.user(name, "systemctl", "--user", "show", "-P", "MainPID", unit))
+
+    def scrollback(self) -> str:
+        return self.user(self.node, "tmux", "capture-pane", "-p", "-S", "-", "-t", "wd")
+
+    def resolve(self, host: str) -> str:
+        """The address `host` resolves to on the client, via nss-mdns; empty if it does not."""
+        entry = docker("exec", self.client, "getent", "ahostsv4", host, check=False)
+        return entry.split()[0] if entry else ""
+
+    # -- the client's Xpra session ----------------------------------------------------------------
+
+    def attach(self) -> None:
+        """Starts a virtual display and a stock `xpra attach` as transient units on the client."""
+        for unit, argv in (
+            ("wd-xvfb", ["Xvfb", ":0", "-screen", "0", "1280x800x24"]),
+            ("wd-attach", ["--setenv=DISPLAY=:0", "xpra", "attach", "--ssh=ssh",
+                           f"ssh://dev@{self.node_host}.local/{DISPLAY}"]),
+        ):  # fmt: skip
+            self.user(self.client, "systemctl", "--user", "reset-failed", unit, check=False)
+            if self.user(self.client, "systemctl", "--user", "is-active", unit, check=False) != (
+                "active"
+            ):
+                self.user(self.client, "systemd-run", "--user", f"--unit={unit}", *argv)
+
+    def kill_client(self) -> None:
+        self.user(self.client, "systemctl", "--user", "kill", "-s", "KILL", "wd-attach")
+
+    def client_windows(self) -> list[str]:
+        out = self.user(self.client, "env", "DISPLAY=:0", "xdotool", "search", "--onlyvisible",
+                        "--name", "wd-fixture", check=False)  # fmt: skip
+        return out.split()
+
+    def client_input(self, *xdotool: str) -> None:
+        """Real (XTEST) input on the client display, aimed at the fixture's window."""
+        w = self.client_windows()[0]
+        self.user(self.client, "env", "DISPLAY=:0", "xdotool", "windowfocus", "--sync", w,
+                  "mousemove", "--window", w, "20", "20", *xdotool)  # fmt: skip
+
+    # -- link faults (TEST-02) -------------------------------------------------------------------
+
+    def link_down(self, name: str) -> None:
+        docker("network", "disconnect", self.net, name)
+
+    def link_up(self, name: str, last_octet: int | None = None) -> str:
+        """Re-attaches `name`; a new last octet changes its address. Returns the address."""
+        ip = f"{self.subnet}.{last_octet or (10 if name == self.node else 20)}"
+        docker("network", "connect", "--ip", ip, self.net, name)
+        return ip
+
+    def netem(self, name: str, *params: str) -> None:
+        """`tc netem` on the guest's link, e.g. ("delay", "200ms") or ("loss", "30%"); () clears."""
+        tc = ["exec", name, "tc", "qdisc"]
+        if params:
+            docker(*tc, "replace", "dev", "eth0", "root", "netem", *params)
+        else:
+            docker(*tc, "del", "dev", "eth0", "root", check=False)
+
+    def ping(self, address: str) -> bool:
+        argv = ["docker", "exec", self.client, "ping", "-c1", "-W2", address]
+        return subprocess.run(argv, capture_output=True).returncode == 0

@@ -1,0 +1,55 @@
+name: Integration
+
+# The container lab (tests/harness): an Arch node and client booting systemd, Xpra and tmux under
+# Docker, then the M0 transport scenarios (PRD-01 AC-4); the 30-minute gap runs beside the rest.
+# `os_integration` runs here and only here, `performance` advisory. ci.yml calls this as part of the
+# train's full battery once FULL_GATE is `true`; until then the daily run is where it executes.
+on:
+  workflow_call: {}
+  workflow_dispatch: {}
+  schedule:
+    - cron: '41 3 * * *'
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  integration:
+    name: integration (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: lab
+            select: not long_gap
+          - part: long-gap
+            select: long_gap
+    env:
+      TEST_TIER: full
+      TEST_RESULTS_DIR: test-results
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e ".[test]"
+      - run: mkdir -p test-results
+      - run: python -m pytest -m os_integration -k "$SELECT" --junitxml="test-results/$PART.xml"
+        env:
+          SELECT: ${{ matrix.select }}
+          PART: ${{ matrix.part }}
+      - name: performance (advisory)
+        if: ${{ matrix.part == 'lab' }}
+        continue-on-error: true
+        run: python -m pytest -m performance || [ $? = 5 ]
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: integration-${{ matrix.part }}
+          path: test-results/
+
