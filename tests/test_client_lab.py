@@ -73,3 +73,22 @@ def test_node_reboot_ends_sessions_and_both_views_agree(node: Lab) -> None:
     assert after["attachments"] == {}
     sessions = json.loads(client(node, "--json", "sessions", "wd-node"))
     assert all(d.get("instance") != "" for d in sessions.get("displays", []))
+
+
+def test_a_crashed_display_is_reported_lost_not_recovered(node: Lab) -> None:
+    """CMP-05: the Xpra server dies; `sessions` says the display is no longer live instead of
+    claiming a transparent recovery. The display is started again for the tests after this."""
+    wait("node online", lambda: online(node), 60)
+
+    def displays() -> dict[int, str]:
+        reply = json.loads(client(node, "--json", "sessions", "wd-node"))
+        return {int(d["display"]): str(d["state"]) for d in reply.get("displays", [])}
+
+    assert displays().get(100) == "live"
+    node.user(node.node, "systemctl", "--user", "kill", "-s", "KILL", "wd-xpra")
+    try:
+        wait("display reported lost", lambda: displays().get(100, "gone") != "live", 30)
+    finally:
+        node.user(node.node, "systemctl", "--user", "reset-failed", "wd-xpra", check=False)
+        node.user(node.node, "systemctl", "--user", "restart", "wd-xpra")
+        wait("fixture state", node.counter_running, 120)

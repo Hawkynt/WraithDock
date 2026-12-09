@@ -75,9 +75,22 @@ def test_boots_unlocks_persists_and_leaves_other_disks_alone(stick: Builder) -> 
         assert second.sudo("cat /var/lib/wraithdock/node.json") == node
         assert second.run("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub") == host_key
         assert 7000 <= zram_mib(second) <= 8192  # half the RAM, capped at 8 GiB (AC-11)
-        second.poweroff()
+        second.run("echo synced > ~/after-sync && sync")
+        boot = second.run("cat /proc/sys/kernel/random/boot_id")
     finally:
-        second.kill()
+        second.kill()  # power loss, no shutdown (CMP-05)
+
+    # What was safely written survives the hard reset; the node comes back as a new generation.
+    third = Machine(stick, "stick.img", ram_mib=2048, serial="STICK1")
+    try:
+        third.unlock_and_login("wd-e2e")
+        assert third.run("cat ~/after-sync ~/mark") == "synced\npersisted"
+        assert third.run("cat /proc/sys/kernel/random/boot_id") != boot
+        assert third.sudo("cat /var/lib/wraithdock/node.json") == node
+        assert "WraithDock node wd-e2e" in third.run("wraithdock-node status")
+        third.poweroff()
+    finally:
+        third.kill()
 
 
 def test_no_plaintext_identity_on_the_image(stick: Builder) -> None:

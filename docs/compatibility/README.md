@@ -52,3 +52,18 @@ Window placement, desktop icons, tray and frozen-window rendering, per desktop.
 | VirtualGL, AMD or Intel | Untested | | | |
 
 GPU passthrough, Vulkan and DRM/KMS workloads are not supported in 1.0 (CMP-07).
+
+## Restart and power-loss semantics (CMP-05)
+
+Each row of the README table and the tests that check it automatically. Suspend is simulated by
+freezing every client process (`docker pause`) past the SSH keepalive. A physical laptop's
+suspend is recorded manually in the hardware matrix.
+
+| Event | Tests |
+| --- | --- |
+| Wi-Fi loss, route change, suspend of client | `test_transport_spike.py::test_remote_work_survives[link_drop, long_gap, client_suspend]`, `test_client_lab.py::test_address_change_is_followed_by_name`, `test_lab.py::test_link_faults` |
+| Client process crash or reboot | `test_transport_spike.py::test_remote_work_survives[client_kill, client_reboot]`, `test_client_lab.py::test_client_service_restart_keeps_the_registry` |
+| SSH connection dies | `test_transport_spike.py::test_remote_work_survives[ssh_killed]` |
+| Xpra server crashes | `test_client_lab.py::test_a_crashed_display_is_reported_lost_not_recovered`, `test_relay_lab.py::test_a_restarted_display_ends_the_old_windows` |
+| Node reboots, loses power or USB is removed | `test_client_lab.py::test_node_reboot_ends_sessions_and_both_views_agree`, `test_stick_e2e.py::test_boots_unlocks_persists_and_leaves_other_disks_alone` (clean power-off, then a hard reset) |
+| User closes/stops remote application | `test_relay_lab.py::test_windows_reconcile_after_the_outage` (a window closed meanwhile does not come back) |

@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from fixtures.pattern import verify
-from harness.lab import Lab, wait
+from harness.lab import Lab, docker, wait
 
 pytestmark = pytest.mark.os_integration
 
@@ -61,11 +61,29 @@ def client_reboot(lab: Lab) -> list[str]:
     return lab.client_windows()
 
 
+def client_suspend(lab: Lab) -> list[str]:
+    """Suspend of the client (CMP-05): every client process frozen past the keepalive, then
+    thawed with the clock jumped, as after a laptop's sleep."""
+    docker("pause", lab.client)
+    time.sleep(GAP)
+    docker("unpause", lab.client)
+    return lab.client_windows()
+
+
+def ssh_killed(lab: Lab) -> list[str]:
+    """The SSH connection dies (CMP-05) while the client itself runs on."""
+    lab.user(lab.client, "pkill", "-KILL", "-x", "ssh", check=False)
+    time.sleep(2)
+    return lab.client_windows()
+
+
 # Each breaks the client's side and returns the fixture windows its display showed meanwhile.
 SCENARIOS: dict[str, Callable[[Lab], list[str]]] = {
     "link_drop": lambda lab: outage(lab, GAP),
     "client_kill": client_kill,
     "client_reboot": client_reboot,
+    "client_suspend": client_suspend,
+    "ssh_killed": ssh_killed,
     "long_gap": lambda lab: outage(lab, LONG_GAP),
 }
 
