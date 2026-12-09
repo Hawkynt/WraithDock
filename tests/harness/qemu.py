@@ -45,11 +45,14 @@ class Builder:
     def sh(self, script: str, stdin: str | None = None) -> str:
         return docker("exec", "-i", self.name, "bash", "-c", script, stdin=stdin)
 
-    def create(self, profile: str, image: str = "stick.img", size: str = "8G") -> None:
+    def create(
+        self, profile: str, image: str = "stick.img", size: str = "8G", extra: str = ""
+    ) -> None:
         (self.work / "profile.wdstick.toml").write_text(profile)
         self.sh(
             f"wraithdock-stick create --profile /work/profile.wdstick.toml --image-file "
-            f"/work/{image} --size {size} --serial-console --passphrase-fd 3 --password-fd dev=4 "
+            f"/work/{image} --size {size} --serial-console {extra} "
+            "--passphrase-fd 3 --password-fd dev=4 "
             f"3< <(printf %s '{PASSPHRASE}') 4< <(printf %s '{PASSWORD}') > /work/create.log 2>&1"
             " || { tail -50 /work/create.log; exit 1; }"
         )
@@ -66,6 +69,7 @@ class Machine:
         serial: str = "STICK1",
         nic: str = "virtio-net-pci",
         cpus: int = 2,
+        forward: str = "",
     ):
         self.builder = builder
         self.log = ""
@@ -79,7 +83,7 @@ class Machine:
             f"-drive file=/work/{image},if=none,id=stick,format=raw "
             f"-device qemu-xhci -device usb-storage,drive=stick,serial={serial},removable=on "
             "-drive file=/work/sentinel.img,if=virtio,format=raw "
-            f"-nic user,model={nic} -serial mon:stdio"
+            f"-nic user,model={nic}{forward} -serial mon:stdio"
         )
         self.proc = subprocess.Popen(
             ["docker", "exec", "-i", builder.name, "bash", "-c", argv],

@@ -361,6 +361,12 @@ class Wizard:
             active=self.config.recovery_key,
         )
         box.pack_start(self.recovery, False, False, 0)
+        self.remote = gtk.CheckButton(
+            label="Remote unlock: this machine may type the passphrase over the network "
+            "(needs pre-binding)",
+            active=self.config.remote_unlock,
+        )
+        box.pack_start(self.remote, False, False, 0)
 
     def apply_profile(self) -> None:
         """Page 1's choice fills the pages that follow; nothing typed so far is a secret."""
@@ -385,6 +391,7 @@ class Wizard:
         self.keys.get_buffer().set_text("\n".join(c.developer.ssh_keys))
         self.root_locked.set_active(c.root == "locked")
         self.recovery.set_active(c.recovery_key)
+        self.remote.set_active(c.remote_unlock)
         for widget, value in (
             (self.locale, c.locale),
             (self.keymap, c.keymap),
@@ -630,6 +637,7 @@ class Wizard:
             users=(user, *self.config.users[1:]),
             root="locked" if self.root_locked.get_active() else "password",
             recovery_key=self.recovery.get_active(),
+            remote_unlock=self.remote.get_active(),
             locale=self.locale.get_text().strip(),
             keymap=self.keymap.get_text().strip(),
             timezone=self.timezone.get_text().strip(),

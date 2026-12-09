@@ -73,6 +73,10 @@ class Target:
         return f"{self.path}{'p' if self.path[-1].isdigit() else ''}{n}"
 
 
+# The caller's TMPDIR names a directory outside the new root; inside it mkinitcpio and makepkg fail.
+CHROOT = ("env", "-u", "TMPDIR", "arch-chroot", MNT)
+
+
 @dataclass(frozen=True)
 class Step:
     what: str
@@ -83,6 +87,7 @@ class Step:
     mode: int = 0o644
     capture: str = ""  # store stdout under this name (loop devices)
     show: str = ""  # print stdout to the user under this label, once, never to a file
+    teardown: bool = False  # also run, best effort, when an earlier step failed
 
 
 # -- rendered files ------------------------------------------------------------------------------
@@ -128,7 +133,7 @@ def mkinitcpio(config: StickConfig) -> str:
         "MODULES=(usb_storage uas xhci_pci ehci_pci ahci nvme sd_mod btrfs)\n"
         "BINARIES=()\nFILES=()\n"
         "HOOKS=(base systemd keyboard sd-vconsole microcode modconf block sd-encrypt filesystems"
-        " fsck)\n"
+        f" fsck{' systemd-tool' if config.remote_unlock else ''})\n"
     )
 
 
@@ -260,7 +265,7 @@ def plan(
 ) -> list[Step]:
     disk, esp, root = target.path, target.partition(1), target.partition(2)
     mapper = f"/dev/mapper/wd-build-{ids.luks[:8]}"
-    chroot = ("arch-chroot", MNT)
+    chroot = CHROOT
     t = config.tuning
     esp_start, root_start = MIB, (1 + ESP_MIB) * MIB
     root_size = target.size - root_start - MIB  # leave room for the backup GPT
@@ -370,6 +375,7 @@ def plan(
     ]
     packages = [*selection.packages, t.kernel, f"{t.kernel}-headers"]
     packages += ["base-devel", "git"] if selection.aur else []
+    packages += ["mkinitcpio-systemd-tool", "dropbear"] if config.remote_unlock else []
     steps += [
         Step(
             "pacman configuration",
@@ -475,6 +481,13 @@ def plan(
             ),
         ),
     ]
+    if config.remote_unlock:  # IMG-32, before the pre-binding that authorises its key
+        steps.append(
+            Step(
+                "remote unlock in the initramfs (IMG-32)",
+                (sys.executable, "-m", "wraithdock.node.cli", "unlock-setup", "--root", MNT),
+            )
+        )
     if prebind_reply:  # TRUST-20: the request arrives on stdin, the reply goes to the client
         steps.append(
             Step(
@@ -543,18 +556,21 @@ def plan(
         Step(  # pacstrap -K leaves gpg-agent/dirmngr holding the target's keyring open
             "stop the keyring agents",
             ("gpgconf", "--homedir", f"{MNT}/etc/pacman.d/gnupg", "--kill", "all"),
+            teardown=True,
         ),
-        Step("unmount", ("umount", "--recursive", MNT)),
-        Step("close the root", ("cryptsetup", "close", mapper.rsplit("/", 1)[1])),
+        Step("unmount", ("umount", "--recursive", MNT), teardown=True),
+        Step("close the root", ("cryptsetup", "close", mapper.rsplit("/", 1)[1]), teardown=True),
     ]
     if target.image:
-        steps += [Step("detach loops", ("losetup", "--detach", "{loop1}", "{loop2}"))]
+        steps += [
+            Step("detach loops", ("losetup", "--detach", "{loop1}", "{loop2}"), teardown=True)
+        ]
     return steps
 
 
 def aur_steps(name: str) -> list[Step]:
     """AUR packages are built at creation inside the new root, never at first boot (PROF-16)."""
-    chroot = ("arch-chroot", MNT)
+    chroot = CHROOT
     build = f"/var/cache/wd-aur/{name}"
     script = (
         f"set -e; cd {build}; . ./PKGBUILD; "
@@ -663,11 +679,25 @@ def run(
             if Path(MNT).is_mount():  # say what holds the target, the usual reason to fail late
                 holders = subprocess.run(["fuser", "-vm", MNT], capture_output=True, text=True)
                 log(holders.stderr.strip())
+            teardown(steps, values, log)
             raise RuntimeError(f"step failed ({done.returncode}): {step.what}")
         if step.capture:
             values[step.capture] = done.stdout.decode().strip()
         if step.show:
             print(f"{step.show}: {done.stdout.decode().strip()}", flush=True)
+
+
+def teardown(steps: list[Step], values: Mapping[str, str], log: Callable[[str], None]) -> None:
+    """After a failure: unmount, close and detach whatever got that far, so a retry starts clean.
+    Loop devices that were never attached are left out rather than guessed."""
+    for step in steps:
+        if not step.teardown:
+            continue
+        argv = [a for a in (fill(a, values) for a in step.argv) if "{" not in a]
+        if argv[-1:] == ["--detach"]:
+            continue
+        log(f"==> clean up: {step.what}")
+        subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
 # -- manifest and assets -------------------------------------------------------------------------

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from wraithdock.common import records
-from wraithdock.node import cli, discovery, sessions, state, trust
+from wraithdock.node import cli, discovery, sessions, state, trust, unlock
 
 
 @pytest.fixture
@@ -371,3 +371,27 @@ def test_workload_changes_are_recorded_in_the_manifest(tmp_path: Path) -> None:
     updates.record("add", ["python", "rust"], path)
     updates.record("remove", ["rust"], path)
     assert json.loads(path.read_text())["selected_workloads"] == ["core", "python"]
+
+
+def test_remote_unlock_carries_no_node_secret_and_forces_the_agent(node: state.State) -> None:
+    """IMG-32: own host key, hash-free accounts, each key forced to the password agent."""
+    root = node.root
+    (root / "etc/passwd").write_text(
+        "root:x:0:0::/root:/bin/bash\ndev:x:1000:1000::/home/dev:/bin/bash\n"
+        "systemd-network:x:192:192::/:/usr/bin/nologin\n"
+    )
+    (root / "etc/group").write_text("root:x:0:\ndev:x:1000:\nsystemd-network:x:192:\n")
+    (root / "etc/shadow").write_text("root:$y$secret:20000::::::\ndev:$y$devsecret:20000::::::\n")
+    unlock.setup(root, chroot=("true",))
+    base = root / unlock.BASE
+    assert "dev" not in (base / "passwd").read_text() + (base / "shadow").read_text()
+    assert (base / "shadow").read_text().startswith("root:*:20000:")
+    assert (base / "passwd").read_text().startswith("root:x:0:0::/root:/bin/sh\n")
+    assert "$y$" not in (base / "shadow").read_text()
+    pin = unlock.authorize(root, "ssh-ed25519 AAAAC3client client@laptop")
+    assert pin != (root / "etc/ssh/ssh_host_ed25519_key.pub").read_text().strip()
+    unlock.authorize(root, "ssh-ed25519 AAAAC3client client@laptop")
+    (line,) = (base / "authorized_keys").read_text().splitlines()
+    assert line.startswith('command="') and "--query" in line and "no-port-forwarding" in line
+    unit = root / "etc/systemd/system/sysinit.target.wants" / unlock.UNIT
+    assert unit.is_symlink() and "/etc/ssh/" not in unlock.SERVICE

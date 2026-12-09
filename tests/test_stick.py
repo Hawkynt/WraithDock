@@ -378,3 +378,23 @@ def test_recovery_key_comes_from_systemd_cryptenroll_and_is_only_shown() -> None
     names = [s.what for s in steps]
     assert names.index(step.what) < names.index("open the root")
     assert model.loads(model.dumps(config)).recovery_key
+
+
+def test_a_failed_build_cleans_up_and_chroot_drops_tmpdir(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[list[str]] = []
+
+    def fake(argv: list[str], **_: object) -> object:
+        ran.append(argv)
+        return type("Done", (), {"returncode": 1 if argv[0] == "false" else 0, "stdout": b""})()
+
+    monkeypatch.setattr("wraithdock.stick.build.subprocess.run", fake)
+    steps = [
+        build.Step("attach", ("losetup",), capture="loop1"),
+        build.Step("fails", ("false",)),
+        build.Step("unmount", ("umount", "-R", build.MNT), teardown=True),
+        build.Step("detach", ("losetup", "--detach", "{loop1}", "{loop2}"), teardown=True),
+    ]
+    with pytest.raises(RuntimeError):
+        build.run(steps, {}, lambda _: None)
+    assert ["umount", "-R", build.MNT] in ran and ["losetup", "--detach", ""] in ran
+    assert build.CHROOT[:3] == ("env", "-u", "TMPDIR")

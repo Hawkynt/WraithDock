@@ -84,6 +84,10 @@ def parser() -> argparse.ArgumentParser:
     pq.add_argument("output", type=Path)
     pi = sub.add_parser("prebind-import", help="register the node a pre-bound stick created")
     pi.add_argument("reply", type=Path)
+    un = node_arg(sub.add_parser("unlock", help="type the stick passphrase from here (IMG-32)"))
+    un.add_argument("--address", help="the node's address while it waits in the initramfs")
+    un.add_argument("--port", type=int, default=22)
+    un.add_argument("--passphrase-fd", type=int, help="read the passphrase from this descriptor")
     return p
 
 
@@ -255,8 +259,60 @@ def prebind_import(reg: registry.Registry, reply_file: Path) -> registry.Node:
     if not re.fullmatch(r"[0-9a-f]{32}", client_id) or not tmp_keys.is_dir():
         raise LookupError("no pending pre-binding for this reply")
     node = register(reg, client_id, tmp_keys, reply, f"{hostname}.local", hostname)
+    if key := str(reply.get("unlock_host_key", "")):  # IMG-32: pinned apart from the node's
+        (reg.keys(node.id) / "unlock_host_key.pub").write_text(key + "\n")
     reply_file.unlink()
     return node
+
+
+def unlock_argv(
+    reg: registry.Registry, node: registry.Node, host: str, port: int = 22
+) -> list[str]:
+    """ssh to the initramfs: its own pinned host key, the client's login key, nothing else."""
+    keys = reg.keys(node.id)
+    pin = keys / "unlock_host_key.pub"
+    if not pin.exists():
+        raise LookupError(f"{node.alias} has no remote unlock (a pre-bound stick created with it)")
+    alias = f"wd-unlock-{node.id}"
+    known = keys / "unlock_known_hosts"
+    known.write_text(f"{alias} {pin.read_text().strip()}\n")
+    return [
+        "ssh", "-tt", "-F", "none", "-i", str(keys / "login"),
+        "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+        "-o", f"HostKeyAlias={alias}", "-o", f"UserKnownHostsFile={known}",
+        "-o", "StrictHostKeyChecking=yes", "-p", str(port), f"root@{host}",
+    ]  # fmt: skip
+
+
+def unlock(
+    reg: registry.Registry, node: registry.Node, hosts: list[str], phrase: bytes, port: int = 22
+) -> int:
+    """Waits for the agent's prompt, answers it once, and reports whether the node took it."""
+    import select
+
+    for host in hosts:
+        with subprocess.Popen(
+            unlock_argv(reg, node, host, port),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        ) as proc:
+            assert proc.stdin is not None and proc.stdout is not None  # noqa: S101 - PIPEs
+            seen, deadline = b"", time.monotonic() + 120
+            while time.monotonic() < deadline and proc.poll() is None:
+                ready, _, _ = select.select([proc.stdout], [], [], 1)
+                if ready:
+                    seen += os.read(proc.stdout.fileno(), 4096)
+                if re.search(rb"[Pp]assphrase|[Pp]assword", seen):
+                    proc.stdin.write(phrase + b"\n")
+                    proc.stdin.close()
+                    break
+            else:
+                proc.kill()
+                continue
+            if proc.wait(timeout=60) == 0:
+                return 0
+    return 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -334,6 +390,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             from wraithdock.client import service
 
             return service.terminal(reg, reg.get(args.node), args.session)
+        elif cmd == "unlock":
+            node = reg.get(args.node)
+            if args.passphrase_fd is not None:
+                with os.fdopen(args.passphrase_fd, "rb") as source:
+                    phrase = source.read().rstrip(b"\n")
+            else:
+                phrase = getpass.getpass(f"Passphrase for {node.name}: ").encode()
+            hosts = [args.address] if args.address else [*node.addresses, node.name]
+            code = unlock(reg, node, hosts, phrase, args.port)
+            print(f"{node.alias}: {'unlocked' if code == 0 else 'not unlocked'}", file=sys.stderr)
+            return code
         elif cmd == "diagnose":
             return diagnose(reg, reg.get(args.node))
         elif cmd == "favourite":
