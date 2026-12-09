@@ -47,7 +47,8 @@ class Builder:
                    " sleep 1; done", check=False)  # fmt: skip
             if not self._has_bus():
                 state = docker("exec", self.name, "sh", "-c",
-                               "systemctl is-system-running; systemctl --failed --no-pager;"
+                               "systemctl is-system-running; systemctl list-jobs --no-pager;"
+                               " systemctl --failed --no-pager;"
                                " systemctl status --no-pager dbus.socket dbus.service;"
                                " journalctl -b --no-pager -n 60", check=False)  # fmt: skip
                 raise RuntimeError(f"the builder has no system bus:\n{state}")
@@ -97,6 +98,8 @@ class Machine:
         self.log = ""
         vars_copy = f"/work/vars-{secrets.token_hex(2)}.fd"
         builder.sh(f"cp {OVMF_VARS} {vars_copy}")
+        # every boot has a disk beside the stick; the stick test brings its own patterned one
+        builder.sh("[ -e /work/sentinel.img ] || truncate -s 1M /work/sentinel.img")
         accel = "-accel kvm -cpu host" if Path("/dev/kvm").exists() else "-accel tcg"
         argv = (
             f"exec qemu-system-x86_64 -machine q35 {accel} -m {ram_mib} -smp {cpus} -nographic "

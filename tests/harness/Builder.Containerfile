@@ -4,7 +4,9 @@
 # instead of giving up after ten seconds below one byte per second.
 #
 # systemd runs as PID 1, as on the Arch hosts the stick tool runs on: devtools' arch-nspawn (behind
-# mkarchroot and makechrootpkg, PROF-16) asks systemd for a scope unit and fails without one.
+# mkarchroot and makechrootpkg, PROF-16) asks systemd for a scope unit over D-Bus and fails
+# without one. The image has no machine-id, so systemd-firstboot would wait at the console for a
+# locale and a root password and hold the boot (and the bus) back: it is masked.
 FROM archlinux:base
 ARG ARCHIVE_DATE=2026/12/01
 RUN echo "Server=https://archive.archlinux.org/repos/${ARCHIVE_DATE}/\$repo/os/\$arch" \
@@ -14,6 +16,7 @@ RUN echo "Server=https://archive.archlinux.org/repos/${ARCHIVE_DATE}/\$repo/os/\
       e2fsprogs util-linux openssh devtools sudo python python-pip git qemu-base edk2-ovmf \
       dbus dbus-broker-units \
  && pacman -Scc --noconfirm \
+ && systemctl mask systemd-firstboot.service \
  && systemctl unmask dbus.socket dbus.service dbus-broker.service \
  && systemctl enable dbus.socket dbus-broker.service
 COPY . /src
