@@ -55,5 +55,5 @@ Make bound nodes feel like part of the local desktop. That means a node manager 
 
 ## Open questions
 
-1. GTK3 vs GTK4. Xpra's client is GTK3. A shared toolkit eases embedding and theming. *Recommendation:* GTK3 for 1.0 unless Relay runs as a separate process anyway (decided after the M0 spike).
+1. **Decided** ([spike report](../docs/spikes/m0-transport.md)): GTK3 for 1.0, since Relay lives inside the GTK3 Xpra client. *Was:* GTK3 vs GTK4. Xpra's client is GTK3. A shared toolkit eases embedding and theming. *Recommendation:* GTK3 for 1.0 unless Relay runs as a separate process anyway (decided after the M0 spike).
 2. Desktop icons on GNOME need an extension. Document menu-only mode as the GNOME default.
