@@ -367,3 +367,14 @@ def test_iwd_networks_are_read_with_their_encoded_names(tmp_path: Path) -> None:
     (tmp_path / "open.open").write_text("")
     assert wizard.iwd(tmp_path) == {"home": "one two", "café net": "x"}
     assert wizard.iwd(tmp_path / "missing") == {}
+
+
+def test_recovery_key_comes_from_systemd_cryptenroll_and_is_only_shown() -> None:
+    config = replace(DEV, recovery_key=True)
+    selection = workloads.resolve(config, workloads.catalog())
+    steps = build.plan(config, selection, build.Target("x.img", 2**34, image=True), build.Ids())
+    (step,) = [s for s in steps if s.argv[:1] == ("systemd-cryptenroll",)]
+    assert "--recovery-key" in step.argv and step.stdin == "passphrase" and step.show
+    names = [s.what for s in steps]
+    assert names.index(step.what) < names.index("open the root")
+    assert model.loads(model.dumps(config)).recovery_key

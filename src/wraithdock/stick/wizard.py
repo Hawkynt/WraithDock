@@ -356,6 +356,11 @@ class Wizard:
         box.pack_start(self.root_locked, False, False, 0)
         g2 = self.grid(box)
         self.root_password = self.field(g2, 0, "Root password", self.entry(secret=True))
+        self.recovery = gtk.CheckButton(
+            label="Also create a recovery key (shown once at the end; print it)",
+            active=self.config.recovery_key,
+        )
+        box.pack_start(self.recovery, False, False, 0)
 
     def apply_profile(self) -> None:
         """Page 1's choice fills the pages that follow; nothing typed so far is a secret."""
@@ -379,6 +384,7 @@ class Wizard:
         self.user.set_text(c.developer.name)
         self.keys.get_buffer().set_text("\n".join(c.developer.ssh_keys))
         self.root_locked.set_active(c.root == "locked")
+        self.recovery.set_active(c.recovery_key)
         for widget, value in (
             (self.locale, c.locale),
             (self.keymap, c.keymap),
@@ -623,6 +629,7 @@ class Wizard:
             hostname=self.hostname.get_text().strip(),
             users=(user, *self.config.users[1:]),
             root="locked" if self.root_locked.get_active() else "password",
+            recovery_key=self.recovery.get_active(),
             locale=self.locale.get_text().strip(),
             keymap=self.keymap.get_text().strip(),
             timezone=self.timezone.get_text().strip(),
@@ -771,7 +778,13 @@ class Wizard:
         steps = 40.0
         seen = [0]
 
+        recovery: list[str] = []
+
         def line(text: str) -> None:
+            label, _, key = text.partition(": ")
+            if label.startswith("LUKS recovery key") and key:
+                recovery.append(key)  # for the Done page only, never the log view
+                return
             if text.startswith("==> "):
                 seen[0] += 1
             fraction = min(seen[0] / steps, 0.99)
@@ -782,7 +795,7 @@ class Wizard:
         if code == 0 and reply.exists():
             self.host.prebind_import(reply)
         shutil.rmtree(work, ignore_errors=True)
-        self.GLib.idle_add(self.finished, code, config)
+        self.GLib.idle_add(self.finished, code, config, "".join(recovery))
 
     def show_line(self, text: str, fraction: float) -> None:
         buf = self.log.get_buffer()
@@ -790,7 +803,7 @@ class Wizard:
         self.progress.set_fraction(fraction)
         self.progress.set_text(text.removeprefix("==> ")[:80])
 
-    def finished(self, code: int, config: model.StickConfig) -> None:
+    def finished(self, code: int, config: model.StickConfig, recovery: str = "") -> None:
         self.progress.set_fraction(1.0 if code == 0 else self.progress.get_fraction())
         self.a.set_page_complete(self.pages["create"], code == 0)
         if code == 0:
@@ -798,6 +811,12 @@ class Wizard:
                 f"<b>{_esc(config.hostname)}</b> is ready and was ejected.\n\nBoot a PC from it, "
                 "unlock it with the passphrase, then bind this machine from the node's console "
                 "(<tt>wraithdock-node pair</tt>) with <tt>wraithdock bind</tt>."
+                + (
+                    "\n\nRecovery key, shown only now; print it or write it down:\n"
+                    f"<tt><big>{_esc(recovery)}</big></tt>"
+                    if recovery
+                    else ""
+                )
             )
         else:
             self.progress.set_text(f"failed ({code}); the log above says where")

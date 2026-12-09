@@ -55,6 +55,7 @@ def parser() -> argparse.ArgumentParser:
     pr.add_argument("--user", default="dev")
     pr.add_argument("--workload", action="append", default=[])
     pr.add_argument("--preset", choices=sorted(model.PRESETS), default="balanced")
+    pr.add_argument("--recovery-key", action="store_true", help="a printable second LUKS key")
     pr.add_argument("-o", "--output", type=Path, required=True)
     c = sub.add_parser("create", help="create a stick or an image file")
     c.add_argument("--profile", type=Path, required=True)
@@ -235,6 +236,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             hostname=args.hostname or suggest_hostname(),
             users=(model.User(args.user),),
             workloads=tuple(dict.fromkeys(["core", "remote-gui", *args.workload])),
+            recovery_key=args.recovery_key,
         )
         config = model.with_preset(config, args.preset)
         if problems := model.validate(config):

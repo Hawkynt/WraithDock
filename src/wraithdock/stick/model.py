@@ -83,6 +83,7 @@ class StickConfig:
     tuning: Tuning = field(default_factory=Tuning)
     archive_date: str = ""  # YYYY/MM/DD pins every package (IMG-17)
     remote_unlock: bool = False
+    recovery_key: bool = False  # a second LUKS key from systemd-cryptenroll, shown once (IMG-25)
     schema: int = SCHEMA
 
     @property

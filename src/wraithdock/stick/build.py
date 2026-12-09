@@ -82,6 +82,7 @@ class Step:
     content: str = ""
     mode: int = 0o644
     capture: str = ""  # store stdout under this name (loop devices)
+    show: str = ""  # print stdout to the user under this label, once, never to a file
 
 
 # -- rendered files ------------------------------------------------------------------------------
@@ -327,6 +328,18 @@ def plan(
                 root,
             ),
             stdin="passphrase",
+        ),
+        *(
+            [
+                Step(
+                    "add a recovery key (systemd-cryptenroll)",
+                    ("systemd-cryptenroll", "--unlock-key-file=/dev/stdin", "--recovery-key", root),
+                    stdin="passphrase",
+                    show="LUKS recovery key (write it down, shown once)",
+                )
+            ]
+            if config.recovery_key
+            else []
         ),
         Step(
             "open the root",
@@ -653,6 +666,8 @@ def run(
             raise RuntimeError(f"step failed ({done.returncode}): {step.what}")
         if step.capture:
             values[step.capture] = done.stdout.decode().strip()
+        if step.show:
+            print(f"{step.show}: {done.stdout.decode().strip()}", flush=True)
 
 
 # -- manifest and assets -------------------------------------------------------------------------
