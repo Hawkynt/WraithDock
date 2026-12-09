@@ -1,10 +1,11 @@
 name: Smoke
 
-# The reduced battery, on every push to a working branch. Rename ProjectName.sln below.
+# The reduced battery, on every push to a working branch.
 #
 # It answers one question — "is what I just pushed broken?" — and answers it in minutes: one OS,
-# fast tests only, no coverage, no package-README check. A green run on a pull request's head is what
-# lets it board the merge train, which runs the full battery (ci.yml) once per batch.
+# fast tests only (pytest markers: CONTRIBUTING.md, "The two tiers"), lint and types. A green run on
+# a pull request's head is what lets it board the merge train, which runs the full battery (ci.yml)
+# once per batch.
 #
 # A fork's push does not reach this repository, so a pull request from a fork runs it through the
 # pull_request event instead; for a branch of this repo that event's job is skipped, the push already
@@ -20,17 +21,15 @@ permissions:
   contents: read
 
 jobs:
-  # The `if:` guard keeps this from running in RepositoryTemplate itself, which has no solution to
-  # build. It is harmless in generated repos: their name never equals the template's.
   smoke:
     if: >-
-      github.repository != 'Hawkynt/RepositoryTemplate' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository)
-    uses: Hawkynt/RepositoryTemplate/.github/workflows/dotnet-smoke.yml@v1
+      github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    uses: Hawkynt/RepositoryTemplate/.github/workflows/polyglot-ci.yml@v1
     with:
-      solution: ProjectName.sln
-      dotnet-version: '10.0.x'
-      # Keep in step with ci.yml — the README check is cheap enough for this tier.
+      tier: fast
+      projects: '[{"language":"python","path":".","lint":"python -m ruff check . && python -m ruff format --check . && python -m mypy"}]'
+      # Switch on together with the pull request that makes the README follow the house convention,
+      # and add `repo-readme-gui: true` once the generated screenshots exist (specs/CHECKLIST.md 8.8).
       repo-readme: false
 
   # A run started with GITHUB_TOKEN - the train dispatching this on merge-train, Generate dispatching

@@ -3,7 +3,7 @@ name: Nightly
 # Fires after the merge train lands on main: the train dispatches it, because a merge made with
 # GITHUB_TOKEN fires no push event (the push trigger covers a train running with an App token). The
 # code landing here already passed the full battery as exactly this tree, so this builds it rather
-# than testing it again. Does NOT push to NuGet: publishing is release-only.
+# than testing it again.
 on:
   push:
     branches: [main]
@@ -40,10 +40,7 @@ jobs:
           fetch-depth: 0                         # update-changelog.mjs reads git log
       - name: Compute nightly tag
         run: echo "TAG=nightly-$(date -u +%Y%m%d)" >> "$GITHUB_ENV"
-      # _build.yml uploads app-artifacts with `if-no-files-found: ignore`, so a NuGet-only repo
-      # produces no such artifact at all and download-artifact@v4 errors on the missing name.
       - uses: actions/download-artifact@v4
-        continue-on-error: true
         with:
           name: app-artifacts
           path: dist

@@ -1,19 +1,24 @@
-# Agent guide — ProjectName
+# Agent guide — WraithDock
 
 Working agreement for **all** coding agents (Claude Code, Codex, Copilot, …) and human contributors
 in this repository. These rules are not optional. This file is the per-repo distillation of the
-house standard; rewrite the "What this is" section for the concrete project and keep the rest.
+house standard.
 
 ## What this is
 
-<!-- One paragraph: what the project is, its stack (e.g. cross-platform C# .NET 10), the solution
-     name, and the project layout at the repo root — Core / Cli / Ui / Tests. -->
-A C# (.NET 10) project. Solution `ProjectName.sln`; project folders sit at the repo root —
-`ProjectName.Core` / `.Cli` / `.Ui` (apps) and `ProjectName.Tests` (NUnit).
+WraithDock turns encrypted USB sticks into portable Linux development nodes and brings their
+terminals and GUI windows onto a local desktop over OpenSSH, tmux and Xpra. Python 3 (the Arch system
+version; `requires-python >= 3.12`) with GTK/PyGObject for the UI; shell only for image assembly.
+One package, `src/wraithdock/`, with `common/` (typed records, schemas), `node/` (node service,
+enrollment), `client/` (registry, supervisor, CLI, UI), `relay/` (Xpra client adapter) and `stick/`
+(the stick builder wizard). `image/` holds rootfs units and workload manifests, `packaging/arch/` the
+PKGBUILDs, `tests/` every tier, `specs/` the PRDs and the release checklist.
 
-**The README is a forward-looking specification** — it is authoritative. When code and spec disagree,
-the spec wins unless the spec itself is being revised in the same change; cite the relevant section
-in the commit body.
+**The README is a forward-looking specification** — it is authoritative, and `specs/` breaks it into
+PRDs with stable requirement IDs (`IMG-07`, `TRUST-13`). When code and spec disagree, the spec wins
+unless the spec itself is being revised in the same change. Cite the requirement IDs a change
+implements in the commit body, and tick the matching `specs/CHECKLIST.md` item when its "done when"
+holds.
 
 ## Commits
 
@@ -26,10 +31,11 @@ in the commit body.
 
 ## The loop (always, in this order)
 
-1. **Before committing**: `dotnet build ProjectName.sln -c Release` and
-   `dotnet test ProjectName.sln -c Release` until green (CI runs the same on ubuntu + windows). New
-   behaviour is test-first (TDD): add the failing test, then make it pass. While iterating,
-   `--filter "TestCategory!=Slow"` is the fast tier (`TestCategory`, not `Category` - see CONTRIBUTING.md); run the whole suite before you push.
+1. **Before committing**: `python -m ruff check .`, `python -m ruff format --check .`,
+   `python -m mypy` and `python -m pytest` until green (CI runs the same). New behaviour is
+   test-first (TDD): add the failing test, then make it pass. While iterating, the fast tier is
+   `python -m pytest -m "not (slow or end_to_end or os_integration or external_interop or polyglot_interop or performance)"`;
+   run the whole suite before you push.
 2. **Commit** (rules above), **push** to a working branch, and open a pull request to `main`. Never
    push to `main`: the merge train is the only way in.
 3. **Wait for the smoke run** (the reduced battery). Once it is green the merge train batches the
@@ -44,18 +50,19 @@ asked.
 ## Tests come in two tiers
 
 A test is in the **fast tier** unless it says otherwise — that direction, never the other, because
-the fast test somebody forgets to tag would drop out silently. A test opts out with `Slow` (quick in
-kind, expensive in practice) or with one of the tiers that are slow by nature: `EndToEnd`,
-`OsIntegration`, `ExternalInterop`, `PolyglotInterop`, `Performance`.
+the fast test somebody forgets to mark would drop out silently. A test opts out with
+`@pytest.mark.slow` (quick in kind, expensive in practice) or with one of the markers that are slow
+by nature: `end_to_end` (a stick image booted in QEMU), `os_integration` (real OpenSSH, Avahi,
+systemd, tmux, Xpra), `external_interop`, `polyglot_interop`, `performance` (advisory).
 
 Opting out **defers** a test; it never skips one. The merge train's full battery runs everything.
 
-- A fast-tier test finishes in well under a second. If yours does not, make it so or tag it `Slow`.
-- A test that reads a RATE — CPU against wall-clock, allocations per operation — needs a sustained
-  window, and should run to a *duration* rather than a fixed iteration count so the window holds on
-  a fast machine and a slow one alike. Over 90 ms you are measuring thread start-up and tiered JIT.
-- **Changing a test filter means checking every category still has a step that runs it.** A category
-  excluded from the main filter with no step of its own executes nowhere, and nothing reports that.
+- A fast-tier test finishes in well under a second. If yours does not, make it so or mark it `slow`.
+- Process lifetimes are tested with real processes; fakes are for clocks and inputs only
+  (specs/PRD-10). Nothing in the fast tier touches the network, a block device or the host's
+  services.
+- **Changing a marker filter means checking every marker still has a job that runs it.** A marker
+  excluded from the main run with no job of its own executes nowhere, and nothing reports that.
 
 ## Sourcing an implementation
 
@@ -63,39 +70,12 @@ Never write a format, codec, cipher or compression scheme out of your own unders
 somebody has already got it right. Work **down** this ladder, stop at the first rung that applies,
 and say in the commit body which rung you used and why the ones above it did not.
 
-**0 — One of our own packages already owns it.** Before the ladder below, check. These packages are
-published, and each owns the byte-level parsing and writing of everything in its domain:
-
-| Package | Owns |
-| --- | --- |
-| `Hawkynt.FileFormats.Images` | still and animated images, including icon and cursor containers — ICO, CUR, ANI, ICNS, Xcursor — and their frame payloads |
-| `Hawkynt.FileFormats.Archives` | archives and general containers |
-| `Hawkynt.FileFormats.FileSystems` | on-disk volumes and their directory structures |
-| `Hawkynt.FileFormats.Audio` | audio containers and codecs |
-| `Hawkynt.FileFormats.Video` | video containers and codecs |
-| `Hawkynt.Compression.Core` | compression and entropy-coding primitives |
-| `Hawkynt.Algorithms.Hashing`, `.Checksums` | digests and checksums |
-
-Take a `PackageReference` and use it. If it is *nearly* right, fix it there and consume the fix — a
-correction in the package reaches every consumer, a correction in your copy reaches one.
-
-**The codec/container split is the line, not the folder.** One file can legitimately be two things:
-an `.ico` is an image to a viewer and a listable container of images to an archive tool, so both
-`Images` and `Archives` may expose a view of it. What must not happen is both *parsing* it. The
-owning package parses; the other package's view delegates. Capabilities that belong to the view
-rather than to the bytes — enumerating entries, modifying in place, descriptor metadata — stay with
-the view.
-
-**Why this is a rung and not a preference.** This repository has already paid for it inside a single
-package: 195 readers each kept two copies of their parse, one taking a span and one taking an array,
-and the Prism Paint size correction landed in only one of them. The corpus read files by name and
-reported them perfect while the by-bytes tests failed against a reader that looked correct. The note
-in `FormatRegistration.cs` states the conclusion plainly — *a second copy is a correction waiting to
-be applied to only half of it* — and that is just as true one level up, where the two copies are in
-different packages and no single test suite sees both.
-
-So: if you are about to add a parser for a format the table above already covers, you are adding the
-second copy. Say so and stop.
+**0 — An upstream system component already owns it.** OpenSSH (transport, certificates, forced
+commands), Avahi (DNS-SD), systemd (lifecycles, `systemd-cryptenroll`), tmux (terminal sessions),
+Xpra (GUI windows), cryptsetup (LUKS2), `pacstrap`/mkinitcpio (the stick's system). WraithDock is
+integration glue over these (README "Vision", PRD-00 X-01/X-02): before writing code, show with a
+failing test that the upstream tool cannot do it. Never implement cryptography, a wire protocol or
+an SSH client.
 
 **1 — Licence-compatible source you can take.** MIT, BSD, Apache-2.0, LGPL, public domain: anything
 this repository's LGPL-3.0-or-later can absorb. Search for it before writing anything. There are two
@@ -107,8 +87,8 @@ ways to take it and the choice is not cosmetic:
   the published API surface with the `exclude-namespace` input of the `package-readme` action rather
   than by editing the source.
 - **Convert it** — carry the algorithm across into this codebase properly. Converted code is *our*
-  code, so every rule under "Code conventions" applies to it, including the current C# language
-  version (C# 14) wherever that says the same thing more plainly. Do not restate those rules
+  code, so every rule under "Code conventions" applies to it, including the current Python
+  version's idioms wherever they say the same thing more plainly. Do not restate those rules
   here or anywhere else: one stale copy of them is how this guide spent years asking for a brace
   style the code had never used. A conversion that still reads like C, or like a decompiler's
   output, is not finished.
@@ -148,17 +128,19 @@ cannot, commit the captured expected output with a note saying what produced it.
 
 ## Code conventions
 
-- K&R braces (the opening brace ends the line that opens the block; `} else` and `} catch`
-  continue the closing brace's line), 2-space indent for C#/csproj/props, file-scoped
-  namespaces, `_camelCase` private fields, `this.` qualification, `var` freely,
-  single-statement `if` without braces, XML docs on public members. LF line endings.
-- Latest C# language version; `Nullable` and `ImplicitUsings` enabled (set in
-  `Directory.Build.props`). Warnings-as-errors where the project enables it — do not suppress without
-  justification.
-- Versions come from files, never git tags. The shared `stamp-version` action stamps each manifest's
-  version with the commit count of ITS OWN folder as the build field, so sibling packages version
-  independently. The repo-level marker is the date: releases tag `vYYYYMMDD`, nightlies
-  `nightly-YYYYMMDD`. This repo carries no `scripts/` — they live in `Hawkynt/RepositoryTemplate`.
+- Python: `ruff format` (line length 100, 4-space indent), `ruff check` clean, `mypy --strict` clean.
+  Type annotations everywhere; small frozen dataclasses for records; `from __future__ import
+  annotations`. LF line endings.
+- **Subprocesses take argv lists, never `shell=True`** and never a string built from untrusted input
+  (PRD-00 X-05). mDNS names, desktop entries and remote output are untrusted.
+- Secrets (passphrases, pairing codes, keys) never reach argv, the environment of children, logs or
+  saved files (PRD-02 IMG-14, PRD-04 TRUST-09). Pass them through file descriptors.
+- Every persisted or exchanged structure carries a schema version (X-06).
+- Shell (image assembly only): `#!/usr/bin/env bash`, `set -euo pipefail`, shellcheck clean.
+- Versions come from files, never git tags. The root `VERSION` is the human-authored base; the shared
+  `stamp-version` action composes `X.Y.Z.BUILD` from it and the build writes that into the checkout.
+  The repo-level marker is the date: releases tag `vYYYYMMDD`, nightlies `nightly-YYYYMMDD`. This
+  repo carries no `scripts/` — they live in `Hawkynt/RepositoryTemplate`.
 
 ## README & repo conventions
 
@@ -167,7 +149,7 @@ cannot, commit the captured expected output with a note saying what produced it.
   `## 📜 License`. The body is a funnel: Vision and Features say what the thing is, Installation and
   Quick start get the reader running, the free band goes deeper, and what a *contributor* needs —
   dependencies, building, contributing, issues — comes last.
-- **The canonical section order and the emoji vocabulary live in [`repo-readme/README.md`](repo-readme/README.md),
+- **The canonical section order and the emoji vocabulary live in [`repo-readme/README.md`](https://github.com/Hawkynt/RepositoryTemplate/blob/main/repo-readme/README.md),
   and the `repo-readme` action enforces them.** One emoji means one thing, a section shared with the
   package convention carries the same name and emoji on both sides, and `## 📜 License` is the last
   heading in the file. The tables are not reproduced here for the reason given under "Sourcing an
@@ -194,7 +176,7 @@ cannot, commit the captured expected output with a note saying what produced it.
   materially changing a primary dialog/window therefore includes its demo scenario, generated
   screenshot, README/docs reference, and CI generation step in the same change. Use descriptive
   filenames and useful alt text.
-- License is LGPL-3.0-or-later (full `LICENSE`); no per-file license headers in `.cs` files.
-- CI lives in `.github/workflows/{ci,_build,nightly,release}.yml` with the shared
-  `scripts/{version.pl,update-changelog.mjs,prune-nightlies.mjs}`; all workflows set
+- License is LGPL-3.0-or-later (full `LICENSE`); no per-file license headers in source files.
+- CI lives in `.github/workflows/{smoke,ci,train,generate,_build,nightly,release}.yml`, calling the
+  template's shared `polyglot-ci.yml` and composite actions at `@v1`; all workflows set
   `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24`. Releases are dated `vYYYYMMDD`, nightlies `nightly-YYYYMMDD`.
