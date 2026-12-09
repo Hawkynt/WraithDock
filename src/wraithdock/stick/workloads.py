@@ -9,12 +9,14 @@ additions and removals into one package set, remembering which workloads asked f
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import tomllib
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from importlib.resources import files
+from pathlib import Path
 from typing import Any
 
 from wraithdock.stick import sources
@@ -46,7 +48,7 @@ class Workload:
     services: tuple[str, ...] = ()
     services_disabled: tuple[str, ...] = ()
     requires: tuple[str, ...] = ()
-    licence: str = ""
+    licences: Mapping[str, str] = field(default_factory=dict)  # package or "*" -> terms
     assets: tuple[Asset, ...] = ()
     first_boot: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
@@ -57,14 +59,35 @@ def parse(workload_id: str, text: str) -> Workload:
         raise ValueError(f"workload {workload_id}: unsupported schema")
     assets = tuple(Asset(**a) for a in data.pop("assets", []))
     first_boot = {k: tuple(v) for k, v in data.pop("first_boot", {}).items()}
+    licences = dict(data.pop("licences", {}))
     lists = {k: tuple(v) for k, v in data.items() if isinstance(v, list)}
-    return Workload(id=workload_id, **(data | lists), assets=assets, first_boot=first_boot)
+    return Workload(
+        id=workload_id, **(data | lists), assets=assets, first_boot=first_boot, licences=licences
+    )
 
 
-def catalog() -> dict[str, Workload]:
+def user_workloads() -> Path:
+    """`~/.config/wraithdock/workloads`; under sudo, the invoking user's (PROF-22)."""
+    user = os.environ.get("SUDO_USER", "")
+    if user and user != "root":
+        return Path(os.path.expanduser(f"~{user}")) / ".config/wraithdock/workloads"
+    config = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(config) / "wraithdock/workloads"
+
+
+def catalog(own: Path | None = None) -> dict[str, Workload]:
+    """The built-in workloads, then the user's own; a built-in id is never replaced."""
     root = files("wraithdock.stick") / "workloads"
     entries = sorted((e for e in root.iterdir() if e.name.endswith(".toml")), key=lambda e: e.name)
-    return {e.name[:-5]: parse(e.name[:-5], e.read_text(encoding="utf-8")) for e in entries}
+    out = {e.name[:-5]: parse(e.name[:-5], e.read_text(encoding="utf-8")) for e in entries}
+    own = own or user_workloads()
+    for path in sorted(own.glob("*.toml")) if own.is_dir() else []:
+        if path.stem not in out:
+            try:
+                out[path.stem] = parse(path.stem, path.read_text(encoding="utf-8"))
+            except (ValueError, TypeError) as e:
+                raise ValueError(f"{path}: {e}") from e
+    return out
 
 
 @dataclass(frozen=True)
@@ -75,7 +98,7 @@ class Selection:
     services: tuple[str, ...]
     services_disabled: tuple[str, ...]
     first_boot: Mapping[str, tuple[str, ...]]
-    licences: tuple[str, ...]
+    licences: Mapping[str, str]  # what is selected -> its terms (PROF-21)
 
 
 def resolve(config: StickConfig, workloads: Mapping[str, Workload]) -> Selection:
@@ -100,6 +123,11 @@ def resolve(config: StickConfig, workloads: Mapping[str, Workload]) -> Selection
         aur.setdefault("docker-rootless-extras", []).append("containers")
         services = [s for s in services if s != "docker"]
         disabled.append("docker")
+    offered_services = set(disabled)
+    if stray := [s for s in config.start_services if s not in offered_services]:
+        raise ValueError(f"not a server service of the chosen workloads: {', '.join(stray)}")
+    services += [s for s in config.start_services if s not in services]  # PROF-19
+    disabled = [s for s in disabled if s not in config.start_services]
     for p in config.remove_packages:
         packages.pop(p, None)
         aur.pop(p, None)
@@ -114,8 +142,19 @@ def resolve(config: StickConfig, workloads: Mapping[str, Workload]) -> Selection
         services=tuple(services),
         services_disabled=tuple(disabled),
         first_boot={k: tuple(v) for w in chosen for k, v in w.first_boot.items()},
-        licences=tuple(w.licence for w in chosen if w.licence),
+        licences={
+            (w.id if key == "*" else key): terms
+            for w in chosen
+            for key, terms in w.licences.items()
+            if key == "*" or key in packages or key in aur
+        },
     )
+
+
+def unaccepted(config: StickConfig, workloads: Mapping[str, Workload]) -> dict[str, str]:
+    """Selected components whose terms the user has not accepted (PROF-21)."""
+    licences = resolve(config, workloads).licences
+    return {k: v for k, v in licences.items() if k not in config.accepted_licences}
 
 
 # -- the Arch sync database: names and sizes -----------------------------------------------------
@@ -265,3 +304,19 @@ def search_aur(term: str, limit: int = 2 * 1024 * 1024) -> list[Found]:  # pragm
     url = AUR_RPC.format(urllib.parse.quote(term, safe=""))
     with urllib.request.urlopen(url, timeout=10) as answer:  # noqa: S310 - a fixed https URL
         return parse_aur(answer.read(limit))
+
+
+def settle_licence(config: StickConfig, name: str, accept: bool) -> StickConfig:
+    """The wizard's answer to a licence: recorded, or the component is dropped (PROF-21)."""
+    if accept:
+        return replace(config, accepted_licences=(*config.accepted_licences, name))
+    if name in config.workloads:
+        return replace(config, workloads=tuple(w for w in config.workloads if w != name))
+    return toggle(config, name, False)
+
+
+def prerequisites(workload: Workload) -> str:
+    """What the PC the stick runs on must have; the node checks it again at boot (PROF-20)."""
+    from wraithdock.node.hardware import NEEDS
+
+    return "; ".join(f"needs {NEEDS.get(r, r)}" for r in workload.requires)

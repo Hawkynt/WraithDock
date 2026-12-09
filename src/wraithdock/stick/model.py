@@ -85,6 +85,8 @@ class StickConfig:
     remote_unlock: bool = False
     recovery_key: bool = False  # a second LUKS key from systemd-cryptenroll, shown once (IMG-25)
     docker_rootless: bool = False  # PROF-07: Docker per user instead of a root-equivalent group
+    start_services: tuple[str, ...] = ()  # PROF-19: server services the user starts at boot
+    accepted_licences: tuple[str, ...] = ()  # PROF-21: what the user accepted, never preset
     schema: int = SCHEMA
 
     @property

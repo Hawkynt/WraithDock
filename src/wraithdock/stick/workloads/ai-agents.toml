@@ -15,3 +15,6 @@ installer = [  # the vendors' official installers, into ~/.local/bin (PROF-08)
   "claude=https://claude.ai/install.sh",
   "agy=https://antigravity.google/cli/install.sh",
 ]
+
+[licences]  # PROF-21: the whole workload
+"*" = "Claude Code (Anthropic) and Antigravity CLI (Google) are proprietary; Codex CLI (OpenAI) is Apache-2.0. Each runs under its vendor's terms of service, which apply when you sign in. The stick ships no credentials."

@@ -39,6 +39,7 @@ SUBVOLUMES = {
 }
 MOUNT_OPTIONS = "noatime,compress=zstd:3"
 SELF = (sys.executable, "-m", "wraithdock.stick.cli")
+SERVERS = {"nginx", "httpd", "mariadb"}  # what `localhost-only` rebinds (PROF-19)
 
 
 @dataclass(frozen=True)
@@ -509,6 +510,12 @@ def plan(
                     prebind_reply,
                 ),
                 stdin="prebind",
+            )
+        )
+    if selection.services_disabled or set(selection.services) & SERVERS:
+        steps.append(
+            Step(
+                "server services listen on localhost only (PROF-19)", (*SELF, "localhost-only", MNT)
             )
         )
     services = list(selection.services) + (["scx.service"] if t.scheduler != "eevdf" else [])

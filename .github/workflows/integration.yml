@@ -31,11 +31,15 @@ jobs:
             select: long_gap
           - part: stick
             marker: end_to_end
-            select: not unlock_e2e and not workloads_e2e
+            select: not unlock_e2e and not workloads_e2e and not servers_e2e
           - part: workloads  # every language workload on one stick (PRD-08 AC-1), the long one
             marker: end_to_end
             select: workloads_e2e
             timeout: 180
+          - part: servers  # web, databases, VMs and Windows apps on one stick (AC-10..12)
+            marker: end_to_end
+            select: servers_e2e
+            timeout: 120
           - part: unlock  # a second stick image, built with remote unlock (IMG-32)
             marker: end_to_end
             select: unlock_e2e

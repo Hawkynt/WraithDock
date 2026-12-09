@@ -91,6 +91,8 @@ def parser() -> argparse.ArgumentParser:
     bs.add_argument("spec")
     bs.add_argument("root", type=Path)
     bs.add_argument("pacman_conf", type=Path)
+    lo = sub.add_parser("localhost-only", help=argparse.SUPPRESS)
+    lo.add_argument("root", type=Path)
     cd = sub.add_parser("check-dkms", help=argparse.SUPPRESS)
     cd.add_argument("root", type=Path)
     s = sub.add_parser("install-self", help=argparse.SUPPRESS)
@@ -138,6 +140,11 @@ def create(args: argparse.Namespace) -> int:
         print("note: remote unlock accepts only pre-bound clients; without --prebind it stays "
               "unused until the stick is created again", file=sys.stderr)  # fmt: skip
     selection = workloads.resolve(config, workloads.catalog())
+    if pending := workloads.unaccepted(config, workloads.catalog()):  # PROF-21
+        for name, terms in pending.items():
+            print(f"{name}: not accepted: {terms}", file=sys.stderr)
+        print("accept them in the wizard or list them in accepted_licences", file=sys.stderr)
+        return 2
     if not args.skip_size_check:
         if unknown := workloads.missing([*selection.packages]):
             print(f"unknown packages: {', '.join(unknown)}", file=sys.stderr)
@@ -160,8 +167,8 @@ def create(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 3
-    for licence in selection.licences:
-        print(f"licence: {licence}")
+    for name, terms in selection.licences.items():
+        print(f"licence accepted for {name}: {terms}")
     reply = ""
     feed_extra: dict[str, Callable[[], bytes]] = {}
     if args.prebind:
@@ -287,6 +294,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         ).stdout
         if failed := sources.dkms_failures(status, sources.kernels(args.root)):
             raise SystemExit(f"DKMS modules not built for every kernel: {', '.join(failed)}")
+    elif args.command == "localhost-only":
+        from wraithdock.stick import servers
+
+        for name in servers.localhost_only(args.root):
+            print(f"{name}: {servers.NOTE}")
     elif args.command == "install-self":
         install_self(args.root)
     elif args.command == "manifest":

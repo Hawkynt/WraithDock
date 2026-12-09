@@ -546,13 +546,25 @@ class Wizard:
         scroll.add(inner)
         tabs.append_page(scroll, gtk.Label(label="Workloads"))
         self.picks: dict[str, Any] = {}
+        self.starts: dict[str, tuple[str, Any]] = {}
+        self.accepted = self.config.accepted_licences
         for wid, w in sorted(self.catalog.items(), key=lambda kv: (kv[0] != "core", kv[1].name)):
             check = gtk.CheckButton(active=wid in self.config.workloads)
-            check.add(gtk.Label(label=f"{w.name} — {w.description}", xalign=0, wrap=True))
+            needs = workloads.prerequisites(w)  # PROF-20
+            text = f"{w.name} — {w.description}" + (f" ({needs})" if needs else "")
+            check.add(gtk.Label(label=text, xalign=0, wrap=True))
             check.set_sensitive(wid != "core")
             check.connect("toggled", self.workload_toggled)
             inner.pack_start(check, False, False, 0)
             self.picks[wid] = check
+            for service in w.services_disabled:  # PROF-19: installed, off unless chosen here
+                start = gtk.CheckButton(
+                    label=f"    start {service} at boot (listening on localhost only)",
+                    active=service in self.config.start_services,
+                )
+                start.connect("toggled", self.workload_toggled)
+                inner.pack_start(start, False, False, 0)
+                self.starts[service] = (wid, start)
             if wid == "containers":  # PROF-07
                 self.rootless = gtk.CheckButton(
                     label="    Rootless Docker: a daemon per user, no docker group "
@@ -561,6 +573,8 @@ class Wizard:
                 )
                 self.rootless.connect("toggled", self.workload_toggled)
                 inner.pack_start(self.rootless, False, False, 0)
+        for wid, start in self.starts.values():
+            start.set_sensitive(self.picks[wid].get_active())
         self.tabs = tabs
         self.additions, self.removals = self.config.add_packages, self.config.remove_packages
         extra = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=6, margin=8)
@@ -699,6 +713,12 @@ class Wizard:
             workloads=tuple(w for w, c in self.picks.items() if c.get_active()),
             add_packages=self.additions,
             remove_packages=self.removals,
+            start_services=tuple(
+                s
+                for s, (w, c) in self.starts.items()
+                if c.get_active() and self.picks[w].get_active()
+            ),
+            accepted_licences=self.accepted,
             tuning=tuning,
         )
 
@@ -738,7 +758,16 @@ class Wizard:
         self.problem_tuning.set_text("\n".join(about("tuning")))
         self.a.set_page_complete(self.pages["tuning"], not about("tuning"))
         serial = self.device.serial if self.device else None
-        ready = not problems and serial is not None and self.confirm.get_text().strip() == serial
+        try:
+            licensed = not workloads.unaccepted(config, self.catalog)  # PROF-21
+        except ValueError:
+            licensed = False
+        ready = (
+            not problems
+            and licensed
+            and serial is not None
+            and self.confirm.get_text().strip() == serial
+        )
         self.a.set_page_complete(self.pages["summary"], ready)
 
     def on_prepare(self, _a: Any, page: Any) -> None:
@@ -767,8 +796,41 @@ class Wizard:
         threading.Thread(target=work, daemon=True).start()
 
     def workload_toggled(self, *_: object) -> None:
+        for wid, start in self.starts.values():
+            start.set_sensitive(self.picks[wid].get_active())
+        self.settle_licences()
         self.refresh()
         self.show_packages()
+
+    def settle_licences(self) -> None:
+        """PROF-21: every newly selected licensed component asks before it stays selected."""
+        try:
+            pending = workloads.unaccepted(self.read(), self.catalog)
+        except ValueError:
+            return
+        for name, terms in pending.items():
+            if name not in workloads.unaccepted(self.read(), self.catalog):
+                continue  # settled meanwhile: a decline re-enters through workload_toggled
+            config = workloads.settle_licence(self.read(), name, self.confirm_licence(name, terms))
+            self.accepted = config.accepted_licences
+            self.additions, self.removals = config.add_packages, config.remove_packages
+            if name in self.picks and name not in config.workloads:
+                self.picks[name].set_active(False)  # toggles back into workload_toggled
+
+    def confirm_licence(self, name: str, terms: str) -> bool:
+        gtk = self.Gtk
+        dialog = gtk.MessageDialog(
+            transient_for=self.a,
+            modal=True,
+            message_type=gtk.MessageType.QUESTION,
+            buttons=gtk.ButtonsType.NONE,
+            text=f"Licence terms: {name}",
+        )
+        dialog.format_secondary_text(f"{terms}\n\nAccept these terms to keep {name} selected.")
+        dialog.add_buttons("Decline", gtk.ResponseType.REJECT, "Accept", gtk.ResponseType.ACCEPT)
+        accepted = bool(dialog.run() == gtk.ResponseType.ACCEPT)
+        dialog.destroy()
+        return accepted
 
     def show_packages(self) -> None:
         """PROF-23: every package with the workloads that chose it; uncheck to remove."""
@@ -804,6 +866,7 @@ class Wizard:
             self.package_note.set_text(str(e))
             return
         self.additions, self.removals = config.add_packages, config.remove_packages
+        self.settle_licences()
         self.GLib.idle_add(self.show_packages)
 
     def add_spec(self, spec: str) -> None:
@@ -813,6 +876,7 @@ class Wizard:
             self.package_note.set_text(str(e))
             return
         self.additions, self.removals = config.add_packages, config.remove_packages
+        self.settle_licences()
         self.source.set_text("")
         self.show_packages()
 
@@ -858,6 +922,8 @@ class Wizard:
             f"workloads: {_esc(', '.join(c.workloads))}\n"
             f"packages: {self.package_count(c)}; added: {_esc(', '.join(c.add_packages) or '-')}; "
             f"removed: {_esc(', '.join(c.remove_packages) or '-')}\n"
+            f"started at boot: {_esc(', '.join(c.start_services) or '-')}; "
+            f"licences accepted: {_esc(', '.join(c.accepted_licences) or '-')}\n"
             f"tuning: {t.preset}, swap {t.swap}, /tmp {t.tmp}, {t.scheduler}, {t.kernel}"
         )
 

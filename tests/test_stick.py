@@ -543,3 +543,158 @@ def test_the_rootless_socket_is_enabled_after_its_package_is_installed() -> None
     installed = whats.index("install the packages built from source")
     assert whats.index("rootless Docker in every user session") > installed
     assert whats.index("subordinate user and group IDs for dev") > whats.index("user dev")
+
+
+# -- server workloads and licences (PROF-19, PROF-21) --------------------------------------------
+
+
+def test_server_services_ship_disabled_unless_started_at_boot() -> None:
+    web = replace(DEV, workloads=("core", "web"))
+    selection = workloads.resolve(web, workloads.catalog())
+    assert "nginx" in selection.services_disabled and "nginx" not in selection.services
+    started = workloads.resolve(replace(web, start_services=("nginx",)), workloads.catalog())
+    assert "nginx" in started.services and "nginx" not in started.services_disabled
+    assert "httpd" in started.services_disabled
+
+
+def test_only_the_chosen_workloads_server_services_can_start_at_boot() -> None:
+    with pytest.raises(ValueError, match="mariadb"):
+        workloads.resolve(replace(DEV, start_services=("mariadb",)), workloads.catalog())
+
+
+def test_a_profile_with_started_services_and_licences_round_trips() -> None:
+    config = replace(
+        DEV,
+        workloads=("core", "web"),
+        start_services=("nginx",),
+        accepted_licences=("unrar",),
+    )
+    assert model.loads(model.dumps(config)) == config
+
+
+def test_server_configs_listen_on_localhost_only(tmp_path: Path) -> None:
+    from wraithdock.stick import servers
+
+    nginx = tmp_path / "etc/nginx/nginx.conf"
+    httpd = tmp_path / "etc/httpd/conf/httpd.conf"
+    for f in (nginx, httpd):
+        f.parent.mkdir(parents=True)
+    nginx.write_text("http {\n    server {\n        listen       80;\n        server_name  x;\n")
+    httpd.write_text("ServerRoot /etc/httpd\nListen 80\n#Listen 12.34.56.78:80\n")
+    (tmp_path / "etc/my.cnf.d").mkdir(parents=True)
+    done = servers.localhost_only(tmp_path)
+    assert "listen       127.0.0.1:80;" in nginx.read_text()
+    assert "\nListen 127.0.0.1:80\n" in httpd.read_text()
+    assert "#Listen 12.34.56.78:80" in httpd.read_text()
+    cnf = (tmp_path / "etc/my.cnf.d/wraithdock-localhost.cnf").read_text()
+    assert "[mysqld]" in cnf and "bind-address=127.0.0.1" in cnf
+    assert len(done) == 3
+    assert servers.localhost_only(tmp_path) == done  # idempotent: nothing rewritten twice
+    assert nginx.read_text().count("127.0.0.1") == 1
+
+
+def test_the_plan_makes_servers_localhost_only() -> None:
+    steps, _ = make_plan(replace(DEV, workloads=("core", "web"), start_services=("nginx",)))
+    names = [s.what for s in steps]
+    local = names.index("server services listen on localhost only (PROF-19)")
+    assert local < names.index("enable services")
+
+
+def test_licensed_components_need_explicit_acceptance() -> None:
+    catalog = workloads.catalog()
+    vms = replace(DEV, workloads=("core", "vms"))
+    assert workloads.unaccepted(vms, catalog) == {}
+    vmware = replace(vms, add_packages=("vmware-workstation",))
+    assert list(workloads.unaccepted(vmware, catalog)) == ["vmware-workstation"]
+    accepted = replace(vmware, accepted_licences=("vmware-workstation",))
+    assert workloads.unaccepted(accepted, catalog) == {}
+    agents = replace(DEV, workloads=("core", "ai-agents"))
+    assert list(workloads.unaccepted(agents, catalog)) == ["ai-agents"]
+    unrar = replace(DEV, workloads=("core", "archives"), add_packages=("unrar",))
+    assert list(workloads.unaccepted(unrar, catalog)) == ["unrar"]
+
+
+def test_no_default_profile_or_preset_preselects_a_licensed_component() -> None:
+    catalog = workloads.catalog()
+    for preset in model.PRESETS:
+        config = model.with_preset(DEV, preset)
+        assert workloads.unaccepted(config, catalog) == {}
+    licensed = {k for w in catalog.values() for k in w.licences}
+    assert licensed and not licensed & set(model.StickConfig("x", ()).workloads)
+
+
+def test_create_refuses_unaccepted_licences(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    profile = tmp_path / "p.toml"
+    model.save(replace(DEV, workloads=("core", "ai-agents")), profile)
+    argv = [
+        "create",
+        "--profile",
+        str(profile),
+        "--image-file",
+        str(tmp_path / "x.img"),
+        "--size",
+        "64G",
+    ]
+    assert cli.main([*argv, "--dry-run", "--skip-size-check"]) == 2
+    assert "ai-agents" in capsys.readouterr().err
+
+
+def test_accepting_records_and_declining_drops_the_component() -> None:
+    catalog = workloads.catalog()
+    config = replace(
+        DEV, workloads=("core", "vms", "ai-agents"), add_packages=("vmware-workstation",)
+    )
+    taken = workloads.settle_licence(config, "vmware-workstation", True)
+    assert taken.accepted_licences == ("vmware-workstation",)
+    dropped = workloads.settle_licence(config, "vmware-workstation", False)
+    assert "vmware-workstation" not in dropped.add_packages and "vms" in dropped.workloads
+    agents = workloads.settle_licence(config, "ai-agents", False)
+    assert "ai-agents" not in agents.workloads
+    assert list(workloads.unaccepted(agents, catalog)) == ["vmware-workstation"]
+
+
+def test_the_wizard_states_hardware_prerequisites() -> None:
+    catalog = workloads.catalog()
+    assert "VT-x/AMD-V" in workloads.prerequisites(catalog["vms"])
+    assert "Vulkan" in workloads.prerequisites(catalog["windows"])
+    assert workloads.prerequisites(catalog["python"]) == ""
+
+
+def test_user_workloads_join_the_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PROF-22: one manifest file in ~/.config/wraithdock/workloads/ is one more workload."""
+    monkeypatch.delenv("SUDO_USER", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    own = tmp_path / "wraithdock/workloads"
+    own.mkdir(parents=True)
+    (own / "lab-tools.toml").write_text(
+        'schema = 1\nname = "Lab tools"\ndescription = "mine"\npackages = ["nmap"]\n'
+    )
+    (own / "python.toml").write_text('schema = 1\nname = "Not Python"\ndescription = "x"\n')
+    catalog = workloads.catalog()
+    assert catalog["lab-tools"].packages == ("nmap",) and catalog["python"].name == "Python"
+    selection = workloads.resolve(replace(DEV, workloads=("core", "lab-tools")), catalog)
+    assert selection.packages["nmap"] == ("lab-tools",)
+    (own / "broken.toml").write_text("schema = 7\n")
+    with pytest.raises(ValueError, match="broken"):
+        workloads.catalog()
+
+
+def test_nginx_hands_php_to_php_fpm(tmp_path: Path) -> None:
+    """AC-11: http://localhost/info.php is PHP output from nginx + php-fpm."""
+    from wraithdock.stick import servers
+
+    nginx = tmp_path / "etc/nginx/nginx.conf"
+    nginx.parent.mkdir(parents=True)
+    (tmp_path / "etc/php/php-fpm.d").mkdir(parents=True)
+    nginx.write_text(
+        "    server {\n        listen       80;\n        location / {\n"
+        "            root   /usr/share/nginx/html;\n        }\n"
+        "        #location ~ \\.php$ {\n        #    fastcgi_pass   127.0.0.1:9000;\n"
+    )
+    servers.localhost_only(tmp_path)
+    servers.localhost_only(tmp_path)
+    text = nginx.read_text()
+    assert text.count("fastcgi_pass unix:/run/php-fpm/php-fpm.sock;") == 1
+    assert text.index("fastcgi_pass unix:") < text.index("location / {")

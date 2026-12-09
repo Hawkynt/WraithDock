@@ -8,4 +8,6 @@ aur_optional = ["vmware-workstation", "vagrant"]
 services = []
 services_disabled = ["libvirtd"]
 requires = ["kvm"]
-licence = "VMware Workstation is proprietary; its licence is accepted in the wizard"
+
+[licences]  # PROF-21: shown in the wizard, accepted explicitly
+vmware-workstation = "VMware Workstation is proprietary software under Broadcom's end user licence agreement, which its installer shows. It is not open source and may not be redistributed."

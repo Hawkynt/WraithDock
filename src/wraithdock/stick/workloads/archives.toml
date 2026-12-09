@@ -2,9 +2,12 @@ schema = 1
 name = "Archives"
 description = "7-Zip and every common compressor."
 packages = ["7zip", "zstd", "xz", "lz4", "brotli", "lzip", "zip", "unzip", "cabextract"]
-optional = []
+optional = ["unrar"]
 aur = []
 aur_optional = []
 services = []
 services_disabled = []
 requires = []
+
+[licences]  # PROF-21
+unrar = "UnRAR is freeware under RARLAB's own licence, not open source: its code may be used to extract RAR archives, but not to re-create the RAR compression algorithm."
