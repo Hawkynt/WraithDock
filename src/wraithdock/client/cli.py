@@ -1,11 +1,369 @@
-"""`wraithdock`: the client command line (specs/PRD-05-client-core.md, CLI-14)."""
+"""`wraithdock`: discover, bind and use nodes (PRD-05 CLI-14..17, PRD-06).
+
+Exit codes: 0 ok, 2 usage, 3 node offline, 4 auth, 5 host key, 6 remote error (CLI-17).
+"""
 
 from __future__ import annotations
 
+import argparse
+import getpass
+import json
+import shutil
+import subprocess
+import sys
+import time
 from collections.abc import Sequence
+from dataclasses import asdict, replace
+from pathlib import Path
 
-from wraithdock.common.entry import run
+from wraithdock import __version__
+from wraithdock.client import discovery, machine, registry, ssh
+
+CODES = {
+    "unreachable": ssh.EXIT_OFFLINE,
+    "auth": ssh.EXIT_AUTH,
+    "skew": ssh.EXIT_AUTH,
+    "host-key": ssh.EXIT_HOSTKEY,
+}
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="wraithdock", description=__doc__.split("\n")[0])
+    p.add_argument("--version", action="version", version=f"wraithdock {__version__}")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("discover", help="nodes announcing themselves on the local network")
+    a = sub.add_parser("add", help="a node by address (no scanning)")
+    a.add_argument("address", help="host[:port]")
+    b = sub.add_parser("bind", help="pair with a node whose pairing window is open")
+    b.add_argument("node", nargs="?", help="discovered name, address, or wraithdock:// link")
+    b.add_argument("--qr-image", type=Path)
+    b.add_argument("--fingerprint", help="the host key fingerprint shown on the node's console")
+    b.add_argument("--yes", action="store_true", help="the fingerprint was compared already")
+    sub.add_parser("nodes", help="known nodes and their state")
+    for verb in ("terminal", "sessions", "disconnect", "reconnect", "unbind", "doctor-node"):
+        sub.add_parser(verb).add_argument("node")
+    r = sub.add_parser("run", help="start a program on a node")
+    r.add_argument("node")
+    kind = r.add_mutually_exclusive_group()
+    kind.add_argument("--gui", dest="kind", action="store_const", const="gui")
+    kind.add_argument("--tui", dest="kind", action="store_const", const="tui")
+    kind.add_argument("--job", dest="kind", action="store_const", const="job")
+    r.add_argument("--app", default="", help="desktop entry id instead of a command")
+    r.add_argument("argv", nargs="*")
+    st = sub.add_parser("stop", help="end one session on a node")
+    st.add_argument("node")
+    st.add_argument("session")
+    s = sub.add_parser("ssh", help="plain ssh to a node, renewing the certificate first")
+    s.add_argument("node")
+    s.add_argument("argv", nargs="*")
+    u = sub.add_parser("update", help="update a node (PRD-08)")
+    u.add_argument("node")
+    u.add_argument("--what", choices=("agents", "system", "all"), default="all")
+    sub.add_parser("doctor", help="versions, registry and per-node state")
+    c = sub.add_parser("config", help="write ssh_config; --include adds it to ~/.ssh/config")
+    c.add_argument("--include", action="store_true")
+    sub.add_parser("probe", help="probe every node once (the client service does this in a loop)")
+    return p
+
+
+def emit(args: argparse.Namespace, data: object, text: str) -> None:
+    print(json.dumps(data) if args.json else text)
+
+
+def node_state(reg: registry.Registry, node: registry.Node, event: str, error: str = "") -> None:
+    try:
+        node.state = machine.step(node.state, event)
+    except machine.IllegalTransition:
+        return
+    node.last_error = error
+    reg.save(node)
+
+
+def probe(reg: registry.Registry, node: registry.Node) -> int:
+    if not machine.wants_probe(node.state):
+        return CODES.get(node.state, 0)
+    node_state(reg, node, "probe")
+    try:
+        if ssh.renewal_due(node.cert_expiry):
+            ssh.renew(reg, node)
+            registry.write_config(reg, ssh.runtime_dir())
+        gen = ssh.rpc(node, "generation")
+        ended = machine.ended_sessions(node.generation, gen)
+        if ended:
+            node.attachments = {k: v for k, v in node.attachments.items() if k not in ended}
+        node.generation = {k: v for k, v in gen.items() if k != "v"}
+        node.last_seen = time.time()
+        node_state(reg, node, "ok")
+        return 0
+    except ConnectionError as e:
+        node_state(reg, node, e.args[0], e.args[1] if len(e.args) > 1 else "")
+        return CODES.get(e.args[0], ssh.EXIT_OFFLINE)
+
+
+def bind(args: argparse.Namespace, reg: registry.Registry) -> int:
+    if args.qr_image:
+        invite = ssh.qr_image(args.qr_image)
+    elif args.node and args.node.startswith("wraithdock://"):
+        invite = ssh.parse_uri(args.node)
+    else:
+        seen = {s.name: s for s in discovery.browse()}
+        target = seen.get(args.node or "")
+        host, _, port = (args.node or "").partition(":")
+        invite = ssh.Invite(
+            target.id if target else "",
+            target.address if target else host,
+            target.port if target else int(port or 22),
+            "",
+            "",
+        )
+        if not invite.host:
+            print("bind needs a node name, address or wraithdock:// link", file=sys.stderr)
+            return ssh.EXIT_USAGE
+    seen_key = ssh.scan(invite.host, invite.port)
+    if invite.host_key and seen_key != invite.host_key:
+        print("host key differs from the QR code: refusing (TRUST-06)", file=sys.stderr)
+        return ssh.EXIT_HOSTKEY
+    fp = ssh.fingerprint(seen_key)
+    if not invite.host_key and not args.yes:
+        if args.fingerprint and args.fingerprint != fp:
+            print(f"host key {fp} does not match {args.fingerprint}", file=sys.stderr)
+            return ssh.EXIT_HOSTKEY
+        if (
+            not args.fingerprint
+            and input(f"Node host key {fp}\nSame as on its console? [y/N] ").lower() != "y"
+        ):
+            return ssh.EXIT_HOSTKEY
+    invite = replace(invite, host_key=seen_key)  # confirmed above: pin exactly this key
+    code = getpass.getpass("Pairing code from the node's console: ")
+    client_id = ssh.new_client_id()
+    node = registry.Node(id=invite.node_id or client_id, name="pending")
+    for known in reg.nodes():
+        if known.id == invite.node_id and known.host_key and known.host_key.split()[1] != seen_key:
+            print("known node with a different host key: refusing (TRUST-19)", file=sys.stderr)
+            return ssh.EXIT_HOSTKEY
+    tmp_keys = reg.keys(f"pending-{client_id}")
+    enrollment = ssh.keygen(tmp_keys / "enrollment", f"wraithdock enrollment {client_id}")
+    login = ssh.keygen(tmp_keys / "login", f"wraithdock login {client_id}")
+    reply = ssh.enroll(
+        invite,
+        code,
+        {
+            "client_id": client_id,
+            "client_name": getpass.getuser()[:64] or "client",
+            "enrollment_pubkey": enrollment,
+            "login_pubkey": login,
+        },
+    )
+    if str(reply["host_pubkey"]).split()[1] != seen_key:
+        print("enrollment answer names another host key: refusing", file=sys.stderr)
+        return ssh.EXIT_HOSTKEY
+    node = registry.Node(
+        id=str(reply["node_id"]),
+        name="node",
+        host_key=str(reply["host_pubkey"]),
+        addresses=[invite.host],
+        port=int(str(reply["ssh_port"])),
+        client_id=client_id,
+    )
+    keys = reg.keys(node.id)
+    for f in tmp_keys.iterdir():
+        f.replace(keys / f.name)
+    tmp_keys.rmdir()
+    ssh.store_cert(reg, node, reply)
+    node.name = invite.host.split(".")[0].lower() if not invite.host[0].isdigit() else node.id[:8]
+    node.state = "unknown"
+    reg.save(node)
+    registry.write_config(reg, ssh.runtime_dir())
+    emit(
+        args,
+        asdict(node),
+        f"bound {node.alias} ({fp}); try: wraithdock terminal {node.name}",
+    )
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    return run("wraithdock", "Discover, bind and use WraithDock nodes.", argv)
+    args = parser().parse_args(argv)
+    reg = registry.Registry()
+    cmd = args.command
+    try:
+        if cmd == "discover":
+            seen = discovery.browse()
+            emit(
+                args,
+                [asdict(s) for s in seen],
+                "\n".join(
+                    f"{s.name:20} {s.address}:{s.port}  enroll={s.txt.get('enroll', '?')}  {s.id}"
+                    for s in seen
+                )
+                or "no nodes seen",
+            )
+        elif cmd == "add":
+            host, _, port = args.address.partition(":")
+            node = registry.Node(
+                id=ssh.new_client_id(),
+                name=host.split(".")[0].lower(),
+                addresses=[host],
+                port=int(port or 22),
+            )
+            reg.save(node)
+            emit(
+                args,
+                asdict(node),
+                f"added {node.name}; bind it with: wraithdock bind {args.address}",
+            )
+        elif cmd == "bind":
+            return bind(args, reg)
+        elif cmd == "nodes":
+            nodes = list(reg.nodes())
+            emit(
+                args,
+                [asdict(n) for n in nodes],
+                "\n".join(
+                    f"{n.alias:22} {n.state:18} {n.addresses[0] if n.addresses else '-':16} "
+                    f"cert until {n.cert_expiry or '-'}  {n.last_error[:40]}"
+                    for n in nodes
+                )
+                or "no nodes; try: wraithdock discover",
+            )
+        elif cmd == "probe":
+            worst = 0
+            for node in reg.nodes():
+                if node.bound:
+                    worst = max(worst, probe(reg, node))
+            return worst
+        elif cmd in ("terminal", "ssh"):
+            node = reg.get(args.node)
+            if (code := probe(reg, node)) and code != ssh.EXIT_OK:
+                print(f"{node.alias}: {node.state} {node.last_error}", file=sys.stderr)
+                return code
+            remote = ["tmux", "new-session", "-A", "-s", "wd"] if cmd == "terminal" else args.argv
+            return ssh.run_interactive(
+                ssh_argv_tty(node, remote, cmd == "terminal" or not args.argv)
+            )
+        elif cmd == "run":
+            node = reg.get(args.node)
+            reply = ssh.rpc(
+                node, "launch", {"kind": args.kind or "gui", "app_id": args.app, "argv": args.argv}
+            )
+            if (args.kind or "gui") == "gui":
+                attach(node)
+            emit(args, reply, f"started {reply['session']}")
+        elif cmd == "sessions":
+            node = reg.get(args.node)
+            reply = ssh.rpc(node, "sessions")
+            emit(args, reply, json.dumps(reply, indent=2))
+        elif cmd == "stop":
+            emit(args, ssh.rpc(reg.get(args.node), "stop", {"session": args.session}), "stopped")
+        elif cmd in ("disconnect", "reconnect"):
+            node = reg.get(args.node)
+            node_state(reg, node, cmd)
+            if cmd == "disconnect":
+                subprocess.run(
+                    [
+                        "ssh",
+                        "-F",
+                        str(registry.config_home() / "ssh_config"),
+                        "-O",
+                        "exit",
+                        node.alias,
+                    ],
+                    capture_output=True,
+                    check=False,
+                )
+            emit(args, {"node": node.alias, "state": node.state}, f"{node.alias}: {node.state}")
+        elif cmd == "unbind":
+            node = reg.get(args.node)
+            revoked = ssh.revoke_self(reg, node)
+            shutil.rmtree(reg.keys(node.id))
+            if revoked:
+                reg.delete(node)
+            else:  # TRUST-17: local data goes now, the node is told later
+                node.pending_revocation, node.client_id, node.state = 1, "", "disconnected"
+                reg.save(node)
+            registry.write_config(reg, ssh.runtime_dir())
+            emit(
+                args,
+                {"revoked": revoked},
+                "unbound"
+                + ("" if revoked else "; node offline, revocation pending")
+                + "\nexisting SSH sessions keep running until ended (TRUST-18)",
+            )
+        elif cmd == "update":
+            node = reg.get(args.node)
+            return ssh.run_interactive(
+                ssh_argv_tty(node, ["sudo", "wraithdock-node", "update", f"--{args.what}"], True)
+            )
+        elif cmd == "doctor":
+            return doctor(args, reg)
+        elif cmd == "doctor-node":
+            emit(args, asdict(reg.get(args.node)), json.dumps(asdict(reg.get(args.node)), indent=2))
+        elif cmd == "config":
+            path = registry.write_config(reg, ssh.runtime_dir())
+            if args.include and registry.add_include(Path.home() / ".ssh/config"):
+                print(f"added `{registry.include_line()}` to ~/.ssh/config")
+            print(path)
+    except LookupError as e:
+        print(e, file=sys.stderr)
+        return ssh.EXIT_USAGE
+    except ConnectionError as e:
+        print(f"{e.args[-1]}", file=sys.stderr)
+        return CODES.get(e.args[0], ssh.EXIT_OFFLINE)
+    except RuntimeError as e:
+        print(f"remote error: {e}", file=sys.stderr)
+        return ssh.EXIT_REMOTE
+    return 0
+
+
+def ssh_argv_tty(node: registry.Node, remote: list[str], tty: bool) -> list[str]:
+    return ssh.ssh_argv(node, *remote, tty=tty, batch=False)
+
+
+def attach(node: registry.Node) -> None:
+    """A stock `xpra attach` through the node's alias, unless one is attached already."""
+    conf = registry.config_home() / "ssh_config"
+    marker = f"ssh://{node.alias}/100"
+    running = (
+        subprocess.run(["pgrep", "-f", marker], capture_output=True, check=False).returncode == 0
+    )
+    if not running:
+        subprocess.Popen(
+            ["xpra", "attach", marker, f"--ssh=ssh -F {conf}", "--splash=no"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+
+
+def doctor(args: argparse.Namespace, reg: registry.Registry) -> int:
+    def version(*argv: str) -> str:
+        try:
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=5, check=False)
+        except FileNotFoundError:
+            return "missing"
+        return (
+            (done.stdout or done.stderr).strip().splitlines()[0]
+            if (done.stdout or done.stderr)
+            else "?"
+        )
+
+    report = {
+        "wraithdock": __version__,
+        "ssh": version("ssh", "-V"),
+        "xpra": version("xpra", "--version"),
+        "tmux": version("tmux", "-V"),
+        "avahi": version("avahi-browse", "--version"),
+        "registry_schema": reg.migrate(),
+        "nodes": [
+            {
+                "alias": n.alias,
+                "state": n.state,
+                "last_error": n.last_error,
+                "cert_expiry": n.cert_expiry,
+            }
+            for n in reg.nodes()
+        ],
+    }
+    emit(args, report, json.dumps(report, indent=2))
+    return 0
