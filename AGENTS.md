@@ -47,6 +47,23 @@ holds.
 Stable releases are **manual** (`gh workflow run release.yml`) — never cut one unless explicitly
 asked.
 
+## Issues, branches and pull requests
+
+Every step of `specs/CHECKLIST.md` has an issue; the checklist links it. Epics (`type:epic`) collect
+the issues of one component, milestones the issues of one phase.
+
+- **One branch per issue, named `<issue>-<slug>`** (e.g. `12-stick-config-model`). Pushing it marks
+  the issue `status:in-progress` automatically (`issue-status.yml`).
+- **The pull request description says `Closes #<issue>`** for every issue it completes, one line
+  each. Opening the pull request marks those issues `status:in-review`. The train squashes with the
+  description as the commit message, so landing closes the issues, and the repository deletes the
+  merged branch. A pull request that only advances an issue says `Refs #<issue>` instead.
+- **Tick the checklist box in the same pull request** that closes the issue.
+- Status labels are automation's job: `status:ready`, `status:in-progress`, `status:in-review`, and
+  by hand only `status:blocked` and `status:needs-decision` (say in a comment what it waits for).
+  `area:*`, `type:*` and `priority:*` (from the PRD's MUST/SHOULD/MAY) are set when the issue is
+  created.
+
 ## Tests come in two tiers
 
 A test is in the **fast tier** unless it says otherwise — that direction, never the other, because

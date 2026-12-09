@@ -1,0 +1,106 @@
+name: Issue status
+
+# Keeps the `status:*` labels of the checklist issues in step with the work, so nobody maintains them
+# by hand (AGENTS.md, "Issues, branches and pull requests"):
+#
+#   branch `<issue>-<slug>` pushed        -> status:in-progress
+#   pull request opened / ready           -> status:in-review on every issue it closes (`Closes #n`)
+#   pull request closed without merging   -> back to status:in-progress
+#   issue closed                          -> every status:* label removed
+#
+# Merging closes the issues itself: the squash commit carries the pull request description, and
+# its `Closes #n` closes them when the train lands it. The merged branch is deleted by the repository
+# setting. A merge or close made with GITHUB_TOKEN (the merge train) fires no workflow event, so the
+# hourly sweep removes status labels that closed issues still carry.
+#
+# pull_request_target, never pull_request: a fork's pull request needs the write token to label
+# issues. Nothing here checks out or runs code from the pull request.
+on:
+  create: {}
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, closed]
+  issues:
+    types: [closed]
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch: {}
+
+permissions:
+  issues: write
+  pull-requests: read
+
+concurrency:
+  group: issue-status
+  cancel-in-progress: false
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      EVENT: ${{ github.event_name }}
+      ACTION: ${{ github.event.action }}
+      REF_TYPE: ${{ github.event.ref_type }}
+      REF: ${{ github.event.ref }}
+      PR: ${{ github.event.pull_request.number }}
+      DRAFT: ${{ github.event.pull_request.draft }}
+      MERGED: ${{ github.event.pull_request.merged }}
+      ISSUE: ${{ github.event.issue.number }}
+    steps:
+      - name: Update status labels
+        run: |
+          set -euo pipefail
+          STATUS=(status:ready status:in-progress status:blocked status:needs-decision status:in-review)
+
+          # Sets exactly one status label on an open issue; removes all of them when `$2` is empty.
+          set_status() {
+            local issue=$1 wanted=${2:-} args=() label
+            for label in "${STATUS[@]}"; do
+              [ "$label" = "$wanted" ] || args+=(--remove-label "$label")
+            done
+            [ -n "$wanted" ] && args+=(--add-label "$wanted")
+            gh issue edit "$issue" --repo "$REPO" "${args[@]}" >/dev/null 2>&1 \
+              || echo "::notice::issue #$issue not updated"
+          }
+
+          closing_issues() {
+            gh pr view "$PR" --repo "$REPO" --json closingIssuesReferences \
+              --jq '.closingIssuesReferences[].number'
+          }
+
+          case "$EVENT" in
+            create)
+              [ "$REF_TYPE" = branch ] || exit 0
+              if [[ "$REF" =~ ^([0-9]+)- ]]; then
+                issue=${BASH_REMATCH[1]}
+                state=$(gh issue view "$issue" --repo "$REPO" --json state --jq .state 2>/dev/null || echo NONE)
+                [ "$state" = OPEN ] && set_status "$issue" status:in-progress
+              fi
+              ;;
+            pull_request_target)
+              case "$ACTION" in
+                opened|reopened|ready_for_review)
+                  [ "$DRAFT" = true ] && exit 0
+                  for issue in $(closing_issues); do set_status "$issue" status:in-review; done
+                  ;;
+                closed)
+                  [ "$MERGED" = true ] && exit 0
+                  for issue in $(closing_issues); do set_status "$issue" status:in-progress; done
+                  ;;
+              esac
+              ;;
+            issues)
+              set_status "$ISSUE" ""
+              ;;
+            schedule|workflow_dispatch)
+              for label in "${STATUS[@]}"; do
+                gh issue list --repo "$REPO" --state closed --label "$label" --limit 200 \
+                  --json number --jq '.[].number'
+              done | sort -un | while read -r issue; do
+                set_status "$issue" ""
+                echo "cleared status labels of closed issue #$issue"
+              done
+              ;;
+          esac

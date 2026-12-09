@@ -60,6 +60,13 @@ The shared `polyglot-ci.yml` applies these filters; every test sees `TEST_TIER` 
 - **Measure over a window long enough to mean something.** A test that reads a rate needs a sustained
   sample; run it to a *duration*, not to a fixed iteration count, and mark it `performance`.
 
+## Issues and branches
+
+Pick an issue (the `status:ready` ones in the current milestone are unblocked), branch as
+`<issue>-<slug>`, and put `Closes #<issue>` in the pull request description. Status labels follow
+automatically, landing closes the issue and the merged branch is deleted. Details: AGENTS.md,
+"Issues, branches and pull requests".
+
 ## Commit conventions
 
 - One concern per commit, with a descriptive body.
