@@ -1,23 +1,48 @@
-# PRD-08 — Development profiles, AI agent CLIs and updates
+# PRD-08 — Workloads, AI agent CLIs and updates
 
 **Status:** Draft · **Milestone:** M5 · **Source:** README "Support matrix", "Development profiles and updates"
 
 ## Purpose
 
-A node with the `full` profile can build and run every language in the support matrix, run containers, and host the three agent CLIs, with explicit, safe update paths.
+Each stick carries exactly the tools its role needs. The `wraithdock-stick` wizard (PRD-02) offers a **workload catalog** that works like Visual Studio's installer: workloads (".NET development", "Rust development", "Containers", …) bundle a set of components, each with required, recommended and optional parts, and show their sizes. The selection is saved in the stick profile so a second worker of the same kind is two clicks away. A node with every workload selected can build and run every language in the support matrix, run containers, and host the three agent CLIs, with explicit, safe update paths.
 
-## Requirements — profiles
+## Workload catalog (initial)
+
+| Workload | Recommended components | Optional components |
+| --- | --- | --- |
+| Core (always) | firmware, NetworkManager/iwd, OpenSSH, Avahi + nss-mdns, tmux, Git, Git LFS, sudo, wraithdock-node | neovim, htop, btop |
+| Remote GUI apps | Xpra (pinned), Xvfb/dummy driver, xterm, D-Bus, fonts, GTK3/4 + Qt runtimes, Mesa | VirtualGL; file managers as remote apps: failBrauwser, Thunar, Dolphin, Nautilus |
+| Desktop session | — (pick one or more) | tileWin (+ tilewin-panel), KDE Plasma, GNOME, Xfce; a display manager; used when the stick runs on a PC with a screen and for Xpra's desktop-mode fallback |
+| Filesystems | btrfs-progs, e2fsprogs, xfsprogs, dosfstools, exfatprogs, ntfs-3g, f2fs-tools, squashfs-tools, udftools, mtools, cryptsetup, lvm2, mdadm | ZFS (`zfs-dkms`), bcachefs-tools, hfsprogs, apfs-fuse, nilfs-utils, jfsutils (built where only AUR/DKMS sources exist, PROF-16) |
+| Image | ImageMagick, libvips, exiftool, optipng, oxipng, pngcrush, jpegoptim, libjxl, libavif, libheif, libwebp | GraphicsMagick, GIMP, Inkscape (as remote GUI apps) |
+| Documents | Ghostscript, poppler, qpdf, pandoc | TeX Live (scheme selectable), LibreOffice headless |
+| Video | FFmpeg, x264, x265, SVT-AV1, dav1d, mkvtoolnix-cli, mediainfo, GStreamer plugins | VA-API/VDPAU drivers (intel-media-driver, libva-mesa-driver), yt-dlp |
+| Audio | SoX, FLAC, LAME, opus-tools, vorbis-tools, WavPack | Audacity (as a remote GUI app) |
+| Archives | 7-Zip, zstd, xz, lz4, brotli, lzip, zip/unzip, cabextract | unrar (non-free, opt-in) |
+| Python | python, pip, pipx, venv | uv, poetry, pyenv-style extra interpreters |
+| Node.js / TypeScript | nodejs LTS, npm, TypeScript | pnpm, yarn, other Node majors |
+| Rust | rustup, stable toolchain, clippy, rustfmt | nightly toolchain, extra targets, cargo-nextest |
+| C / C++ | gcc, clang, cmake, ninja, make, gdb | lldb, valgrind, vcpkg, conan, ccache |
+| .NET (C#, F#, VB.NET) | .NET SDK (current LTS) | additional SDK channels (e.g. 8, 9, 10) side by side |
+| Java / Kotlin | JDK (LTS), Gradle, Maven, Kotlin | other JDK versions |
+| Perl | perl, cpanminus | Perl::Critic, Perl::Tidy |
+| Containers | Docker Engine, Compose, Buildx | rootless mode, Podman |
+| Office / VBA | LibreOffice (with VBA compatibility limits documented) | — |
+| AI agents | — (each agent chosen individually) | Codex, Claude Code, Antigravity CLI |
+| Editors | — | VS Code (code-oss), JetBrains Toolbox (first-boot download) |
+
+## Requirements — workloads
 
 | ID | Requirement |
 | --- | --- |
-| PROF-01 | **MUST** define the profiles as declarative manifests in `image/profiles/<name>.toml`: Arch packages, enabled units, vendor tools, `includes` for composition. `full` = all. |
+| PROF-01 | **MUST** define workloads as declarative manifests in `image/workloads/<id>.toml`: title, description, components (each with Arch packages, enabled units, vendor installers, size estimate and `required`/`recommended`/`optional`), and dependencies on other workloads. "Everything" selects all. |
 | PROF-02 | **MUST** resolve package names at build time and fail the build on any missing package (no silent drops). Record the resolved versions in the image manifest (IMG-16). |
-| PROF-03 | **MUST** have `base` include: firmware, NetworkManager or iwd, OpenSSH, Avahi + nss-mdns, tmux, Git, Git LFS, sudo, the wraithdock-node package. |
-| PROF-04 | **MUST** have `gui` include Xpra (pinned per PRD-01), xorg-server-xvfb/dummy driver, xterm, DBus, fonts, GTK3/4 and Qt runtimes, Mesa. VirtualGL is optional. |
-| PROF-05 | **MUST** have `dev` include: Python (+ pipx, venv), Perl (+ cpanminus), .NET SDK (C#, VB.NET, F#), GCC, Clang, CMake, Ninja, Make, GDB, rustup, JDK, Kotlin, Gradle, Maven, Node.js + npm, TypeScript. |
-| PROF-06 | **MUST** have `office` include LibreOffice, and the docs must state the VBA compatibility limits. |
-| PROF-07 | **MUST** have `containers` include Docker Engine, Compose and Buildx, with storage on `@docker`, and no TCP daemon socket. The docs explain that `docker` group membership is root-equivalent; rootless mode is offered as an option. |
-| PROF-08 | **MUST** have `agents` install Codex (npm `@openai/codex` in a user prefix), Claude Code (official native installer) and Antigravity CLI `agy` (official installer) as the development user, at first boot if the license does not allow redistribution. No credentials are baked in. |
+| PROF-03 | **MUST** have the Core workload include: firmware, NetworkManager or iwd, OpenSSH, Avahi + nss-mdns, tmux, Git, Git LFS, sudo, the wraithdock-node package. |
+| PROF-04 | **MUST** have the Remote GUI apps workload include Xpra (pinned per PRD-01), xorg-server-xvfb/dummy driver, xterm, DBus, fonts, GTK3/4 and Qt runtimes, Mesa. VirtualGL is optional. |
+| PROF-05 | **MUST** provide language workloads that together include: Python (+ pipx, venv), Perl (+ cpanminus), .NET SDK (C#, VB.NET, F#), GCC, Clang, CMake, Ninja, Make, GDB, rustup, JDK, Kotlin, Gradle, Maven, Node.js + npm, TypeScript. |
+| PROF-06 | **MUST** have the Office workload include LibreOffice, and the docs must state the VBA compatibility limits. |
+| PROF-07 | **MUST** have the Containers workload include Docker Engine, Compose and Buildx, with storage on `@docker`, and no TCP daemon socket. The docs explain that `docker` group membership is root-equivalent; rootless mode is offered as an option. |
+| PROF-08 | **MUST** have the AI agents workload install Codex (npm `@openai/codex` in a user prefix), Claude Code (official native installer) and Antigravity CLI `agy` (official installer) as the development user, at first boot if the license does not allow redistribution. No credentials are baked in. |
 
 ## Requirements — updates
 
@@ -28,15 +53,30 @@ A node with the `full` profile can build and run every language in the support m
 | PROF-11 | **MUST** have `--all` combine both, warn first if the kernel, Xpra or systemd will change, and never reboot, kill sessions or restart displays on its own. |
 | PROF-12 | **MUST** log each update to the node journal (`wraithdock-update` identifier) and keep the previous kernel entry bootable (IMG-10). If snapshots are enabled, take a Btrfs snapshot `@-pre-update-<ts>` first. |
 
+## Requirements — catalog behaviour
+
+| ID | Requirement |
+| --- | --- |
+| PROF-13 | **MUST** show per-component and per-workload size estimates in the wizard, and resolve dependencies between workloads (deselecting one that another needs explains why). |
+| PROF-14 | **MUST** allow side-by-side versions where the ecosystem supports it (.NET SDK channels, JDKs, Node majors, Rust toolchains) as optional components. |
+| PROF-15 | **SHOULD** let a running node add or remove workloads later (`wraithdock-node workloads add rust`, or `wraithdock workloads <node>` from the client), using the same manifests as the wizard. |
+| PROF-16 | **MUST** let a component come from the AUR or from a Git source when Arch has no package (tileWin, failBrauwser, ZFS, apfs-fuse). The stick tool builds it at creation time in a clean chroot (`makechrootpkg`), caches the built package on the builder, and records source URL, commit and checksum in the manifest. DKMS modules are built against the selected kernel flavour (IMG-41), and a module that fails to build fails that component visibly, never silently. The wizard marks such components "built from source" with their extra build time. |
+| PROF-17 | **MUST** offer the desktop session as optional and independent of the remote-GUI workload: a stick with no desktop session still serves remote windows, and a stick with one still forwards single windows. Several sessions may be installed side by side; the wizard picks the default session and display manager. |
+| PROF-18 | **MUST** keep desktop choices free of fixed pairings: any file manager can be combined with any desktop session (e.g. tileWin + failBrauwser, KDE Plasma + Thunar, GNOME + Dolphin). |
+
 ## Acceptance criteria
 
-- **AC-1** Smoke projects in `tests/profiles/` compile and run on the image: Python, Perl, C#, VB.NET, F#, C, C++, Rust, Java, Kotlin, Node/TypeScript, a LibreOffice Basic macro (headless), plus a Docker Compose stack with a named volume that survives reboot.
-- **AC-2** `codex --version`, `claude --version` and `agy --version` succeed on a fresh full image after first boot, with no vendor login in CI.
+- **AC-1** Smoke projects in `tests/workloads/` compile and run on a stick with every workload selected: Python, Perl, C#, VB.NET, F#, C, C++, Rust, Java, Kotlin, Node/TypeScript, a LibreOffice Basic macro (headless), plus a Docker Compose stack with a named volume that survives reboot.
+- **AC-2** `codex --version`, `claude --version` and `agy --version` succeed on a fresh stick with the AI agents workload after first boot, with no vendor login in CI.
 - **AC-3** `update --agents` on an image with stale pinned agent versions moves them forward, or reports the vendor error verbatim.
 - **AC-4** `update --system` with a kernel change: warns, does not reboot, and the old kernel entry still boots.
 - **AC-5** An image secret scan finds no tokens or credentials from any agent.
+- **AC-6** A stick with only Core + Rust contains no .NET, JDK or Docker packages, and its size matches the wizard estimate within 15 %.
+- **AC-7** `wraithdock-node workloads add python` on a running node installs the workload, and the stick manifest records it.
+- **AC-8** A stick with the Filesystems, Image, Documents, Video and Audio workloads mounts ext4, XFS, exFAT, NTFS, F2FS, Btrfs and (if selected) ZFS test images read-write, and converts sample files with `magick`, `gs`, `ffmpeg` and `sox`.
+- **AC-9** A stick with tileWin + failBrauwser (both built from source) boots into the tileWin session on a PC with a screen, and failBrauwser also opens as a remote window on the client.
 
 ## Open questions
 
 1. Agent redistribution terms per vendor. Until confirmed, install at first boot (online) only.
-2. The `full` image size limit for release assets (GitHub: 2 GiB per asset). It may require split assets or a slimmer published profile with `full` as a first-boot upgrade.
+2. ~~Release asset size limit.~~ *Moot: no node image is published; sticks are created locally (PRD-02).*
