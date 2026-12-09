@@ -8,13 +8,16 @@ Prove each README promise with real processes. Fakes are allowed only for clocks
 
 ## Tiers (pytest markers)
 
+The markers are the house tiers that the shared `polyglot-ci.yml` filters on (CONTRIBUTING.md, "The two tiers").
+
 | Marker | Runs in | Contents | Budget |
 | --- | --- | --- | --- |
-| *(none)* — fast | smoke + full | Pure units: state machine, TXT parsing, ssh_config rendering, desktop file generation, argv/Exec expansion, registry migrations, enrollment validation | < 1 s each, < 2 min total |
-| `integration` | full | Real sshd, Avahi, tmux, Xpra in an Arch container/VM network; enrollment adversarial suite; reconnect scenarios | < 30 min |
-| `image` | full | Image build, QEMU/OVMF boot, sentinel disk, first boot, persistence, clone detection | < 60 min |
-| `profiles` | full (nightly) | Language smoke projects and agent version probes on the full image | < 90 min |
-| `hardware` | manual | Physical boot/Wi-Fi/GPU/compositor matrix | per release |
+| *(none)* — fast | smoke + full | Pure units: state machine, TXT parsing, ssh_config rendering, desktop file generation, argv/Exec expansion, registry migrations, enrollment validation, wizard configuration model and validation | < 1 s each, < 2 min total |
+| `os_integration` | full | Real sshd, Avahi, tmux, Xpra in an Arch container/VM network; enrollment adversarial suite; reconnect scenarios | < 30 min |
+| `end_to_end` | full | Stick image built by `wraithdock-stick --image-file`, QEMU/OVMF boot with LUKS unlock over the serial console, sentinel disk, persistence, clone detection, tuning resolution; workload smoke projects | < 90 min |
+| `slow` | full | Anything quick in kind but expensive in practice | — |
+| `performance` | full, advisory | Reconnect latency, frame-cache memory bounds | — |
+| *hardware* | manual | Physical boot/Wi-Fi/GPU/compositor matrix (not a pytest marker) | per release |
 
 A test belongs to the fast tier unless it is marked. Opting out defers a test and never skips it (template rule).
 
@@ -25,7 +28,7 @@ A test belongs to the fast tier unless it is marked. Opting out defers a test an
 | TEST-01 | **MUST** provide a test harness `tests/harness/` that starts N node containers/VMs and one client on an isolated network, with mDNS working between them, and tears everything down afterwards. |
 | TEST-02 | **MUST** provide a link-fault injector: down/up, packet loss, latency and IP change, per node, scriptable from tests. |
 | TEST-03 | **MUST** provide fixture apps: a GUI counter/editor with an input log and state query (shared with SPK-04), and a TUI that prints a known pattern. |
-| TEST-04 | **MUST** provide a QEMU runner that boots the release image with OVMF, a sentinel disk and a serial console, and drives first boot non-interactively via the serial console or a cloud-init-like seed (test builds only). |
+| TEST-04 | **MUST** provide a QEMU runner that boots a stick image created by `wraithdock-stick --image-file` from a test profile, with OVMF, a sentinel disk and a serial console, and enters the LUKS passphrase over the serial console. RAM size is a parameter, so tuning rules can be checked at several sizes (PRD-02 AC-11). |
 | TEST-05 | **MUST** let the GUI tests run headless: a client under Xvfb (X11) and, for compatibility runs, a headless Wayland compositor (e.g. `weston --backend=headless` / `sway` headless). |
 | TEST-06 | **MUST** ship a secret/leak scanner that checks the journal, process listings, TXT records and image contents for code/token/key patterns generated during the test. |
 | TEST-07 | **MUST** keep a hardware matrix in `docs/compatibility/hardware.md`: machine, firmware, boot result, Wi-Fi, GPU, compositor, tester, date, WraithDock version. |
