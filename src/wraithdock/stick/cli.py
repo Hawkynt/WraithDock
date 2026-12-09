@@ -148,10 +148,14 @@ def create(args: argparse.Namespace) -> int:
         print("accept them in the wizard or list them in accepted_licences", file=sys.stderr)
         return 2
     if not args.skip_size_check:
-        if unknown := workloads.missing([*selection.packages]):
+        query: workloads.Pacman = workloads.pacman
+        if selection.repositories and os.geteuid() == 0:  # e.g. multilib, which the host may lack
+            query = workloads.sync_view(build.pacman_conf(config.archive_date,
+                                                          selection.repositories))  # fmt: skip
+        if unknown := workloads.missing([*selection.packages], query):
             print(f"unknown packages: {', '.join(unknown)}", file=sys.stderr)
             return 2
-        needed = workloads.required_bytes(workloads.installed_mib(selection.packages))
+        needed = workloads.required_bytes(workloads.installed_mib(selection.packages, query))
     else:
         needed = 0
     if args.device:

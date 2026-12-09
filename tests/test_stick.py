@@ -823,3 +823,24 @@ def test_a_workload_can_switch_on_multilib() -> None:
     assert "\n[multilib]\nServer = https://archive.archlinux.org/repos/2026/12/01/" in conf
     with pytest.raises(ValueError, match="repositories"):
         workloads.parse("x", 'schema = 1\nname = "x"\ndescription = "x"\nrepositories = ["evil"]\n')
+
+
+def test_the_package_check_can_ask_the_sticks_own_repositories(tmp_path: Path) -> None:
+    """A workload's extra repository (multilib) may be missing on the builder: the check syncs
+    a database of its own from the stick's pacman.conf and asks that one."""
+    from unittest import mock
+
+    from wraithdock.stick import workloads
+
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_: object) -> mock.Mock:
+        calls.append(argv)
+        return mock.Mock(stdout="lib32-x\n")
+
+    with mock.patch("subprocess.run", run):
+        query = workloads.sync_view("[options]\n[multilib]\n", tmp_path)
+        assert workloads.missing(["lib32-x"], query) == []
+    assert (tmp_path / "pacman.conf").read_text() == "[options]\n[multilib]\n"
+    view = ["pacman", "--config", str(tmp_path / "pacman.conf"), "--dbpath", str(tmp_path / "db")]
+    assert calls[0] == [*view, "-Sy"] and calls[1][:5] == view

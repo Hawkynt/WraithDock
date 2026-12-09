@@ -200,6 +200,22 @@ def pacman(argv: list[str]) -> str:
     return subprocess.run(["pacman", *argv], capture_output=True, text=True, check=False).stdout
 
 
+SYNC_VIEW = Path("/var/cache/wraithdock/sync")
+
+
+def sync_view(conf_text: str, base: Path = SYNC_VIEW) -> Pacman:
+    """pacman answering from the stick's own repositories (multilib included when a workload
+    asks for it) instead of the builder's: its configuration and a database of its own, synced
+    once here. Needs root, like every pacman sync."""
+    base.mkdir(parents=True, exist_ok=True)
+    conf = base / "pacman.conf"
+    conf.write_text(conf_text)
+    view = ["--config", str(conf), "--dbpath", str(base / "db")]
+    (base / "db").mkdir(exist_ok=True)
+    subprocess.run(["pacman", *view, "-Sy"], capture_output=True, check=False)
+    return lambda argv: pacman([*view, *argv])
+
+
 def missing(names: Iterable[str], run: Pacman = pacman) -> list[str]:
     """Names that are neither a repository package nor a group (PROF-13: fail, never skip)."""
     known = set(run(["-Slq"]).split()) | set(run(["-Sgq"]).split())
