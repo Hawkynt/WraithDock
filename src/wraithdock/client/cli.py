@@ -74,7 +74,14 @@ def parser() -> argparse.ArgumentParser:
     s = node_arg(sub.add_parser("ssh", help="plain ssh to a node, renewing the certificate first"))
     s.add_argument("argv", nargs="*")
     u = node_arg(sub.add_parser("update", help="update a node (PRD-08)"))
-    u.add_argument("--what", choices=("agents", "system", "all"), default="all")
+    what = u.add_mutually_exclusive_group()
+    what.add_argument("--agents", dest="what", action="store_const", const="agents")
+    what.add_argument("--system", dest="what", action="store_const", const="system")
+    what.add_argument("--all", dest="what", action="store_const", const="all")
+    u.set_defaults(what="all")
+    w = node_arg(sub.add_parser("workloads", help="list, add or remove a node's workloads"))
+    w.add_argument("action", choices=("list", "add", "remove"), nargs="?", default="list")
+    w.add_argument("names", nargs="*")
     sub.add_parser("doctor", help="versions, registry and per-node state")
     pv = sub.add_parser("previews", help="the protected window preview cache (RLY-10)")
     pv.add_argument("--clear", action="store_true", help="delete every stored preview")
@@ -497,9 +504,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         elif cmd == "update":
             node = reg.get(args.node)
-            return ssh.run_interactive(
-                ssh_argv_tty(node, ["sudo", "wraithdock-node", "update", f"--{args.what}"], True)
-            )
+            return ssh.run_interactive(ssh_argv_tty(node, update_command(args.what), True))
+        elif cmd == "workloads":
+            node = reg.get(args.node)
+            remote = workloads_command(args.action, args.names)
+            return ssh.run_interactive(ssh_argv_tty(node, remote, True))
         elif cmd == "doctor":
             return doctor(args, reg)
         elif cmd == "doctor-node":
@@ -509,7 +518,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.include and registry.add_include(Path.home() / ".ssh/config"):
                 print(f"added `{registry.include_line()}` to ~/.ssh/config")
             print(path)
-    except LookupError as e:
+    except (LookupError, ValueError) as e:
         print(e, file=sys.stderr)
         return ssh.EXIT_USAGE
     except ConnectionError as e:
@@ -577,6 +586,23 @@ def diagnose(reg: registry.Registry, node: registry.Node) -> int:
     else:
         print(text, file=sys.stderr)
     return CODES.get(node.state, ssh.EXIT_OFFLINE)
+
+
+WORKLOAD_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+
+
+def update_command(what: str) -> list[str]:
+    """PROF-10: an interactive sudo on the node, never a stored password."""
+    return ["sudo", "wraithdock-node", "update", f"--{what}"]
+
+
+def workloads_command(action: str, names: list[str]) -> list[str]:
+    """PROF-15: the node's own `workloads` verb; the names are data after `--`."""
+    if action == "list":
+        return ["wraithdock-node", "workloads", "list"]
+    if bad := [n for n in names if not WORKLOAD_ID.match(n)]:  # ssh joins argv into a shell line
+        raise ValueError(f"not a workload name: {', '.join(map(repr, bad))}")
+    return ["sudo", "wraithdock-node", "workloads", action, "--", *names]
 
 
 def ssh_argv_tty(node: registry.Node, remote: list[str], tty: bool) -> list[str]:

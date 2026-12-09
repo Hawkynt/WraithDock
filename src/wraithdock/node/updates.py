@@ -4,8 +4,8 @@
   user by `wraithdock-first-boot.service` from the list the build left in /usr/share/wraithdock.
 - `agents`: each tool's own update path, with versions before and after (PROF-09).
 - `system`: a full `pacman -Syu`, never partial, after warning about kernel, Xpra and systemd;
-  never reboots, never touches sessions (PROF-10, 11). Every step is logged to the journal as
-  `wraithdock-update` (PROF-12).
+  never reboots, never touches sessions (PROF-10, 11). A read-only snapshot of / goes to
+  @snapshots first. Every step is logged to the journal as `wraithdock-update` (PROF-12).
 - `workloads add/remove`: the wizard's manifests applied to the running system (PROF-15).
 """
 
@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -129,6 +130,22 @@ def watched(packages: list[str]) -> list[str]:
     return [p for p in packages if p in WATCHED or p.startswith("xpra")]
 
 
+def pre_update_snapshot(run: Run = _run, now: Callable[[], float] = time.time) -> str:
+    """PROF-12: a read-only snapshot of / before the upgrade, where @snapshots is mounted.
+
+    Returns its path, or "" on a host without the subvolume (an existing Arch install, NODE-01).
+    A snapshot that should exist but fails stops the update: it is the way back.
+    """
+    if run(["findmnt", "-n", "-o", "FSTYPE", "/.snapshots"]).stdout.strip() != "btrfs":
+        return ""
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now()))
+    name = f"/.snapshots/@-pre-update-{stamp}"
+    done = run(["btrfs", "subvolume", "snapshot", "-r", "/", name])
+    if done.returncode:
+        raise RuntimeError(f"pre-update snapshot failed: {done.stderr.strip()}")
+    return name
+
+
 def system(confirm: Callable[[str], bool], run: Run = _run) -> int:
     sync = subprocess.run(["pacman", "-Sy"], check=False)
     if sync.returncode:
@@ -147,6 +164,12 @@ def system(confirm: Callable[[str], bool], run: Run = _run) -> int:
         if not confirm(message + "\nContinue? [y/N] "):
             log("system: cancelled", run)
             return 1
+    try:
+        if snap := pre_update_snapshot(run):
+            log(f"system: snapshot {snap}", run)
+    except RuntimeError as e:
+        log(f"system: {e}; nothing was upgraded", run)
+        return 1
     log(f"system: upgrading {len(todo)} packages", run)
     code = subprocess.run(["pacman", "-Su"], check=False).returncode
     log(f"system: pacman -Su exited {code}; no reboot was started", run)

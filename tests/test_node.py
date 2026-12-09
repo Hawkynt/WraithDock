@@ -494,3 +494,31 @@ def test_proton_wants_a_vulkan_driver(tmp_path: Path) -> None:
     (root / "dev/dri").mkdir(parents=True)
     (root / "dev/dri/renderD128").touch()
     assert hardware.missing(root) == []
+
+
+def test_a_system_update_snapshots_the_root_first_when_snapshots_are_on() -> None:
+    """PROF-12: `@-pre-update-<ts>` on the @snapshots subvolume, before pacman -Su."""
+    from wraithdock.node import updates
+
+    calls: list[list[str]] = []
+
+    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(argv)
+        out = "btrfs\n" if argv[0] == "findmnt" else ""
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    name = updates.pre_update_snapshot(run, now=lambda: 1_765_000_000.0)
+    assert name == "/.snapshots/@-pre-update-20251206T054640Z"
+    assert calls[-1] == ["btrfs", "subvolume", "snapshot", "-r", "/", name]
+
+    def plain(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 0, "ext4\n" if argv[0] == "findmnt" else "", "")
+
+    assert updates.pre_update_snapshot(plain) == ""  # an Arch host without the subvolume
+
+    def broken(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        failed = argv[0] == "btrfs"
+        return subprocess.CompletedProcess(argv, int(failed), "btrfs\n", "no space")
+
+    with pytest.raises(RuntimeError, match="no space"):
+        updates.pre_update_snapshot(broken)

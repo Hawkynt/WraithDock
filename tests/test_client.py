@@ -284,3 +284,21 @@ def test_every_verb_with_a_node_parses_without_node_id(monkeypatch: pytest.Monke
     monkeypatch.setattr(cli, "bind", bind)
     assert cli.main(["bind", "wd-node.local", "--fingerprint", "SHA256:x"]) == 0
     assert seen == ["wd-node.local"]
+
+
+def test_update_and_workloads_run_on_the_node_in_an_interactive_sudo() -> None:
+    """PROF-09..11, PROF-15: `wraithdock update <node> --agents`, `wraithdock workloads <node>`."""
+    p = cli.parser()
+    assert p.parse_args(["update", "forge", "--agents"]).what == "agents"
+    assert p.parse_args(["update", "forge"]).what == "all"
+    with pytest.raises(SystemExit):
+        p.parse_args(["update", "forge", "--agents", "--system"])
+    assert cli.update_command("system") == ["sudo", "wraithdock-node", "update", "--system"]
+    args = p.parse_args(["workloads", "forge", "add", "rust", "go"])
+    assert cli.workloads_command(args.action, args.names) == [
+        "sudo", "wraithdock-node", "workloads", "add", "--", "rust", "go"
+    ]  # fmt: skip
+    assert cli.workloads_command("list", []) == ["wraithdock-node", "workloads", "list"]
+    for hostile in ("rust;reboot", "$(id)", "-rf", "a b"):
+        with pytest.raises(ValueError):
+            cli.workloads_command("add", [hostile])

@@ -79,3 +79,14 @@ def test_the_node_boots_a_vm_or_reports_missing_virtualisation(node: Machine) ->
         300,
     )
     assert boot.startswith("Linux version"), boot
+
+
+def test_a_workload_added_on_the_running_node_installs_and_is_recorded(node: Machine) -> None:
+    """AC-7 (PROF-15): the same manifests as the wizard, applied later."""
+    node.sudo("true")  # sudo's timestamp, so the next sudo reads no password from the pipe
+    out = node.run("yes | sudo wraithdock-node workloads add go 2>&1; echo exit=$?", 900)
+    assert out.endswith("exit=0"), out
+    assert node.run("go version").startswith("go version go")
+    manifest = node.sudo("cat /var/lib/wraithdock/manifest.json")
+    assert '"go"' in manifest
+    assert "go" in node.run("journalctl -t wraithdock-update -o cat | tail -3")
