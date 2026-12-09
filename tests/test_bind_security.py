@@ -128,3 +128,13 @@ def test_a_pending_revocation_keeps_its_key_and_is_retried(
     online[0] = True
     svc.revoke_pending(reg, now=10_000.0)
     assert list(reg.nodes()) == [] and not (reg.base / "keys" / NODE_ID).exists()
+
+
+def test_the_key_scan_rides_out_an_sshd_reload(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opening the pairing window reloads sshd; a scan in that moment finds nobody listening."""
+    import subprocess
+    from unittest import mock
+
+    answers = iter(["", f"node ssh-ed25519 {KEY}\n"])
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: mock.Mock(stdout=next(answers)))
+    assert ssh.scan("192.0.2.7", 22, pause=0) == KEY

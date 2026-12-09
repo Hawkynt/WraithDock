@@ -19,6 +19,7 @@ import hmac
 import json
 import re
 import secrets
+import socket
 import subprocess
 import time
 from collections.abc import Mapping
@@ -171,8 +172,19 @@ def _account(state: State, unlocked: bool) -> None:
     )
 
 
-def _reload_sshd() -> None:
+def _reload_sshd(port: int = 22, timeout: float = 10.0) -> None:
+    """sshd re-executes itself on reload and does not listen meanwhile: return once it does
+    again, so a client told the window is open can connect at once."""
     subprocess.run(["systemctl", "reload-or-restart", "sshd"], check=False, capture_output=True)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1) as s:
+                if s.recv(4).startswith(b"SSH-"):
+                    return
+        except OSError:
+            continue
 
 
 # -- certificates (TRUST-07, 08, 11..17) ---------------------------------------------------------
