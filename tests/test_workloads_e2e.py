@@ -21,7 +21,18 @@ from wraithdock.stick import model
 
 pytestmark = pytest.mark.end_to_end
 
-LANGUAGES = ("python", "perl", "dotnet", "cpp", "rust", "java", "node", "office", "containers")
+LANGUAGES = (
+    "python",
+    "perl",
+    "dotnet",
+    "cpp",
+    "rust",
+    "java",
+    "node",
+    "office",
+    "editors",
+    "containers",
+)
 CONFIG = model.StickConfig(
     hostname="wd-workloads", users=(model.User("dev"),), workloads=("core", *LANGUAGES)
 )
