@@ -58,8 +58,16 @@ def parse(lsblk: str, allow_fixed: bool = False) -> list[Device]:
         serial = disk.get("serial") or ""
         if not serial:
             refusals.append("reports no serial number, so a swap cannot be detected")
-        out.append(Device(disk["path"], int(disk["size"]), (disk.get("model") or "").strip(),
-                          serial, removable, tuple(refusals)))  # fmt: skip
+        out.append(
+            Device(
+                disk["path"],
+                int(disk["size"]),
+                (disk.get("model") or "").strip(),
+                serial,
+                removable,
+                tuple(refusals),
+            )
+        )
     return out
 
 

@@ -1,0 +1,11 @@
+[Unit]
+Description=WraithDock certificate signing helper
+
+[Service]
+ExecStart=/usr/bin/wraithdock-node sign-helper
+StandardInput=socket
+StandardOutput=journal
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+RuntimeMaxSec=30

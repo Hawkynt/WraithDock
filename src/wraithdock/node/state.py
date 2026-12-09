@@ -1,0 +1,134 @@
+"""Node state under /var/lib/wraithdock (PRD-03 NODE-01, 03; PRD-02 IMG-21).
+
+`State(root)` points at a directory tree, so tests run against a temporary one and the stick
+builder against the new root. Nothing here talks to the network.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class State:
+    root: Path = Path("/")
+
+    @property
+    def base(self) -> Path:
+        return self.root / "var/lib/wraithdock"
+
+    def path(self, *parts: str) -> Path:
+        return self.base.joinpath(*parts)
+
+    def node(self) -> dict[str, object]:
+        return dict(json.loads(self.path("node.json").read_text()))
+
+    def ensure_identity(self, hostname: str) -> dict[str, object]:
+        """Idempotent: an existing identity is never replaced (NODE-02)."""
+        self.base.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.base.chmod(0o700)
+        for sub in ("ca", "bindings", "principals"):
+            self.path(sub).mkdir(exist_ok=True, mode=0o700)
+        if not self.path("node.json").exists():
+            created = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            node = {"schema": 1, "id": str(uuid.uuid4()), "hostname": hostname, "created": created}
+            write(self.path("node.json"), json.dumps(node) + "\n")
+        for key, comment in (("user_ca", "user CA"), ("signing_key", "signing")):
+            if not self.path("ca", key).exists():
+                subprocess.run(
+                    [
+                        "ssh-keygen",
+                        "-q",
+                        "-t",
+                        "ed25519",
+                        "-N",
+                        "",
+                        "-C",
+                        f"wraithdock {comment} {hostname}",
+                        "-f",
+                        str(self.path("ca", key)),
+                    ],
+                    check=True,
+                )
+        if not self.path("krl").exists():
+            subprocess.run(["ssh-keygen", "-q", "-k", "-f", str(self.path("krl"))], check=True)
+        if not self.path("renew_keys").exists():
+            write(self.path("renew_keys"), "", 0o644)
+        return self.node()
+
+    def boot_identity(self, current_serial: str) -> str:
+        """'' when the stick is where it was created; else why it is not (IMG-21).
+
+        A stick created as an image file has no serial yet: its first boot adopts the serial.
+        """
+        record_path = self.path("boot-device")
+        record = json.loads(record_path.read_text()) if record_path.exists() else {}
+        recorded = record.get("serial", "")
+        if not recorded:
+            write(record_path, json.dumps(record | {"schema": 1, "serial": current_serial}) + "\n")
+            return ""
+        if recorded != current_serial:
+            return (
+                f"moved or cloned: created on serial {recorded}, booted from {current_serial}; "
+                "re-initialize identity or confirm the move"
+            )
+        return ""
+
+
+def write(path: Path, text: str, mode: int = 0o600) -> None:
+    """Atomic replace; returns without touching the file when nothing changed (NODE-07)."""
+    if path.exists() and path.read_text() == text:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(path.name + ".partial")
+    partial.write_text(text)
+    partial.chmod(mode)
+    partial.replace(path)
+
+
+def boot_id(root: Path = Path("/")) -> str:
+    return (root / "proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def generation(runtime: Path) -> dict[str, object]:
+    """Boot ID plus the instance ID of every display (NODE-03)."""
+    displays = {
+        p.name[len("wd-display-") : -3]: p.read_text().strip()
+        for p in sorted(runtime.glob("wd-display-*.id"))
+    }
+    return {"boot": boot_id(), "displays": displays}
+
+
+def root_disk_serial() -> str:
+    """Serial of the disk holding /, through lsblk's parent chain."""
+    source = (
+        subprocess.run(
+            ["findmnt", "-no", "SOURCE", "/"], capture_output=True, text=True, check=False
+        )
+        .stdout.split("[")[0]
+        .strip()
+    )
+    tree = subprocess.run(
+        ["lsblk", "-sJno", "NAME,TYPE,SERIAL", source], capture_output=True, text=True, check=False
+    ).stdout
+    disks: list[str] = []
+
+    def walk(nodes: list[dict[str, object]]) -> None:
+        for n in nodes:
+            if n.get("type") == "disk" and n.get("serial"):
+                disks.append(str(n["serial"]))
+            walk(n.get("children", []))  # type: ignore[arg-type]
+
+    if tree:
+        walk(json.loads(tree).get("blockdevices", []))
+    return disks[0] if disks else ""
+
+
+def uid() -> int:
+    return os.geteuid()

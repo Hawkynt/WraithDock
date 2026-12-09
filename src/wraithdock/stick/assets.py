@@ -80,8 +80,21 @@ def install(repo: str, pattern: str, name: str, root: Path, source: str = "") ->
             subprocess.run(["git", "clone", "--depth", "1", source, str(checkout)], check=True)
             git = ["git", "-C", str(checkout), "rev-parse", "HEAD"]
             head = subprocess.run(git, capture_output=True, text=True, check=True).stdout.strip()
-            subprocess.run(["dotnet", "publish", str(checkout), "-c", "Release", "-r", "linux-x64",
-                            "--self-contained", "-o", str(opt)], check=True)  # fmt: skip
+            subprocess.run(
+                [
+                    "dotnet",
+                    "publish",
+                    str(checkout),
+                    "-c",
+                    "Release",
+                    "-r",
+                    "linux-x64",
+                    "--self-contained",
+                    "-o",
+                    str(opt),
+                ],
+                check=True,
+            )
             record = {"repo": repo, "source": source, "commit": head, "built": "dotnet publish"}
         else:
             raise LookupError(f"{repo}: no release asset matches {pattern!r} and no source given")

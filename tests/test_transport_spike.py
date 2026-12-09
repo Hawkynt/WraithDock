@@ -114,4 +114,4 @@ def test_remote_work_survives(session: Lab, scenario: str, results: Path) -> Non
     assert (after.pid, after.text) == (before.pid, TEXT)
     assert after.counter > before.counter
     assert scrolled[0] <= first and scrolled[1] > last
-    assert lab.user(lab.node, "cat", job) == "built"
+    wait("build job", lambda: lab.user(lab.node, "cat", job, check=False) == "built", 30)

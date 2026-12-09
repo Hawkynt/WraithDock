@@ -1,0 +1,259 @@
+"""Node state, discovery, pairing and certificates (PRD-03, PRD-04) against a temporary root."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import secrets
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from wraithdock.common import records
+from wraithdock.node import cli, discovery, sessions, state, trust
+
+
+@pytest.fixture
+def node(tmp_path: Path) -> state.State:
+    st = state.State(tmp_path)
+    (tmp_path / "etc/ssh").mkdir(parents=True)
+    subprocess.run(
+        [
+            "ssh-keygen",
+            "-q",
+            "-t",
+            "ed25519",
+            "-N",
+            "",
+            "-f",
+            str(tmp_path / "etc/ssh/ssh_host_ed25519_key"),
+        ],
+        check=True,
+    )
+    st.ensure_identity("wd-forge")
+    return st
+
+
+def keypair(tmp: Path, name: str) -> str:
+    subprocess.run(
+        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(tmp / name)], check=True
+    )
+    return (tmp / f"{name}.pub").read_text().strip()
+
+
+# -- records (X-06) ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Ping:
+    name: str
+    tags: tuple[str, ...] = ()
+
+
+def test_records_are_versioned_and_bounded() -> None:
+    text = records.dumps(Ping("a", ("x",)))
+    assert json.loads(text)["v"] == 1
+    assert records.loads(Ping, text) == Ping("a", ("x",))
+    for bad in ('{"v":2,"name":"a"}', '{"v":1,"name":"a","evil":1}', "[]", "nope", "{" * 70000):
+        with pytest.raises(records.RecordError):
+            records.loads(Ping, bad)
+
+
+def test_rpc_input_fuzz_never_crashes_the_parser() -> None:
+    """NODE AC-3: random bytes either parse as an object or raise RecordError, nothing else."""
+    rng = secrets.SystemRandom()
+    for _ in range(500):
+        blob = bytes(rng.randrange(256) for _ in range(rng.randrange(64)))
+        with contextlib.suppress(records.RecordError):
+            records.parse(blob)
+
+
+# -- state (NODE-01..03, IMG-21) -----------------------------------------------------------------
+
+
+def test_identity_is_created_once_and_root_only(node: state.State) -> None:
+    first = node.node()
+    node.ensure_identity("other")
+    assert node.node() == first
+    assert oct(node.base.stat().st_mode & 0o777) == "0o700"
+    assert (node.path("ca", "user_ca")).stat().st_mode & 0o077 == 0
+    assert node.path("krl").exists()
+
+
+def test_clone_detection(node: state.State) -> None:
+    assert node.boot_identity("SERIAL-A") == ""  # first boot of an image-built stick adopts it
+    assert node.boot_identity("SERIAL-A") == ""
+    assert "moved or cloned" in node.boot_identity("SERIAL-B")
+
+
+# -- discovery (NODE-04..07, AC-1, AC-2) ---------------------------------------------------------
+
+
+def test_txt_record_privacy_and_size(node: state.State) -> None:
+    facts = {
+        "os": "arch",
+        "arch": "x86_64",
+        "cores": "8",
+        "mem": "16G",
+        "gpu": "amd",
+        "disk": "512G",
+    }
+    full = discovery.txt(node.node(), False, True, facts)
+    assert full["name"] == "wd-forge" and full["enroll"] == "0"
+    assert set(discovery.txt(node.node(), True, False, facts)) == {"v", "id", "enroll"}
+    for leak in ({"cpu": "aa:bb:cc:dd:ee:ff"}, {"cpu": "serial S33E"}, {"cpu": "x" * 300}):
+        with pytest.raises(ValueError):
+            discovery.txt(node.node(), False, True, facts | leak)
+    assert discovery.coarse_gib(15 * 2**30) == "8G"
+
+
+def test_service_file_is_written_atomically_and_only_on_change(node: state.State) -> None:
+    xml = discovery.service_xml("wd-<forge>", 22, {"v": "1"})
+    assert "<type>_wraithdock._tcp</type>" in xml and "wd-&lt;forge&gt;" in xml
+    discovery.publish(node.root, xml)
+    path = node.root / discovery.SERVICE_FILE
+    mtime = path.stat().st_mtime_ns
+    time.sleep(0.01)
+    discovery.publish(node.root, xml)
+    assert path.stat().st_mtime_ns == mtime
+    discovery.publish(node.root, None)
+    assert not path.exists()
+
+
+# -- pairing window (TRUST-01..05) ---------------------------------------------------------------
+
+
+def test_pairing_window_code_single_use_and_throttle(node: state.State, tmp_path: Path) -> None:
+    runtime = tmp_path / "run"
+    w = trust.open_window(node, runtime, reload=False)
+    assert len(w.code) == 12 and set(w.code) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+    assert (node.root / trust.SSHD_ENROLL).exists()
+    assert "ForceCommand /usr/bin/wraithdock-node enroll" in trust.sshd_enroll()
+    assert not trust.pam_verify(node, runtime, b"WRONGWRONGWR\0")
+    assert trust.pam_verify(node, runtime, w.code.lower().encode() + b"\0")
+    assert not trust.pam_verify(node, runtime, w.code.encode())  # consumed
+    trust.close_window(node, runtime, reload=False)
+    assert not (node.root / trust.SSHD_ENROLL).exists()
+    assert not trust.pam_verify(node, runtime, w.code.encode())
+
+    w = trust.open_window(node, runtime, reload=False)
+    for _ in range(trust.MAX_ATTEMPTS):
+        assert not trust.pam_verify(node, runtime, b"AAAAAAAAAAAA")
+    assert not trust.window_path(runtime).exists()  # fifth failure closed it
+    assert not trust.pam_verify(node, runtime, w.code.encode())
+
+
+def test_pair_uri_carries_the_host_key_and_token() -> None:
+    uri = trust.pair_uri("id-1", "wd-forge", 22, "ssh-ed25519 AAAAKEY host", "t" * 32)
+    assert uri == f"wraithdock://pair?v=1&id=id-1&h=wd-forge&p=22&hk=AAAAKEY&t={'t' * 32}"
+
+
+# -- certificates (TRUST-07, 08, 11..17) ---------------------------------------------------------
+
+
+def test_enroll_renew_revoke(node: state.State, tmp_path: Path) -> None:
+    cid = secrets.token_hex(16)
+    request = {
+        "client_id": cid,
+        "client_name": "laptop",
+        "enrollment_pubkey": keypair(tmp_path, "e"),
+        "login_pubkey": keypair(tmp_path, "l"),
+    }
+    out = trust.handle(node, trust.ENROLL_USER, request | {"op": "enroll"}, "dev")
+    assert out["principal"] == f"wd-{cid[:8]}" and out["user"] == "dev"
+    cert = subprocess.run(
+        ["ssh-keygen", "-L", "-f", "-"],
+        input=str(out["login_cert"]),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert f"wd-{cid[:8]}" in cert and "permit-pty" in cert and "port-forwarding" not in cert
+    assert (node.path("principals", "dev")).read_text() == f"wd-{cid[:8]}\n"
+    assert f'command="/usr/bin/wraithdock-node renew {cid}"' in node.path("renew_keys").read_text()
+
+    renewed = trust.handle(node, trust.RENEW_USER, {"op": "renew", "client_id": cid}, "dev")
+    assert renewed["login_cert"] != out["login_cert"]
+    with pytest.raises(PermissionError):
+        trust.handle(node, trust.ENROLL_USER, {"op": "renew", "client_id": cid}, "dev")
+    with pytest.raises(PermissionError):
+        trust.handle(node, "dev", request | {"op": "enroll"}, "dev")
+    with pytest.raises(ValueError, match="another login key"):
+        trust.enroll(node, request | {"login_pubkey": keypair(tmp_path, "l2")}, "dev")
+
+    trust.handle(node, trust.RENEW_USER, {"op": "revoke-self", "client_id": cid}, "dev")
+    assert trust.bindings(node) == {}
+    assert node.path("renew_keys").read_text() == ""
+    assert not node.path("principals", "dev").exists()
+    krl = subprocess.run(
+        ["ssh-keygen", "-Q", "-f", str(node.path("krl")), str(tmp_path / "l.pub")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert "REVOKED" in krl.stdout
+    with pytest.raises(LookupError):
+        trust.renew(node, cid)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"client_id": "x"}, {"client_name": "a\nb"}, {"login_pubkey": "ssh-rsa AAAA"}, {"extra": 1}],
+)
+def test_enrollment_requests_are_strict(tmp_path: Path, change: dict[str, object]) -> None:
+    good = {
+        "client_id": "a" * 32,
+        "client_name": "x",
+        "enrollment_pubkey": keypair(tmp_path, "e"),
+        "login_pubkey": keypair(tmp_path, "l"),
+    }
+    trust.validate_request(good)
+    with pytest.raises(ValueError):
+        trust.validate_request(good | change)
+
+
+# -- sessions (NODE-10, 11) and rpc ---------------------------------------------------------------
+
+
+def test_desktop_entries_and_exec_never_reach_a_shell(tmp_path: Path) -> None:
+    apps = tmp_path / "applications"
+    apps.mkdir()
+    (apps / "ed.desktop").write_text(
+        "[Desktop Entry]\nType=Application\nName=Ed\nExec=ed --x 'two words' %F ; rm -rf ~\n"
+    )
+    (apps / "hidden.desktop").write_text(
+        "[Desktop Entry]\nType=Application\nName=H\nNoDisplay=true\n"
+    )
+    found = sessions.desktop_entries([apps])
+    assert list(found) == ["ed.desktop"]
+    assert sessions.exec_argv(found["ed.desktop"]["exec"]) == [
+        "ed",
+        "--x",
+        "two words",
+        ";",
+        "rm",
+        "-rf",
+        "~",
+    ]
+
+
+def test_rpc_ping_and_unknown() -> None:
+    assert cli.rpc("ping", {})["pong"] is True  # type: ignore[index]
+    with pytest.raises(ValueError):
+        cli.rpc("format-disk", {})
+
+
+def test_init_is_idempotent(node: state.State) -> None:
+    (node.root / "etc/hostname").write_text("wd-forge\n")
+    (node.root / "etc/pam.d").mkdir(parents=True)
+    (node.root / "etc/pam.d/sshd").write_text("#%PAM-1.0\nauth include system-remote-login\n")
+    for _ in range(2):
+        cli.init(node.root, "dev", "")
+    pam = (node.root / "etc/pam.d/sshd").read_text()
+    assert pam.count("pam-verify") == 1 and pam.startswith("#%PAM-1.0\nauth [success=ignore")
+    assert (node.root / "etc/systemd/user/wraithdock-display@.service").exists()
+    assert (node.root / "var/lib/systemd/linger/dev").exists()
+    assert "TrustedUserCAKeys" in (node.root / trust.SSHD_BASE).read_text()

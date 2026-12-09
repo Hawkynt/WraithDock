@@ -71,6 +71,8 @@ def parser() -> argparse.ArgumentParser:
     for name in ("repo", "pattern", "name", "root"):
         a.add_argument(name)
     a.add_argument("source", nargs="?", default="")
+    s = sub.add_parser("install-self", help=argparse.SUPPRESS)
+    s.add_argument("root", type=Path)
     m = sub.add_parser("manifest", help=argparse.SUPPRESS)
     m.add_argument("root", type=Path)
     return p
@@ -120,8 +122,11 @@ def create(args: argparse.Namespace) -> int:
     else:
         target = build.Target(str(args.image_file), args.size, image=True)
     if target.size < needed:
-        print(f"too small: {target.size / 2**30:.1f} GiB, need {needed / 2**30:.1f} GiB "
-              "(estimate + 20 %)", file=sys.stderr)  # fmt: skip
+        print(
+            f"too small: {target.size / 2**30:.1f} GiB, need {needed / 2**30:.1f} GiB "
+            "(estimate + 20 %)",
+            file=sys.stderr,
+        )
         return 3
     for licence in selection.licences:
         print(f"licence: {licence}")
@@ -153,6 +158,34 @@ def create(args: argparse.Namespace) -> int:
         subprocess.run(["eject", args.device], check=False)  # best effort (checklist 2.15)
     print(f"created {config.hostname} on {target.path}")
     return 0
+
+
+LAUNCHER = """#!/usr/bin/python3
+import sys
+sys.path.insert(0, "/usr/lib/wraithdock")
+from wraithdock.{module}.cli import main
+sys.exit(main())
+"""
+
+
+def install_self(root: Path) -> None:
+    """Copies this pure-Python package onto the stick with its launchers (no pip on the stick)."""
+    import shutil
+
+    import wraithdock
+
+    lib = root / "usr/lib/wraithdock"
+    shutil.rmtree(lib, ignore_errors=True)
+    shutil.copytree(
+        Path(wraithdock.__file__).parent,
+        lib / "wraithdock",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    (lib / "VERSION").write_text(__version__ + "\n")
+    for name, module in (("wraithdock-node", "node"), ("wraithdock", "client")):
+        exe = root / "usr/bin" / name
+        exe.write_text(LAUNCHER.format(module=module))
+        exe.chmod(0o755)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -187,6 +220,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 assets.install(args.repo, args.pattern, args.name, Path(args.root), args.source)
             )
         )
+    elif args.command == "install-self":
+        install_self(args.root)
     elif args.command == "manifest":
         path = args.root / "var/lib/wraithdock/manifest.json"
         path.parent.mkdir(parents=True, exist_ok=True)

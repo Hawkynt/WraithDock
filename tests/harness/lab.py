@@ -27,7 +27,8 @@ DISPLAY = "100"
 def docker(*argv: str, check: bool = True, stdin: str | None = None) -> str:
     done = subprocess.run(["docker", *argv], input=stdin, capture_output=True, text=True)
     if check and done.returncode != 0:
-        raise RuntimeError(f"docker {' '.join(argv)}: {done.stderr.strip()}")
+        output = (done.stdout + done.stderr).strip()[-4000:]
+        raise RuntimeError(f"docker {' '.join(argv)[:200]}: {output}")
     return done.stdout.strip()
 
 
