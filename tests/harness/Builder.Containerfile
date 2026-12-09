@@ -4,7 +4,7 @@ FROM archlinux:base
 ARG ARCHIVE_DATE=2026/12/01
 RUN echo "Server=https://archive.archlinux.org/repos/${ARCHIVE_DATE}/\$repo/os/\$arch" \
       > /etc/pacman.d/mirrorlist \
- && pacman -Syyuu --noconfirm --needed arch-install-scripts dosfstools btrfs-progs cryptsetup \
+ && pacman -Syyuu --noconfirm --needed arch-install-scripts psmisc gnupg dosfstools btrfs-progs cryptsetup \
       e2fsprogs util-linux python python-pip git qemu-base edk2-ovmf \
  && pacman -Scc --noconfirm
 COPY . /src

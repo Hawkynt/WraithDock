@@ -497,6 +497,10 @@ def plan(
         ),
         Step("clean the package cache", (*chroot, "pacman", "-Scc", "--noconfirm")),
         Step("manifest", (*SELF, "manifest", MNT)),
+        Step(  # pacstrap -K leaves gpg-agent/dirmngr holding the target's keyring open
+            "stop the keyring agents",
+            ("gpgconf", "--homedir", f"{MNT}/etc/pacman.d/gnupg", "--kill", "all"),
+        ),
         Step("unmount", ("umount", "--recursive", MNT)),
         Step("close the root", ("cryptsetup", "close", mapper.rsplit("/", 1)[1])),
     ]
@@ -600,6 +604,9 @@ def run(
         if data:
             data = b"\0" * len(data)
         if done.returncode:
+            if Path(MNT).is_mount():  # say what holds the target, the usual reason to fail late
+                holders = subprocess.run(["fuser", "-vm", MNT], capture_output=True, text=True)
+                log(holders.stderr.strip())
             raise RuntimeError(f"step failed ({done.returncode}): {step.what}")
         if step.capture:
             values[step.capture] = done.stdout.decode().strip()
