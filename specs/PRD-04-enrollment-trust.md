@@ -32,7 +32,19 @@ In scope: LAN attackers who spoof mDNS names and UUIDs, replay or brute-force pa
 | TRUST-07 | **MUST** have the forced command read only a bounded JSON request: `{client_id, client_name, enrollment_pubkey, login_pubkey}`. It validates the key types (Ed25519 only) and then calls the privileged signing helper over a narrow interface (sudo rule for one command, or a socket-activated unit). |
 | TRUST-08 | **MUST** reply with `{node_id, host_pubkey, principal, login_cert, cert_valid_before, ssh_port, user}`. |
 | TRUST-09 | **MUST NOT** pass codes in argv, logs, the environment of child processes, or mDNS. The console screen is the only output. |
-| TRUST-10 | **MAY** enable an unattended bootstrap secret per stick, injected by the builder, stored hashed, and distributed out of band along with the host key fingerprint. Off by default. |
+| ~~TRUST-10~~ | ~~Unattended bootstrap secret per stick.~~ *Retired: pre-binding at stick creation (TRUST-20) covers this with no shared secret.* |
+
+## Requirements — pre-binding at stick creation
+
+The stick is created on a trusted machine by its owner, so physical presence is already proven. The
+node identity is generated inside the build (IMG-18), which means the creating client can be bound
+before the stick ever boots.
+
+| ID | Requirement |
+| --- | --- |
+| TRUST-20 | **SHOULD** let `wraithdock-stick` pre-bind the creating client when the user opts in (wizard page "Pairing"). The client generates its enrollment and login keys locally, the build signs the login certificate with the new node CA, installs the renewal key and principal on the stick, and registers the node in the client registry with the pinned host key. The CA private key exists only inside the encrypted root afterwards. |
+| TRUST-21 | **SHOULD** authorize the pre-bound client's enrollment key for initramfs remote unlock (IMG-32), restricted to the unlock command. Revoking the binding removes it from the initramfs on the next update. |
+| TRUST-22 | **MUST** still let other clients bind later through the normal pairing flow (TRUST-01…09). Pre-binding is a shortcut, not a second trust model. |
 
 ## Requirements — certificates and renewal
 
@@ -62,6 +74,7 @@ In scope: LAN attackers who spoof mDNS names and UUIDs, replay or brute-force pa
 - **AC-5** After revocation and node reboot: login and renewal both fail with distinct, correctly reported client states.
 - **AC-6** Plain `ssh wd-<name>`, `sftp`, `git clone wd-<name>:repo` and `xpra attach ssh://wd-<name>/N` all work with the issued credentials.
 - **AC-7** Replay a captured enrollment request with a used code: refused.
+- **AC-8** A pre-bound stick boots in QEMU, and the creating client reaches `ONLINE` and opens a terminal with no pairing step. A second client binds through the normal pairing flow.
 
 ## Open questions
 

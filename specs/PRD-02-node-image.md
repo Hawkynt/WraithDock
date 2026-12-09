@@ -1,66 +1,124 @@
-# PRD-02 — Portable node image and image builder
+# PRD-02 — Stick builder (`wraithdock-stick`) and the portable node system
 
 **Status:** Draft · **Milestone:** M1 · **Source:** README "Installation", "Portable node image", "Why a writable image"
 
 ## Purpose
 
-Produce a bootable, writable, optionally LUKS2-encrypted Arch Linux USB system. It boots on different x86-64 UEFI PCs, keeps its identity and data across reboots and hardware changes, and never touches the host's internal disks.
+One stick is one node. `wraithdock-stick` is a wizard that configures and creates exactly one encrypted USB stick. The stick's settings are fixed at creation: its own full-disk-encryption passphrase, users and passwords, root policy, pre-set hostname and selected workloads. You plug the finished stick into any x86-64 UEFI PC and power it on, and that PC becomes the node. The stick keeps its identity, data and tools across reboots and hardware changes, and never touches the host's internal disks.
+
+No generic node image is published. Every stick is created locally, so no two sticks share a passphrase, key, password or identity.
 
 ## Users and flows
 
-1. **Personalized build (primary):** run `build-image` on an Arch machine. It asks for the encryption passphrase, username/passwords, locale/keymap/timezone and Wi-Fi networks, optionally copying them from the running system. It writes an image file, or flashes it to a verified removable device.
-2. **Generic image:** download the signed release image, verify it, write it with `wraithdock-flash` or `dd`, and complete setup in the first-run wizard on the node console.
-3. **Existing Arch host:** `pacman -U wraithdock-node` and `wraithdock-node init`. No image involved (PRD-03).
+1. **Create a stick (primary).** Run `wraithdock-stick` on an Arch machine, usually the WraithDock client. Walk through the wizard, insert and select the stick, review the summary, create. Optionally pre-bind the creating machine as a client (TRUST-20), so the node is trusted and launchable on first boot.
+2. **Create another like it.** Load a saved stick profile (workloads, locale, network, users with no secrets), change hostname and secrets, create. This works the way a Visual Studio `.vsconfig` is reused.
+3. **Headless or batch creation.** `wraithdock-stick create --profile forge.wdstick.toml --device /dev/sdX` reads the secrets from TTY prompts or file descriptors.
+4. **Existing Arch host.** `pacman -S wraithdock-node && wraithdock-node init`. No stick involved (PRD-03).
 
-## Requirements — image layout and boot
+## Wizard pages
+
+| # | Page | Content |
+| --- | --- | --- |
+| 1 | Profile | Start empty, from a saved profile, or from "this machine" (imports locale, keymap, timezone, Wi-Fi) |
+| 2 | Target stick | Removable devices with model, serial, size and current partitions; refresh on hot-plug; fixed and system disks hidden |
+| 3 | Identity | Hostname (pre-burned), display name, optional description/icon colour |
+| 4 | Security | FDE passphrase (+ confirm, strength meter, diceware generator), optional LUKS recovery key, root password or locked root, TPM2 "remember machines" option, remote-unlock option |
+| 5 | Users | Development user (required): name, password, shell, sudo. Optional extra users. Optional SSH public keys to authorize |
+| 6 | Locale & network | Locale, keymap, timezone, NTP, Wi-Fi networks (imported or entered), wired defaults |
+| 7 | Workloads | Visual Studio-style catalog (PRD-08): workloads with recommended and optional components, per-item size, running total against stick capacity |
+| 8 | Tuning (advanced) | Swap, `/tmp`, zram, CPU scheduler, CPU governor, I/O scheduler, kernel flavour. Each option has a description, the recommended default and a "when to change this" hint; presets such as *Balanced*, *Build worker*, *Memory-hungry worker*, *Low-latency GUI* fill them in |
+| 9 | Pairing | Pre-bind this client (default on when `wraithdock-client` runs for this user), certificate validity |
+| 10 | Summary | Everything chosen, except secrets shown masked; size check; "Save profile…"; destructive-action confirmation that repeats the device serial |
+| 11 | Create | Progress per phase (partition, encrypt, install, configure, identity, verify); cancellable until the device is wiped |
+| 12 | Done | Hostname, SSH host key fingerprint, QR for binding other clients, recovery-key reminder, "Eject" |
+
+## Requirements — stick layout and boot
 
 | ID | Requirement |
 | --- | --- |
-| IMG-01 | **MUST** produce a raw GPT image: an ESP (FAT32, ≥ 512 MiB) and a root partition, compressed with zstd for release. |
-| IMG-02 | **MUST** install a full Arch root via `pacstrap` from a profile manifest (PRD-08). It is not a live ISO with an overlay. |
-| IMG-03 | **MUST** boot via the removable-media path `\EFI\BOOT\BOOTX64.EFI` (systemd-boot), without writing host NVRAM. |
-| IMG-04 | **MUST** build a generic initramfs (mkinitcpio `fallback`-style, or `autodetect` removed) with USB storage, NVMe/AHCI/xHCI drivers, `sd-encrypt` and microcode for Intel and AMD. |
-| IMG-05 | **MUST** reference filesystems by UUID only. |
-| IMG-06 | **MUST** use Btrfs with zstd compression and subvolumes `@`, `@home`, `@docker`, `@log`, `@pkg`. ext4 is a documented fallback build option. |
-| IMG-07 | **MUST** support LUKS2 on the root partition (`cryptsetup luksFormat --type luks2`, argon2id). The passphrase is entered on the node console at boot. |
-| IMG-08 | **MUST** keep `/run` and sockets on tmpfs, cap the journal (`SystemMaxUse`), clean the pacman cache, and use `noatime`. |
-| IMG-09 | **MUST NOT** activate host swap, hibernation partitions or internal disks. Mask the auto-mount of non-boot disks, using udev rules that tag only the boot disk. |
+| IMG-01 | **MUST** create a GPT layout on the selected stick: an ESP (FAT32, ≥ 512 MiB) and one LUKS2 partition holding the root filesystem. An `--image-file` target with the same layout exists for VM tests. |
+| IMG-02 | **MUST** install a full Arch root with `pacstrap` from the selected workloads (PRD-08). It is not a live ISO with an overlay. |
+| IMG-03 | **MUST** boot through the removable-media path `\EFI\BOOT\BOOTX64.EFI` (systemd-boot), without writing host NVRAM. |
+| IMG-04 | **MUST** build a generic initramfs (no `autodetect`) with USB storage, NVMe/AHCI/xHCI drivers, `sd-encrypt`, keyboard and keymap hooks, and Intel and AMD microcode. |
+| IMG-05 | **MUST** reference filesystems and the LUKS container by UUID only. |
+| IMG-06 | **MUST** use Btrfs inside LUKS, with zstd compression and subvolumes `@`, `@home`, `@docker`, `@log`, `@pkg`, `@snapshots`. |
+| IMG-07 | **MUST** always encrypt the root (`cryptsetup luksFormat --type luks2 --pbkdf argon2id`). There is no unencrypted mode. Only the ESP (bootloader, kernel, initramfs) is plaintext. |
+| IMG-08 | **MUST** keep `/run` and sockets on tmpfs, cap the journal (`SystemMaxUse`), clean the pacman cache and mount with `noatime`. |
+| IMG-09 | **MUST NOT** activate host swap, hibernation partitions or internal disks. Mask the auto-mount of non-boot disks, using udev rules that tag only the boot stick. |
 | IMG-10 | **MUST** keep a bootable fallback kernel entry after updates, with a pacman hook copying the kernel/initramfs into the ESP. |
 
 ## Requirements — builder safety
 
 | ID | Requirement |
 | --- | --- |
-| IMG-11 | **MUST** write to an image file by default. A device target needs `--device /dev/sdX --i-understand-this-erases` plus an interactive confirmation that shows model, serial and size. |
+| IMG-11 | **MUST** write only to the stick selected in the wizard or given as `--device`. Before wiping, confirm by showing model, serial and size, then check again that the serial still matches (guards against a swapped device). |
 | IMG-12 | **MUST** refuse devices that are mounted, non-removable (unless `--allow-fixed`), host-booted, part of a RAID/LVM, or the root disk. |
-| IMG-13 | **MUST** offer `--dry-run`, which prints every partition/format/write operation without executing any. |
-| IMG-14 | **MUST** read secrets (passphrases, Wi-Fi keys) from a TTY prompt or file descriptor. Never from argv or the environment, never logged. |
-| IMG-15 | **MUST** offer importing locale, keymap, timezone and Wi-Fi profiles from the running system (NetworkManager or iwd), listing each item and confirming it individually. |
-| IMG-16 | **MUST** emit a manifest (packages, versions, sources, checksums) and a build log without secrets. |
-| IMG-17 | **SHOULD** be reproducible: same manifest and pinned Arch Archive date produce an identical package set. |
+| IMG-13 | **MUST** offer `--dry-run` and a summary-page "plan", which print every partition/format/write operation without executing any. |
+| IMG-14 | **MUST** read secrets only from the wizard's password fields, a TTY prompt or a file descriptor. Never from argv, the environment, logs or saved profiles. Keep them in memory only and wipe them after use. |
+| IMG-15 | **MUST** offer importing locale, keymap, timezone and Wi-Fi profiles from the running system (NetworkManager or iwd), listing each item and confirming it individually. Wi-Fi keys count as secrets (IMG-14). |
+| IMG-16 | **MUST** write a manifest (packages, versions, sources, checksums) onto the stick (`/var/lib/wraithdock/manifest.json`), plus a secret-free creation record into the client registry when one exists. |
+| IMG-17 | **SHOULD** be reproducible: the same profile and a pinned Arch Archive date produce the same package set. |
+| IMG-34 | **MUST** build on an Arch Linux host for 1.0 (`pacstrap`). A non-Arch host is supported later through an Arch bootstrap container. |
 
-## Requirements — first boot and identity
+## Requirements — identity, users and secrets
 
 | ID | Requirement |
 | --- | --- |
-| IMG-18 | **MUST** generate on first boot: node UUID, hostname (`wd-<adjective>-<noun>` default), fresh `/etc/machine-id`, SSH host keys, node user CA, node signing key. The distributable image contains none of these. |
-| IMG-19 | **MUST** grow the root partition and filesystem (and LUKS container) to the device size on first boot, after checking that the device is the boot disk. |
-| IMG-20 | **MUST** run the first-run wizard on the console for generic images: user, passwords, locale, network, optional in-place encryption (OQ-1). |
-| IMG-21 | **MUST** detect a cloned initialized identity. Record the boot device's serial/WWN at init; on mismatch, block enrollment and renewal and show "moved or cloned" with two actions: *re-initialize identity* or *confirm move*. |
-| IMG-22 | **MUST NOT** contain default passwords, universal pairing secrets, SSH keys or vendor tokens in any image. CI scans the image (PRD-09). |
+| IMG-18 | **MUST** generate the node identity at creation time, inside the build: node UUID, `/etc/machine-id`, SSH host keys, node user CA and node signing key. These are written only into the encrypted root. Afterwards the builder keeps no private node material (only the client's own binding keys, if pre-bound). |
+| ~~IMG-19~~ | ~~Grow the root on first boot.~~ *Retired: the stick is partitioned to its full size at creation.* |
+| ~~IMG-20~~ | ~~First-run wizard for generic images.~~ *Retired: there are no generic images; the wizard runs at creation time.* |
+| IMG-21 | **MUST** detect a cloned stick. Record the stick's serial/WWN at creation; on mismatch, block enrollment and renewal and show "moved or cloned" with two actions: *re-initialize identity* or *confirm move*. |
+| IMG-22 | **MUST NOT** contain default passwords, universal secrets or vendor tokens on any stick. The release pipeline scans a test-profile stick image (PRD-09). |
+| IMG-23 | **MUST** provide the wizard (GTK, pages above) and an equivalent non-interactive CLI (`create --profile`). Both share one validated configuration model. |
+| IMG-24 | **MUST** save and load stick profiles (`*.wdstick.toml`, versioned schema) containing workloads, locale, network names, users (no passwords), hostname pattern and options. Profiles never contain secrets. Loading a profile always asks for the secrets again. |
+| IMG-25 | **MUST** require an FDE passphrase: entered twice, with a strength estimate (reject below the configured minimum, default 12 characters or a 5-word diceware phrase) and an optional generated diceware passphrase. **SHOULD** offer a separate LUKS recovery key, shown once and printable. |
+| IMG-26 | **MUST** let the user either set a root password or lock root (default: locked, with the development user in `wheel` with sudo). |
+| IMG-27 | **MUST** create the development user (required) with password, and optional extra users. Passwords are stored only as yescrypt hashes. Optional SSH public keys go into `authorized_keys`. |
+| IMG-28 | **MUST** set the hostname at creation: validated per RFC 1123 and warned about when a known node (client registry) already uses it. The default suggestion is `wd-<adjective>-<noun>`. |
+| IMG-29 | **MUST** estimate the installed size from the selected workloads and refuse sticks smaller than estimate + 20 % headroom. Show the remaining free space. |
+| IMG-30 | **SHOULD** offer pre-binding of the creating client (TRUST-20). |
+| IMG-31 | **MAY** offer "remember machines" at first boot: enroll a TPM2-bound LUKS keyslot for the current PC (`systemd-cryptenroll --tpm2-device=auto`, PCR 7), so that PC unlocks without a passphrase. Other PCs still ask. List and remove these slots with `wraithdock-node machines`. |
+| IMG-32 | **SHOULD** support remote unlock: an initramfs SSH server (tinyssh or dropbear) that accepts only pre-bound client keys and runs `systemd-tty-ask-password-agent` as its only command. `wraithdock unlock <node>` sends the passphrase from the client, so headless PCs work. |
+| IMG-33 | **MUST** show a plain console prompt with the node hostname when unlocking locally, so the user knows which stick is asking. |
+
+## Requirements — tuning for the stick's role
+
+The stick moves between PCs with different RAM and CPUs, so every setting is stored as a rule that is
+resolved at boot on the current hardware (e.g. "zram = 50 % of RAM"), never as a value measured on
+the machine that created the stick. The settings are part of the saved profile (IMG-24). They can be
+changed later on the running node with `wraithdock-node tune`, which edits the same configuration
+and says whether a reboot is needed.
+
+| ID | Requirement |
+| --- | --- |
+| IMG-35 | **MUST** offer the tuning page with a description of each option, the recommended default, its trade-offs (flash wear, RAM use, latency, throughput) and the presets *Balanced* (default), *Build worker*, *Memory-hungry worker* and *Low-latency GUI*. A preset fills in the fields, which stay editable. The summary lists every value that differs from *Balanced*. |
+| IMG-36 | **MUST** configure swap as one of: *none*; *zram only* (default); *zram + swapfile*. The swapfile lives inside the encrypted root on a no-CoW Btrfs subvolume `@swap` (`btrfs filesystem mkswapfile`), with size in GiB and lower priority than zram. The wizard warns about flash wear for swap on USB media. The stick never uses host swap (IMG-09) and does not support hibernation. |
+| IMG-37 | **MUST** configure zram via `zram-generator`: on/off, size as a fraction of RAM with an optional cap (default `min(ram / 2, 8 GiB)`), compression algorithm (`zstd` default, `lz4`, `lzo-rle`) and swap priority. **SHOULD** offer `vm.swappiness` and `vm.page-cluster` with zram-appropriate defaults (e.g. 180 and 0), each with its own explanation. |
+| IMG-38 | **MUST** configure `/tmp` as tmpfs (default) with a size limit as a fraction of RAM (default 50 %), or as on-disk `/tmp` cleaned at boot (for workloads with large temporary files). The wizard explains that tmpfs contents count against RAM and swap. |
+| IMG-39 | **MUST** configure the CPU scheduler: the kernel default (EEVDF, recommended), or a `sched_ext` scheduler from `scx-scheds` (e.g. `scx_lavd` for interactive/latency, `scx_bpfland` for desktop responsiveness, `scx_rusty` for throughput-oriented build workers), started by its service with a fallback to the kernel default when it fails to load. Each choice carries a description and the kernel requirement (sched_ext needs a kernel built with it; the wizard checks the selected kernel flavour). |
+| IMG-40 | **SHOULD** configure the CPU frequency governor (`schedutil` default, `performance`, `powersave`) and the I/O scheduler of the boot stick (`mq-deadline` default for USB, `bfq`, `kyber`, `none`), applied by udev rules and resolved per device at boot. |
+| IMG-41 | **SHOULD** offer the kernel flavour (`linux` default, `linux-lts` for stability, `linux-zen` for desktop latency). The fallback boot entry (IMG-10) always uses the same flavour plus its fallback initramfs. |
+| IMG-42 | **MUST** validate combinations and explain any conflict instead of silently fixing it (e.g. a sched_ext scheduler with a kernel lacking sched_ext; swapfile size larger than the free space estimate; tmpfs `/tmp` with zram off on a small-RAM preset). |
 
 ## Acceptance criteria
 
-- **AC-1** The image boots in QEMU/OVMF with a separate sentinel disk attached. The sentinel's checksum is unchanged after boot, first run, update and shutdown.
+- **AC-1** A test-profile stick image boots in QEMU/OVMF with a separate sentinel disk attached. The sentinel's checksum is unchanged after unlock, boot, update and shutdown.
 - **AC-2** Install a package, clone a repo, build, create a Docker volume, reboot: everything persists, and the node UUID and SSH host key are unchanged.
-- **AC-3** The same stick booted on two different (virtual) hardware configs with different NICs/MACs keeps its UUID.
-- **AC-4** `dd`-copy an initialized image and boot the copy: enrollment is blocked with the clone message.
-- **AC-5** The builder rejects a mounted loop device, a fixed disk without `--allow-fixed`, and argv-passed secrets (tested).
-- **AC-6** A LUKS2 image prompts for the passphrase and boots. The root partition shows no readable filesystem signature without it.
-- **AC-7** *Manual:* boots on ≥ 3 physical PCs from different vendors (PRD-10 hardware matrix).
+- **AC-3** The same stick booted on two different (virtual) hardware configs with different NICs/MACs keeps its UUID and hostname.
+- **AC-4** `dd`-copy a created stick image and boot the copy: enrollment is blocked with the clone message.
+- **AC-5** The builder rejects a mounted loop device, a fixed disk without `--allow-fixed`, a serial change between confirmation and wipe, and argv-passed secrets (tested).
+- **AC-6** The root partition has no readable filesystem signature without the passphrase. A wrong passphrase does not boot. The ESP contains no secrets (scan).
+- **AC-7** A saved profile contains no passphrase, password hash, Wi-Fi key or private key (scan). Loading it and creating a second stick yields a different UUID, host key and CA.
+- **AC-8** Two sticks created from the same profile with different hostnames and passphrases both boot. Each passphrase unlocks only its own stick.
+- **AC-9** Remote unlock (if IMG-32 is implemented): a pre-bound client unlocks a headless QEMU node, and any other key is refused.
+- **AC-10** *Manual:* boots on ≥ 3 physical PCs from different vendors (PRD-10 hardware matrix).
+- **AC-11** In QEMU with 2 GiB and then 16 GiB RAM, the same stick resolves zram and tmpfs sizes from its rules (e.g. 1 GiB vs 8 GiB zram for `min(ram/2, 8 GiB)`). `swapon --show`, `findmnt /tmp` and `zramctl` match the profile.
+- **AC-12** The swapfile is inside the LUKS container (no swap signature readable on the raw device), on `@swap` with no-CoW, and has lower priority than zram.
+- **AC-13** A profile with a `sched_ext` scheduler boots with it active (`/sys/kernel/sched_ext/state` is `enabled`). When the scheduler fails to load, the node falls back to EEVDF and reports it in `wraithdock-node status`.
+- **AC-14** `wraithdock-node tune` changes zram size and the scheduler on a running node and reports whether a reboot is needed. The change persists across reboots.
 
 ## Open questions
 
-1. **Generic image plus encryption.** A downloadable image cannot be pre-encrypted with the user's key. Options: (a) the first-run wizard converts in place with `cryptsetup reencrypt --encrypt` (slow, needs space reserved at partition end); (b) the generic image is unencrypted and the docs push users to the builder; (c) the generic image ships only as a rescue/installer that runs the builder against a second stick. *Recommendation:* (c) for 1.0, as it has the fewest moving parts.
+1. Remote unlock needs the client to find the node before the OS is up, when mDNS is not available. Options: the initramfs announces via mDNS (`avahi` in initramfs is heavy); the client tries the last known IPs plus DHCP-hostname DNS; or the stick sends a broadcast "unlock me" beacon. *Recommendation:* last known address + hostname lookup for 1.0.
 2. Bootloader: systemd-boot (simple, UEFI-only) vs GRUB (BIOS later). *Recommendation:* systemd-boot for 1.0.
-3. Signing format for images: minisign vs GPG. Decide in PRD-09.
+3. Secure Boot with a per-stick signing key (sbctl) would protect the plaintext ESP from tampering, but needs the key enrolled in every PC's firmware. Post-1.0.
