@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=WraithDock
+Comment=Nodes, apps and sessions on your WraithDock sticks
+Exec=wraithdock-ui
+Icon=network-server
+Categories=Network;System;
+Keywords=ssh;remote;node;stick;

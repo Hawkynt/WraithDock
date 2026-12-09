@@ -57,3 +57,29 @@ jobs:
           name: integration-${{ matrix.part }}
           path: test-results/
 
+
+  packages:
+    name: packages (makepkg + namcap)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: archlinux:base
+    steps:
+      - run: >-
+          pacman -Syu --noconfirm --needed base-devel git namcap python-build python-installer
+          python-setuptools python-wheel
+      - uses: actions/checkout@v4
+      - name: makepkg as an unprivileged user (REL-11)
+        run: |
+          useradd -m builder
+          chown -R builder "$GITHUB_WORKSPACE"
+          cd packaging/arch
+          su builder -c 'makepkg -f --nodeps'
+      - name: namcap, errors fail the job
+        run: |
+          cd packaging/arch
+          namcap PKGBUILD *.pkg.tar.zst | tee namcap.txt
+          ! grep -E ' E: ' namcap.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-packages
+          path: packaging/arch/*.pkg.tar.zst

@@ -36,3 +36,23 @@ jobs:
           message: '* docs: regenerate the README hero card'
           # The template's gate is its self-test; generated repos keep the smoke.yml default.
           dispatch: ${{ github.repository == 'Hawkynt/RepositoryTemplate' && 'self-test.yml' || 'smoke.yml' }}
+
+  screenshots:
+    # DESK-17/18, REL-10: the real GTK UI over its demo backend, rendered under Xvfb.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth
+          python3-gi gir1.2-gtk-3.0 adwaita-icon-theme fonts-cantarell
+      - name: render every scenario
+        run: |
+          for scenario in manager binding catalog sessions settings; do
+            PYTHONPATH=src xvfb-run -a -s "-screen 0 1280x800x24" \
+              python3 -m wraithdock.client.ui --screenshot-demo="$scenario:docs/screenshots/$scenario.png"
+          done
+      - uses: Hawkynt/RepositoryTemplate/commit-generated-file@v1
+        with:
+          file: docs/screenshots/*.png
+          message: '* docs: regenerate the UI screenshots'
