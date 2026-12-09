@@ -44,7 +44,14 @@ def test_a_root_window_program_shows_only_in_a_desktop_session(lab: Lab) -> None
     display = session.split(":")[1]
     assert int(display) >= 200, session
     try:
-        wait("the red desktop", lambda: red_share(lab, display) > 0.9, 60)
+        try:
+            wait("the red desktop", lambda: red_share(lab, display) > 0.9, 60)
+        except TimeoutError as e:
+            state = lab.user(lab.node, "sh", "-c",
+                             f"systemctl --user status --no-pager -n 30 wd-desktop-{display};"
+                             f" xpra list; xpra screenshot :{display} /home/dev/probe.png 2>&1"
+                             " | tail -5", check=False)  # fmt: skip
+            raise AssertionError(f"{e}; session {session}:\n{state}") from e
     finally:
         reply = lab.user(
             lab.node,

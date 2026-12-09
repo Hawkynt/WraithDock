@@ -82,6 +82,12 @@ class Lab:
         authorize = "mkdir -p ~/.ssh && cat > ~/.ssh/authorized_keys"
         self.user(self.node, "sh", "-c", authorize, stdin=key)
         wait("fixture state", self.counter_running, 120)
+        self.announced()
+
+    def announced(self) -> None:
+        """Avahi needs a few seconds after boot to claim the name; tests that bind or ssh by
+        name start only once the client resolves it."""
+        wait("the node's mDNS name", lambda: bool(self.resolve(f"{self.node_host}.local")), 120)
 
     def __exit__(self, *_: object) -> None:
         docker("rm", "-f", self.node, self.client, check=False)
@@ -97,6 +103,8 @@ class Lab:
     def reboot(self, name: str) -> None:
         docker("restart", name)
         self.booted(name)
+        if name == self.node:
+            self.announced()
 
     # -- guests ------------------------------------------------------------------------------------
 
