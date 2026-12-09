@@ -48,7 +48,14 @@ def test_a_kernel_update_warns_does_not_reboot_and_keeps_the_old_kernel_bootable
     try:
         older = first.run(PREVIOUS, 300)
         assert older, "no older linux in the Arch archive"
-        first.sudo(f"pacman -U --noconfirm {ARCHIVE}linux-{older}-x86_64.pkg.tar.zst")
+        out = first.sudo(f"pacman -U --noconfirm {ARCHIVE}linux-{older}-x86_64.pkg.tar.zst 2>&1")
+        assert "Keeping the running kernel" in out, (  # the previous-kernel hook (IMG-04)
+            out[-1500:],
+            first.sudo(
+                "pacman-conf HookDir; ls -la /etc/pacman.d/hooks /usr/local/lib/wraithdock"
+                "; ls -l /boot"
+            ),  # fmt: skip
+        )
         first.poweroff()
     finally:
         first.kill()
