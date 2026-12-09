@@ -145,6 +145,7 @@ class Machine:
         self.send(PASSWORD + "\n")
         self.expect(r"\$ $", 60)
         self.run(f"printf '%s\\n' '{PASSWORD}' | sudo -S -p '' true 2>/dev/null")  # the lecture
+        self.run("unalias -a")  # grep --color=auto and friends write escapes into the results
 
     def run(self, command: str, timeout: float = 120) -> str:
         marker = secrets.token_hex(4)
