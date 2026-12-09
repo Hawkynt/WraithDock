@@ -7,9 +7,9 @@
 </style>
 <clipPath id="card"><rect x="0" y="0" width="1200" height="400" rx="16"/></clipPath>
 <rect class="bg edge" x="0.5" y="0.5" width="1199" height="399" rx="16" stroke-width="1"/>
-<rect x="0" y="0" width="1200" height="8" fill="#178600" clip-path="url(#card)"/>
-<circle cx="1093" cy="78" r="8" fill="#178600"/>
-<text class="lang" x="1111" y="86" font-size="22">C#</text>
+<rect x="0" y="0" width="1200" height="8" fill="#3572A5" clip-path="url(#card)"/>
+<circle cx="1044" cy="78" r="8" fill="#3572A5"/>
+<text class="lang" x="1062" y="86" font-size="22">Python</text>
 <text class="title" x="64" y="112" font-size="64" font-weight="700">WraithDock</text>
 <text class="pitch" x="64" y="176" font-size="26">Your machine. Your workspace. Any hardware. WraithDock turns bootable USB</text>
 <text class="pitch" x="64" y="214" font-size="26">drives and existing Linux machines into portable development nodes,</text>
