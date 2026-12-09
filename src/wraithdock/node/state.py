@@ -142,17 +142,28 @@ def root_disk_serial() -> str:
     tree = subprocess.run(
         ["lsblk", "-sJno", "NAME,TYPE,SERIAL", source], capture_output=True, text=True, check=False
     ).stdout
-    disks: list[str] = []
+    disks: list[tuple[str, str]] = []
 
     def walk(nodes: list[dict[str, object]]) -> None:
         for n in nodes:
-            if n.get("type") == "disk" and n.get("serial"):
-                disks.append(str(n["serial"]))
+            if n.get("type") == "disk":
+                disks.append((str(n.get("name", "")), str(n.get("serial") or "")))
             walk(n.get("children", []))  # type: ignore[arg-type]
 
     if tree:
         walk(json.loads(tree).get("blockdevices", []))
-    return disks[0] if disks else ""
+    for name, serial in disks:
+        if serial:
+            return serial
+        # USB mass storage: lsblk may show no SERIAL where udev knows the device's own one
+        props = subprocess.run(
+            ["udevadm", "info", "--query=property", f"--name=/dev/{name}"],
+            capture_output=True, text=True, check=False,
+        ).stdout  # fmt: skip
+        for line in props.splitlines():
+            if line.startswith("ID_SERIAL_SHORT=") and line[16:]:
+                return line[16:]
+    return ""
 
 
 def uid() -> int:

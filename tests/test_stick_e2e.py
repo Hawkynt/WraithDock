@@ -60,7 +60,9 @@ def test_boots_unlocks_persists_and_leaves_other_disks_alone(stick: Builder) -> 
         assert 900 <= zram_mib(first) <= 1024  # half of the RAM the kernel reports at 2 GiB
         host_key = first.run("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub")
         assert first.run("findmnt -no FSTYPE /tmp") == "tmpfs"
-        assert first.run("passwd -S root | cut -d' ' -f2") == "L"
+        assert first.sudo("passwd -S root | cut -d' ' -f2") == "L"
+        recorded = first.sudo("cat /var/lib/wraithdock/boot-device")  # IMG-21: the first boot
+        assert "STICK1" in recorded, (recorded, first.run("lsblk -o NAME,TYPE,SERIAL"))
         first.run("echo persisted > ~/mark")
         first.poweroff()
     finally:
