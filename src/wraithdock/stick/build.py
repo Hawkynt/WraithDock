@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import secrets as random
 import subprocess
 import sys
@@ -739,15 +740,41 @@ def manifest(
         ["pacman", "--root", str(root), "-Q"], capture_output=True, text=True, check=True
     ).stdout
     packages = dict(line.split(" ", 1) for line in listing.splitlines() if " " in line)
+    info = subprocess.run(
+        ["pacman", "--root", str(root), "-Qi"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "LC_ALL": "C"},
+    ).stdout
     assets_file = root / "var/lib/wraithdock/assets.json"
     assets = json.loads(assets_file.read_text()) if assets_file.exists() else {}
     return {
         "schema": 1,
         "packages": packages,
         "assets": assets,
+        "licences": licences(info),  # REL-15
         "workloads": dict(selection.packages) if selection else {},
         "selected_workloads": list(selected),
     }
+
+
+def licences(qi: str) -> dict[str, list[str]]:
+    """`pacman -Qi` (C locale): each package's licence field, including the indented lines
+    pacman wraps a long field onto."""
+    out: dict[str, list[str]] = {}
+    name, field = "", ""
+    for line in qi.splitlines():
+        if line[:1].isspace() and field == "Licenses" and name:
+            out[name] += line.split()
+            continue
+        key, _, value = line.partition(":")
+        field = key.strip()
+        if field == "Name":
+            name = value.strip()
+        elif field == "Licenses" and name:
+            out[name] = value.split()
+    return out
 
 
 def sha256(path: Path) -> str:

@@ -525,4 +525,4 @@ If this project saves you time or money, consider supporting its development:
 
 ## 📜 License
 
-Licensed under LGPL-3.0-or-later — see [LICENSE](LICENSE).
+Licensed under LGPL-3.0-or-later — see [LICENSE](LICENSE). The Xpra Relay is also under the GPL, and a stick is built from Arch packages under their own licences. [docs/licences.md](docs/licences.md) has the review, including the components that need your acceptance.

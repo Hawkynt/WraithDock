@@ -791,3 +791,18 @@ def test_the_scan_cli_fails_on_a_finding(
     assert "private-key" in capsys.readouterr().out
     (tmp_path / "k").unlink()
     assert cli.main(["scan", str(tmp_path)]) == 0
+
+
+def test_the_manifest_lists_each_packages_licences() -> None:
+    """REL-15: the licence review reads the Arch package licences from the manifest."""
+    qi = (
+        "Name            : bash\nVersion         : 5.3\nLicenses        : GPL-3.0-or-later\n"
+        "\nName            : zlib\nLicenses        : Zlib\n"
+        "\nName            : linux-firmware\nLicenses        : GPL-2.0-only  custom\n"
+        "                  LicenseRef-x\n"
+    )
+    assert build.licences(qi) == {
+        "bash": ["GPL-3.0-or-later"],
+        "zlib": ["Zlib"],
+        "linux-firmware": ["GPL-2.0-only", "custom", "LicenseRef-x"],
+    }
