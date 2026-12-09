@@ -150,12 +150,28 @@ class Service:
                 except OSError:
                     self.subscribers.remove(s)
 
+    def revoke_pending(self, reg: registry.Registry, now: float) -> None:
+        """Unbinds that could not reach their node: retried with backoff until the node confirms
+        the revocation, then the last key and the entry go (TRUST-17)."""
+        for node in reg.nodes():
+            if not node.pending_revocation or now < self.due.get(node.id, 0):
+                continue
+            if ssh.revoke_self(reg, node):
+                shutil.rmtree(reg.keys(node.id), ignore_errors=True)
+                reg.delete(node)
+                self.attempts.pop(node.id, None)
+                self.due.pop(node.id, None)
+            else:
+                n = self.attempts[node.id] = self.attempts.get(node.id, 0) + 1
+                self.due[node.id] = now + machine.backoff(n, random.SystemRandom(), cap=3600)
+
     def tick(self, now: float) -> None:
         from wraithdock.client import settings
         from wraithdock.client.cli import probe  # the CLI owns the probe/renew sequence
 
         cap = settings.load().retry_cap
         reg = registry.Registry()
+        self.revoke_pending(reg, now)
         for node in reg.nodes():
             if (
                 not node.bound

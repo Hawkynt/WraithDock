@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
 
-from wraithdock.client import service
+from wraithdock.client import service, ssh
 from wraithdock.client import settings as prefs
 
 Row = dict[str, Any]
@@ -53,6 +53,14 @@ class Backend:
                 return int(reply["code"]), str(reply["output"])
         except OSError:
             return _in_process(argv)
+
+    def fingerprint(self, address: str, port: int) -> str:
+        """The host key the network shows now, for the user to compare (TRUST-06); the bind
+        then refuses any other key, so a key swapped in between is caught there."""
+        try:
+            return ssh.fingerprint(ssh.scan(address, port))
+        except (OSError, RuntimeError, ValueError) as e:
+            return f"unavailable: {e}"
 
     def bind(self, argv: list[str], code: str) -> tuple[int, str]:
         """In-process, so the code travels through a pipe and nowhere else (TRUST-09)."""
@@ -176,6 +184,9 @@ class DemoBackend(Backend):
 
     def verb(self, *argv: str) -> tuple[int, str]:
         return 0, "[]"
+
+    def fingerprint(self, address: str, port: int) -> str:
+        return "SHA256:9rV1o2hQm8xYw3Kc5dTzL7pN0eJbF4uAsG6iHyWqE2M"
 
     def bind(self, argv: list[str], code: str) -> tuple[int, str]:
         return 0, "{}"
@@ -495,7 +506,7 @@ class Manager:
             f"node {_esc(found['id'])}"
         )
         body.add(intro)
-        fp = found.get("fingerprint", "SHA256:9rV1o2hQm8xYw3Kc5dTzL7pN0eJbF4uAsG6iHyWqE2M")
+        fp = self.backend.fingerprint(str(found["address"]), int(found["port"]))
         fpl = gtk.Label(xalign=0, selectable=True)
         fpl.set_markup(f"Compare with the node's console:\n<tt><b>{_esc(fp)}</b></tt>")
         body.add(fpl)
@@ -515,7 +526,7 @@ class Manager:
                 d.destroy()
                 return
             image = qr.get_filename()
-            argv = ["bind", "--yes", "--fingerprint", fp]
+            argv = ["bind", "--fingerprint", fp]  # compared again by bind (TRUST-06)
             argv += ["--qr-image", image] if image else [found["address"]]
             if not (image or code.get_text()):
                 status, out = 2, "enter the code or choose a QR image"

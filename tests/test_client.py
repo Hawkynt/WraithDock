@@ -329,6 +329,6 @@ def test_offline_unbind_removes_only_ours_and_reports_the_pending_revocation(
     assert sorted(p.name for p in apps.glob("*.desktop")) == [
         "unrelated.desktop", "wraithdock-node-0b1c-mine.desktop"
     ]  # fmt: skip
-    assert not (reg.base / "keys" / node.id).exists()
+    assert list((reg.base / "keys" / node.id).iterdir()) == []  # only an enrollment key stays
     assert reg.get(node.id).pending_revocation == 1
     assert "forge" not in (registry.config_home() / "ssh_config").read_text()

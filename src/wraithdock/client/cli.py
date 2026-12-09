@@ -147,6 +147,10 @@ def probe(reg: registry.Registry, node: registry.Node) -> int:
         return CODES.get(e.args[0], ssh.EXIT_OFFLINE)
 
 
+class Refused(Exception):
+    """An enrollment answer that must not be stored (TRUST-19)."""
+
+
 def bind(args: argparse.Namespace, reg: registry.Registry) -> int:
     if args.qr_image:
         invite = ssh.qr_image(args.qr_image)
@@ -166,20 +170,23 @@ def bind(args: argparse.Namespace, reg: registry.Registry) -> int:
         if not invite.host:
             print("bind needs a node name, address or wraithdock:// link", file=sys.stderr)
             return ssh.EXIT_USAGE
+    if args.yes and not args.fingerprint and not invite.host_key:
+        print("--yes needs --fingerprint or a QR code: nothing to compare with", file=sys.stderr)
+        return ssh.EXIT_USAGE
     seen_key = ssh.scan(invite.host, invite.port)
     if invite.host_key and seen_key != invite.host_key:
         print("host key differs from the QR code: refusing (TRUST-06)", file=sys.stderr)
         return ssh.EXIT_HOSTKEY
     fp = ssh.fingerprint(seen_key)
-    if not invite.host_key and not args.yes:
-        if args.fingerprint and args.fingerprint != fp:
-            print(f"host key {fp} does not match {args.fingerprint}", file=sys.stderr)
-            return ssh.EXIT_HOSTKEY
-        if (
-            not args.fingerprint
-            and input(f"Node host key {fp}\nSame as on its console? [y/N] ").lower() != "y"
-        ):
-            return ssh.EXIT_HOSTKEY
+    if args.fingerprint and args.fingerprint != fp:  # compared whatever --yes says (TRUST-06)
+        print(f"host key {fp} does not match {args.fingerprint}", file=sys.stderr)
+        return ssh.EXIT_HOSTKEY
+    if (
+        not invite.host_key
+        and not args.fingerprint
+        and input(f"Node host key {fp}\nSame as on its console? [y/N] ").lower() != "y"
+    ):
+        return ssh.EXIT_HOSTKEY
     invite = replace(invite, host_key=seen_key)  # confirmed above: pin exactly this key
     if invite.token:  # the QR code carries its own secret (TRUST-02)
         code = invite.token
@@ -212,7 +219,12 @@ def bind(args: argparse.Namespace, reg: registry.Registry) -> int:
         return ssh.EXIT_HOSTKEY
     host = invite.host
     name = host.split(".")[0].lower() if not host[0].isdigit() else ""
-    node = register(reg, client_id, tmp_keys, reply, host, name)
+    try:
+        node = register(reg, client_id, tmp_keys, reply, host, name, invite.node_id)
+    except Refused as e:
+        shutil.rmtree(tmp_keys, ignore_errors=True)
+        print(f"{e}: refusing", file=sys.stderr)
+        return ssh.EXIT_HOSTKEY
     emit(
         args,
         asdict(node),
@@ -228,12 +240,25 @@ def register(
     reply: dict[str, object],
     host: str,
     name: str,
+    expected: str = "",
 ) -> registry.Node:
-    """The node as the enrollment reply describes it, keys moved under its id (bind, TRUST-20)."""
+    """The node as the enrollment reply describes it, keys moved under its id (bind, TRUST-20).
+
+    The reply comes from the node being bound, so nothing in it is stored before it is checked:
+    its id must be a UUID, the one the invitation named, and not a node already bound under
+    another host key (TRUST-19)."""
+    node_id, host_key = str(reply.get("node_id", "")), str(reply.get("host_pubkey", ""))
+    if not discovery.UUID.match(node_id):
+        raise Refused(f"the node answered with an id that is not a UUID: {node_id[:80]!r}")
+    if expected and node_id != expected:
+        raise Refused(f"the node answered as {node_id}, not as the invited {expected}")
+    for known in reg.nodes():
+        if known.id == node_id and known.host_key.split()[1:2] != host_key.split()[1:2]:
+            raise Refused(f"{known.alias} is already bound with another host key (TRUST-19)")
     node = registry.Node(
-        id=str(reply["node_id"]),
+        id=node_id,
         name="node",
-        host_key=str(reply["host_pubkey"]),
+        host_key=host_key,
         addresses=[host],
         port=int(str(reply["ssh_port"])),
         client_id=client_id,
@@ -497,14 +522,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             attachments.stop(node.id)
             attachments.forget(node.id)
             attachments.clear_previews(node.id)  # RLY-10
-            shutil.rmtree(reg.keys(node.id))
             from wraithdock.client import service
 
             service.remove_launchers(node)
             if revoked:
+                shutil.rmtree(reg.keys(node.id))
                 reg.delete(node)
-            else:  # TRUST-17: local data goes now, the node is told later
-                node.pending_revocation, node.client_id, node.state = 1, "", "disconnected"
+            else:  # TRUST-17: local data goes now; the enrollment key stays, because it is the
+                # only credential revoke-self accepts, and the client service retries with it
+                keys = reg.keys(node.id)
+                for f in keys.iterdir():
+                    if f.name not in ("enrollment", "enrollment.pub"):
+                        shutil.rmtree(f) if f.is_dir() else f.unlink()
+                node.pending_revocation, node.state = 1, "disconnected"
                 reg.save(node)
             registry.write_config(reg, ssh.runtime_dir())
             emit(

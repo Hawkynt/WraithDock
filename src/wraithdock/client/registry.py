@@ -25,6 +25,8 @@ MIGRATIONS = [
     "ALTER TABLE nodes ADD COLUMN favourites TEXT NOT NULL DEFAULT '[]'",
 ]
 SAFE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+# Node ids name key folders and launcher files: a plain word, never a path or a line break.
+SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
 
 
 def data_home() -> Path:
@@ -62,7 +64,7 @@ class Node:
 
     @property
     def bound(self) -> bool:
-        return bool(self.client_id)
+        return bool(self.client_id) and not self.pending_revocation
 
 
 JSON_FIELDS = ("addresses", "inventory", "generation", "attachments", "favourites")
@@ -99,6 +101,8 @@ class Registry:
         raise LookupError(f"no node {key!r}")
 
     def save(self, node: Node) -> None:
+        if not SAFE_ID.fullmatch(node.id):
+            raise ValueError(f"unsafe node id {node.id!r}")
         if not SAFE_NAME.match(node.name):
             raise ValueError(f"unsafe node name {node.name!r}")
         data = asdict(node)
@@ -116,6 +120,8 @@ class Registry:
             self.db.execute("DELETE FROM nodes WHERE id = ?", (node.id,))
 
     def keys(self, node_id: str) -> Path:
+        if not SAFE_ID.fullmatch(node_id):
+            raise ValueError(f"unsafe node id {node_id!r}")
         path = self.base / "keys" / node_id
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
         return path
