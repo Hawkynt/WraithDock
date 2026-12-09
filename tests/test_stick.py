@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
+import subprocess
 import tarfile
 import zipfile
 from dataclasses import replace
@@ -852,6 +854,44 @@ def test_the_previous_kernel_hook_runs_before_mkinitcpio_removes_the_image() -> 
     from wraithdock.stick import build
 
     files = build.system_files(DEV, build.Ids(), build.Target("/dev/null", 2**34, image=True))
-    hook = next(n for n in files if n.startswith("etc/pacman.d/hooks/"))
+    hook = "etc/pacman.d/hooks/10-wraithdock-previous-kernel.hook"
     assert Path(hook).name < "60-mkinitcpio-remove.hook"
     assert "PreTransaction" in files[hook]
+
+
+def test_the_previous_kernel_keeps_its_modules_across_the_upgrade(tmp_path: Path) -> None:
+    """IMG-04: pacman deletes the old kernel's module tree; without it the previous entry
+    cannot mount /boot. The hooks set it aside and put it back, and drop it one upgrade later."""
+    from wraithdock.stick import build
+
+    files = build.system_files(DEV, build.Ids(), build.Target("/dev/null", 2**34, image=True))
+    assert "PostTransaction" in files["etc/pacman.d/hooks/90-wraithdock-previous-modules.hook"]
+    keep = files["usr/local/lib/wraithdock/keep-previous-kernel.sh"]
+    restore = files["usr/local/lib/wraithdock/restore-previous-modules.sh"]
+    env = {"PATH": os.environ["PATH"], "WRAITHDOCK_ROOT": str(tmp_path)}
+    modules = tmp_path / "usr/lib/modules"
+
+    def install(version: str) -> None:
+        tree = modules / version
+        (tree / "kernel").mkdir(parents=True)
+        (tree / "pkgbase").write_text("linux\n")
+        (tree / "kernel/vfat.ko.zst").write_text(version)
+        (tmp_path / "boot/vmlinuz-linux").write_text(version)
+        (tmp_path / "boot/initramfs-linux.img").write_text(version)
+
+    def upgrade(old: str, new: str) -> None:
+        subprocess.run(["sh", "-c", keep], input="linux\n", env=env, text=True, check=True)
+        shutil.rmtree(modules / old)  # what pacman does to the old package's files
+        install(new)
+        subprocess.run(["sh", "-c", restore], env=env, check=True)
+
+    (tmp_path / "boot").mkdir()
+    install("7.1-arch1-1")
+    upgrade("7.1-arch1-1", "7.2-arch1-1")
+    assert (tmp_path / "boot/vmlinuz-linux-previous").read_text() == "7.1-arch1-1"
+    assert (modules / "7.1-arch1-1/kernel/vfat.ko.zst").read_text() == "7.1-arch1-1"
+    assert (modules / "7.2-arch1-1/kernel/vfat.ko.zst").exists()
+    assert not (modules / ".wraithdock-previous").exists()
+    upgrade("7.2-arch1-1", "7.3-arch1-1")
+    assert sorted(p.name for p in modules.iterdir()) == ["7.2-arch1-1", "7.3-arch1-1"]
+    assert (tmp_path / "boot/vmlinuz-linux-previous").read_text() == "7.2-arch1-1"

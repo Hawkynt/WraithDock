@@ -167,14 +167,67 @@ Target = linux-zen
 Description = Keeping the running kernel as the fallback boot entry (WraithDock)
 When = PreTransaction
 Exec = /usr/bin/sh /usr/local/lib/wraithdock/keep-previous-kernel.sh
+NeedsTargets
 """
 
-KEEP_PREVIOUS_KERNEL = """for k in /boot/vmlinuz-linux*; do
+# The upgrade removes the old kernel's /usr/lib/modules/<version>, and without it the previous
+# entry boots into emergency mode (no vfat for /boot). The tree is set aside before the upgrade
+# and put back after it; a kept tree is marked, and the next upgrade drops it unless it runs.
+PREVIOUS_MODULES_HOOK = """[Trigger]
+Type = Package
+Operation = Upgrade
+Target = linux
+Target = linux-lts
+Target = linux-zen
+
+[Action]
+Description = Keeping the previous kernel's modules (WraithDock)
+When = PostTransaction
+Exec = /usr/bin/sh /usr/local/lib/wraithdock/restore-previous-modules.sh
+"""
+
+KEEP_PREVIOUS_KERNEL = """R=${WRAITHDOCK_ROOT:-}
+M=$R/usr/lib/modules
+S=$M/.wraithdock-previous
+while read -r pkg; do
+  k=$R/boot/vmlinuz-$pkg
   [ -e "$k" ] || continue
-  case $k in *-previous) continue ;; esac
   cp -f "$k" "$k-previous"
-  i=/boot/initramfs-${k#/boot/vmlinuz-}
-  cp -f "$i.img" "$i-previous.img"
+  cp -f "$R/boot/initramfs-$pkg.img" "$R/boot/initramfs-$pkg-previous.img"
+  for d in "$M"/*/; do
+    [ -f "$d/pkgbase" ] && [ ! -e "$d/.wraithdock-previous" ] || continue
+    [ "$(cat "$d/pkgbase")" = "$pkg" ] || continue
+    v=$(basename "$d")
+    mkdir -p "$S"
+    rm -rf "${S:?}/$v"
+    cp -a "$d" "$S/$v"
+  done
+done
+"""
+
+RESTORE_PREVIOUS_MODULES = """R=${WRAITHDOCK_ROOT:-}
+M=$R/usr/lib/modules
+S=$M/.wraithdock-previous
+running=$(uname -r)
+kept=
+for s in "$S"/*/; do
+  [ -d "$s" ] || continue
+  v=$(basename "$s")
+  if [ -f "$M/$v/pkgbase" ] && [ ! -e "$M/$v/.wraithdock-previous" ]; then
+    rm -rf "$s"  # the same version again: the package still owns it
+    continue
+  fi
+  rm -rf "${M:?}/$v"
+  mv "$s" "$M/$v"
+  touch "$M/$v/.wraithdock-previous"
+  kept="$kept $v "
+done
+rmdir "$S" 2>/dev/null || true
+for d in "$M"/*/; do
+  [ -e "$d/.wraithdock-previous" ] || continue
+  v=$(basename "$d")
+  case "$kept" in *" $v "*) continue ;; esac
+  [ "$v" = "$running" ] || rm -rf "${M:?}/$v"
 done
 """
 
@@ -233,6 +286,8 @@ def system_files(config: StickConfig, ids: Ids, target: Target) -> dict[str, str
         # image in the same pre-transaction phase
         "etc/pacman.d/hooks/10-wraithdock-previous-kernel.hook": PREVIOUS_KERNEL_HOOK,
         "usr/local/lib/wraithdock/keep-previous-kernel.sh": KEEP_PREVIOUS_KERNEL,
+        "etc/pacman.d/hooks/90-wraithdock-previous-modules.hook": PREVIOUS_MODULES_HOOK,
+        "usr/local/lib/wraithdock/restore-previous-modules.sh": RESTORE_PREVIOUS_MODULES,
     }
 
 
