@@ -7,6 +7,7 @@ path (tests/test_relay_lab.py) and is not repeated here; its console half runs u
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 
 import pytest
@@ -77,11 +78,13 @@ def test_the_node_boots_a_vm_or_reports_missing_virtualisation(node: Machine) ->
     boot = node.run(
         f"timeout 240 qemu-system-x86_64 -accel {accel} -m 256 -nographic -no-reboot "
         "-kernel /home/dev/vm-kernel -append 'console=ttyS0 panic=-1' > /home/dev/vm.log 2>&1;"
-        " grep --color=never -m1 -o 'Linux version [^ ]*' /home/dev/vm.log"
-        " || tail -5 /home/dev/vm.log",
+        " grep --color=never -m1 -E '^\\[ *[0-9]+\\.[0-9]+\\] ' /home/dev/vm.log"
+        " || head -20 /home/dev/vm.log",
         300,
     )
-    assert boot.startswith("Linux version"), boot
+    # any line of the guest kernel's log shows it ran under the accelerator; without a root
+    # file system it then panics, which -no-reboot turns into the end of the VM
+    assert re.match(r"\[ *\d+\.\d+\] ", boot), boot
 
 
 def test_a_workload_added_on_the_running_node_installs_and_is_recorded(node: Machine) -> None:
