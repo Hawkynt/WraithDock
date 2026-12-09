@@ -15,6 +15,7 @@ import os
 import random
 import re
 import select
+import shutil
 import socket
 import subprocess
 import sys
@@ -93,14 +94,17 @@ def write_launchers(
             partial.replace(path)
         if desktop:
             (desktop / name).write_text(entry)
-            subprocess.run(["gio", "set", str(desktop / name), "metadata::trusted", "true"],
-                           capture_output=True, check=False)  # fmt: skip
-    if wanted:
+            if shutil.which("gio"):
+                trust = ["gio", "set", str(desktop / name), "metadata::trusted", "true"]
+                subprocess.run(trust, capture_output=True, check=False)
+    if wanted and shutil.which("update-desktop-database"):  # optional: desktop-file-utils
         subprocess.run(["update-desktop-database", str(base)], capture_output=True, check=False)
     return len(wanted)
 
 
 def desktop_dir() -> Path | None:
+    if not shutil.which("xdg-user-dir"):
+        return None
     done = subprocess.run(["xdg-user-dir", "DESKTOP"], capture_output=True, text=True, check=False)
     path = Path(done.stdout.strip()) if done.returncode == 0 and done.stdout.strip() else None
     return path if path and path.is_dir() and path != Path.home() else None
