@@ -1,0 +1,59 @@
+# PRD-06 — Desktop integration: node manager, launchers, app catalog, terminal bridge
+
+**Status:** Draft · **Milestone:** M3 · **Source:** README "Desktop integration", "Screenshots"
+
+## Purpose
+
+Make bound nodes feel like part of the local desktop. That means a node manager window with a tray indicator, per-node launchers that show their state, a remote application catalog, and terminals that survive reconnects.
+
+## Requirements — node manager UI (GTK, PyGObject)
+
+| ID | Requirement |
+| --- | --- |
+| DESK-01 | **MUST** list nodes with name, state badge, CPU/RAM/GPU/OS, last seen and auth/cert state. Unbound discovered nodes go in a separate section. |
+| DESK-02 | **MUST** provide a binding dialog: identity summary, fingerprint, manual code input, QR import (file or camera through a local decoder), and distinct errors for expired, invalid, throttled and fingerprint mismatch. |
+| DESK-03 | **MUST** provide a per-node application catalog (from NODE-10) with search and launch buttons for GUI/TUI/terminal. |
+| DESK-04 | **MUST** provide a sessions view (tmux, displays, jobs) with **Hide locally**, **Stop remotely** (confirmation) and **Reattach**. |
+| DESK-05 | **MUST** provide settings for discovery, retry policy, desktop integration (desktop icons yes/no, menu entries), security (cert validity display, preview cache off/on) and updates. |
+| DESK-06 | **SHOULD** offer a tray/StatusNotifierItem with node states and quick terminal launch where the desktop supports it. |
+| DESK-07 | **MUST** be a view over the client service only (CLI-13), with no own state besides window geometry. |
+
+## Requirements — launchers
+
+| ID | Requirement |
+| --- | --- |
+| DESK-08 | **MUST** generate one `.desktop` file per bound node: `wraithdock-node-<uuid>.desktop` in `~/.local/share/applications`, and optionally a copy in `$(xdg-user-dir DESKTOP)`. `Exec=wraithdock terminal --node-id <uuid>` holds only the UUID. |
+| DESK-09 | **MUST** write files atomically (temp + rename), regenerate them when state changes, and switch icons between normal, grey (offline) and warning (auth/identity). Run `update-desktop-database` / `gio set … metadata::trusted` where applicable. |
+| DESK-10 | **MUST** keep offline launchers clickable. Clicking one opens a diagnostic with the last error, last seen and a Retry button, and starts no remote workload. |
+| DESK-11 | **MUST** delete exactly the files it manages on unbind, identified by name prefix **and** an `X-WraithDock-Managed=true` key, and leave any other file alone. |
+| DESK-12 | **SHOULD** offer per-app launchers for favourited remote apps: `wraithdock run --node-id <uuid> --app <desktop-id>`. |
+
+## Requirements — terminal bridge
+
+| ID | Requirement |
+| --- | --- |
+| DESK-13 | **MUST** open terminals in the configured local emulator, running `wraithdock attach --node-id <uuid> --session <name>`. That bridge supervises `ssh -t … tmux new-session -A -s <name>`. |
+| DESK-14 | **MUST** keep the terminal window open when ssh dies. The bridge shows an inline status line ("offline since 14:02 — retrying"), discards input while offline (never queues it) and reattaches to the same tmux session. |
+| DESK-15 | **SHOULD** offer an embedded VTE terminal mode that desaturates the surface while offline, for emulators that cannot do this. |
+| DESK-16 | **MUST** let tmux keep scrollback on the node. After reattach the user sees the current pane content. |
+
+## Requirements — screenshot demos
+
+| ID | Requirement |
+| --- | --- |
+| DESK-17 | **MUST** support `--screenshot-demo=<scenario>:<output.png>`, which opens the real UI with a fake client-service backend in a deterministic state and writes the image (no network, no secrets). |
+| DESK-18 | **MUST** cover these scenarios: node manager (hero), binding, node console (synthetic QR), app catalog, disconnected window (needs Relay, PRD-07), reconciliation/recovery, settings. |
+
+## Acceptance criteria
+
+- **AC-1** Bind → launcher appears; node offline → icon turns grey within one backoff cycle; click → diagnostic; node online → normal icon.
+- **AC-2** A hostile mDNS name (`"; rm -rf ~; "`, newline, `%f`) shows up as literal text and never reaches `Exec`.
+- **AC-3** Unbind removes only the managed files. Unrelated `.desktop` files in the same folder are byte-identical before and after.
+- **AC-4** The terminal bridge survives a 5-minute link loss. Keys typed during the outage are not delivered, and the tmux session shows the same scrollback.
+- **AC-5** Two nodes' terminals and catalogs are in use at the same time.
+- **AC-6** The screenshot demos run headless (Xvfb or a headless Wayland compositor) in CI and produce stable images.
+
+## Open questions
+
+1. GTK3 vs GTK4. Xpra's client is GTK3. A shared toolkit eases embedding and theming. *Recommendation:* GTK3 for 1.0 unless Relay runs as a separate process anyway (decided after the M0 spike).
+2. Desktop icons on GNOME need an extension. Document menu-only mode as the GNOME default.

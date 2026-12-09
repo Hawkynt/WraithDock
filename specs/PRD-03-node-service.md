@@ -1,0 +1,69 @@
+# PRD-03 — Node service
+
+**Status:** Draft · **Milestones:** M1–M2 · **Source:** README "Discovery", "Node ownership", "Architecture"
+
+## Purpose
+
+The node side of WraithDock: a small system service plus SSH forced-command entry points. It owns node identity, publishes discovery hints, answers authenticated inventory and session queries, and supervises the persistent session infrastructure. It opens no network listener of its own.
+
+## Components
+
+| Unit | Kind | Role |
+| --- | --- | --- |
+| `wraithdock-node.service` | system service | Identity check, DNS-SD record upkeep, pairing window lifecycle, console status |
+| `wraithdock-node` CLI | binary | `init`, `status`, `pair`, `bindings`, `revoke`, `reinit-identity`; also SSH forced-command dispatcher |
+| `wraithdock-display@.service` | user service | One persistent Xpra seamless display per index |
+| `wraithdock-tmux.service` | user service | tmux server for the development user |
+| `wraithdock-job@.service` / transient units | user | Background jobs (`systemd-run --user`) |
+
+## Requirements — identity and state
+
+| ID | Requirement |
+| --- | --- |
+| NODE-01 | **MUST** store state in `/var/lib/wraithdock` (root 0700): `node.json` (UUID, created, schema), `ca/` (user CA private key 0600), `bindings/`, `krl`, `boot-device`. |
+| NODE-02 | **MUST** implement `wraithdock-node init` for existing hosts. It is idempotent, creates the identity (IMG-18 subset, keeping the existing host keys), enables the units and enables lingering for the development user. |
+| NODE-03 | **MUST** expose `generation` = Linux boot ID (`/proc/sys/kernel/random/boot_id`) + per-display instance ID, so clients can detect node reboots and restarted displays. |
+
+## Requirements — discovery advertisement
+
+| ID | Requirement |
+| --- | --- |
+| NODE-04 | **MUST** publish `_wraithdock._tcp` via an Avahi static service file, with the port set to sshd's port, over IPv4 and IPv6. |
+| NODE-05 | **MUST** publish TXT keys: `v` (schema), `id` (UUID), `name`, `os`, `arch`, `cpu`, `cores`, `mem`, `gpu` (coarse class), `disk` (coarse), `enroll` (0/1). Each string ≤ 255 bytes, total ≤ 1 KiB, with no usernames, serials or MACs. |
+| NODE-06 | **MUST** allow disabling detail keys (`discovery.details = false` leaves only `v`, `id`, `enroll`) and disabling advertisement entirely. |
+| NODE-07 | **MUST** rewrite the service file atomically and only when it changes. Avahi reloads it itself. |
+
+## Requirements — authenticated queries (SSH exec)
+
+All queries arrive over SSH as `wraithdock-node rpc <verb>` with bounded JSON on stdin/stdout (≤ 64 KiB, schema-versioned, unknown fields ignored, errors as `{"error": {"code", "message"}}`).
+
+| ID | Requirement |
+| --- | --- |
+| NODE-08 | **MUST** provide `inventory`: `/etc/os-release`, `lscpu -J`, `/proc/meminfo`, `lsblk -J`, `lspci -mm`, GPU driver/renderer probe, generation, WraithDock version. |
+| NODE-09 | **MUST** provide `sessions`: tmux sessions (name, created, attached, last activity), Xpra displays (index, instance ID, state), jobs (unit, state, exit code, start/stop times). |
+| NODE-10 | **MUST** provide `apps`: parsed `.desktop` entries from the XDG data dirs (Name, Icon as PNG ≤ 64 px base64, Categories, id). Never the raw Exec line. |
+| NODE-11 | **MUST** provide `launch {kind: gui|tui|job, app-id | argv}`: GUI through Xpra's start mechanism (`xpra control :N start …` or equivalent), TUI as a new tmux window, job as a `systemd-run --user` transient unit. Argv only. Desktop `Exec` field codes are expanded with the spec rules. |
+| NODE-12 | **MUST** provide `stop {session-id}`, which terminates exactly that workload. |
+| NODE-13 | **MUST** ensure the display and tmux units exist and start on demand, and that they are never restarted automatically after a user-initiated exit. |
+| NODE-14 | **SHOULD** offer opt-in autostart of designated apps after node reboot, recorded as a policy separate from session state. |
+
+## Requirements — console
+
+| ID | Requirement |
+| --- | --- |
+| NODE-15 | **MUST** show a status screen on the local console/tty1 (`issue`-style or a small TUI): name, IPs, SSH host key fingerprint (SHA256), bindings count, enrollment state and identity warnings. |
+| NODE-16 | **MUST** start the pairing window only by local action (console key or `sudo wraithdock-node pair`). The window shows the code and QR (PRD-04). |
+
+## Acceptance criteria
+
+- **AC-1** `avahi-browse -rpt _wraithdock._tcp` on a second VM shows the record. The TXT size is ≤ 1 KiB and passes the privacy lint (no MAC/serial/user).
+- **AC-2** With `details = false`, only `v`, `id` and `enroll` are published.
+- **AC-3** The `rpc` verbs reject oversized input, unknown verbs and argv containing shell metacharacters as one argument (passed literally, never evaluated). Fuzz test for the JSON parser.
+- **AC-4** Launch a GUI app, a TUI and a job, kill the SSH connection: all three keep running, and `sessions` reports them.
+- **AC-5** After a node reboot, `generation` changes and old sessions are absent. No phantom entries.
+- **AC-6** `init` on an existing Arch VM preserves the existing host keys and is idempotent (run twice, same state).
+
+## Open questions
+
+1. Is the console status a getty `issue` file (simplest) or a dedicated TUI on tty1? The pairing QR needs a framebuffer-capable renderer; `qrencode -t ansiutf8` works on a Linux VT.
+2. Multiple development users per node: out of scope for 1.0 (one account), but keep `user` in the binding schema.
