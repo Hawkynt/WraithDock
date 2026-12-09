@@ -252,3 +252,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         selected = tuple(w for w in args.workloads.split(",") if w)
         path.write_text(json.dumps(build.manifest(args.root, None, selected), indent=2) + "\n")
     return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

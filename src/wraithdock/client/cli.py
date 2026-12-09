@@ -543,3 +543,7 @@ def doctor(args: argparse.Namespace, reg: registry.Registry) -> int:
     }
     emit(args, report, json.dumps(report, indent=2))
     return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

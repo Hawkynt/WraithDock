@@ -406,3 +406,7 @@ def pair(st: state.State, minutes: int) -> int:
         publish(st)
     print("pairing window closed")
     return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
