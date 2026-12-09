@@ -17,7 +17,7 @@ from wraithdock.client.attachments import Window
 
 @pytest.fixture(autouse=True)
 def private_xdg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"):
+    for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME"):
         monkeypatch.setenv(name, str(tmp_path / name.lower()))
 
 
@@ -177,3 +177,75 @@ def test_disconnect_suspends_and_stops_reconnect_resumes(monkeypatch: pytest.Mon
     assert stopped == ["n1"] and attachments.restorable(["n1"]) == []
     assert cli.main(["reconnect", "alpha"]) == 0
     assert started == ["n1"] and attachments.restorable(["n1"]) == ["n1"]
+
+
+MIB = 1024 * 1024
+
+
+def test_eviction_takes_the_oldest_frames_until_the_node_fits() -> None:
+    """RLY-09: (wid, bytes, last frame time); per-node cap first."""
+    frames = [(1, 100 * MIB, 30.0), (2, 100 * MIB, 10.0), (3, 100 * MIB, 20.0)]
+    assert attachments.evictions(frames, 256 * MIB, 0, 1024 * MIB) == [2]
+    assert attachments.evictions(frames, 300 * MIB, 0, 1024 * MIB) == []
+    assert attachments.evictions(frames, 50 * MIB, 0, 1024 * MIB) == [2, 3, 1]
+
+
+def test_eviction_respects_the_global_cap_given_the_other_relays() -> None:
+    frames = [(1, 100 * MIB, 30.0), (2, 100 * MIB, 10.0)]
+    assert attachments.evictions(frames, 256 * MIB, 900 * MIB, 1024 * MIB) == [2]
+    assert attachments.evictions(frames, 256 * MIB, 1024 * MIB, 1024 * MIB) == [2, 1]
+
+
+def test_memory_reports_of_dead_relays_do_not_count(tmp_path: Path) -> None:
+    script = tmp_path / "wraithdock.relay.xpra_6"
+    script.write_text("import time\nwhile True: time.sleep(1)\n")
+    other = subprocess.Popen([sys.executable, str(script)])
+    try:
+        attachments.record_pid("n2", other.pid)
+        attachments.report_memory("n2", 300 * MIB)
+        attachments.report_memory("n3", 500 * MIB)  # no relay runs for n3 any more
+        attachments.report_memory("n1", 7)
+        assert attachments.others_memory("n1") == 300 * MIB
+    finally:
+        other.kill()
+        other.wait()
+    assert attachments.others_memory("n1") == 0
+
+
+def test_previews_are_private_bounded_and_cleared(tmp_path: Path) -> None:
+    """RLY-10: 0600, size-bounded (oldest go first), cleared per node and on demand."""
+    for wid in range(5):
+        attachments.save_preview("n1", wid, b"x" * 1000, limit=3500)
+        time.sleep(0.01)
+    kept = sorted(p.name for p in attachments.preview_dir("n1").iterdir())
+    assert kept == ["2.png", "3.png", "4.png"]
+    assert all(p.stat().st_mode & 0o077 == 0 for p in attachments.preview_dir("n1").iterdir())
+    assert attachments.preview_dir("n1").stat().st_mode & 0o077 == 0
+    assert attachments.preview("n1", 4) == attachments.preview_dir("n1") / "4.png"
+    assert attachments.preview("n1", 0) is None
+    attachments.save_preview("n2", 1, b"y")
+    attachments.clear_previews("n1")
+    assert attachments.preview("n1", 4) is None and attachments.preview("n2", 1) is not None
+    attachments.clear_previews()
+    assert attachments.preview("n2", 1) is None
+
+
+def test_unbind_clears_the_previews(monkeypatch: pytest.MonkeyPatch) -> None:
+    from wraithdock.client import cli, ssh
+
+    reg = registry.Registry()
+    reg.save(node())
+    reg.keys("n1").mkdir(parents=True, exist_ok=True)
+    attachments.save_preview("n1", 1, b"x")
+    monkeypatch.setattr(ssh, "revoke_self", lambda reg, node: True)
+    monkeypatch.setattr(registry, "write_config", lambda *a: None)
+    assert cli.main(["unbind", "alpha"]) == 0
+    assert attachments.preview("n1", 1) is None
+
+
+def test_previews_clear_on_demand() -> None:
+    from wraithdock.client import cli
+
+    attachments.save_preview("n1", 1, b"x")
+    assert cli.main(["previews", "--clear"]) == 0
+    assert attachments.preview("n1", 1) is None

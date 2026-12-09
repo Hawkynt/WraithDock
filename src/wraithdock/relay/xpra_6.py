@@ -64,6 +64,7 @@ class State:
     handshaking: bool = False  # a reconnect sent its hello and waits for the server's
     seen: set[int] = field(default_factory=set)
     ticking: bool = False
+    reported: int = -1  # the frozen-frame bytes last reported to the other relays (RLY-09)
     saved: list[attachments.Window] = field(default_factory=list)
     rng: random.Random = field(default_factory=random.SystemRandom)
 
@@ -76,10 +77,14 @@ def blocked(packet_type: str, live: bool, handshaking: bool = False) -> bool:
     return not live and (packet_type in BLOCKED or packet_type.startswith(BLOCKED_PREFIXES))
 
 
-def overlay_lines(state: State, now: float, ended: bool = False) -> list[str]:
+def overlay_lines(
+    state: State, now: float, ended: bool = False, evicted: bool = False
+) -> list[str]:
     """The text over a frozen window (RLY-02); `now` and the times are wall-clock seconds."""
     last = time.strftime("%H:%M:%S", time.localtime(state.last_live)) if state.last_live else "-"
     lines = [state.node or "node", f"last live {last}"]
+    if evicted:  # RLY-09
+        lines.append("picture dropped to keep memory in bounds")
     if ended:
         return [
             *lines,
@@ -160,6 +165,11 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
     from gi.repository import GLib, Gtk
     from xpra.client.gtk3 import cairo_backing_base
 
+    from wraithdock.client import settings
+
+    config = settings.load()
+    mib = 1024 * 1024
+
     cls: Any = type(app)
     original: dict[str, Callable[..., Any]] = {
         name: getattr(cls, name)
@@ -198,7 +208,7 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
             window.move(item.x, item.y)
             area = Gtk.DrawingArea()
 
-            def draw(widget: Any, context: Any) -> bool:
+            def draw(widget: Any, context: Any, wid: int = item.wid) -> bool:
                 wait = state.retry_at - time.time()
                 lines = attachments.placeholder_lines(
                     state.node, since, round(wait) if wait != IN_FLIGHT and wait > 0 else 0
@@ -206,6 +216,7 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
                 size = widget.get_allocation()
                 context.set_source_rgb(0.32, 0.32, 0.32)
                 context.paint()
+                paint_picture(context, attachments.preview(state.node_id, wid), *size_of(size))
                 paint_text(context, size.width, lines)
                 return False
 
@@ -219,6 +230,32 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
             window.show_all()
             placeholders.append(window)
         return bool(placeholders)
+
+    def evict(client: Any) -> None:
+        """RLY-09: frozen frames past the caps go, oldest first; the window stays, grey."""
+        held = []
+        if not state.live:
+            for wid, window in [*client._id_to_window.items(), *ended.items()]:
+                backing = window._backing
+                if backing and backing._backing and not getattr(backing, "_relay_evicted", False):
+                    w, h = backing.size
+                    held.append((wid, w * h * 4, getattr(backing, "_relay_drawn", 0.0)))
+        others = attachments.others_memory(state.node_id)
+        caps = config.frame_cap_node * mib, config.frame_cap_total * mib
+        gone = set(attachments.evictions(held, caps[0], others, caps[1]))
+        windows = {**client._id_to_window, **ended}
+        for wid in gone:
+            backing = windows[wid]._backing
+            if config.preview_cache:  # RLY-10, opt-in: a small copy survives on disk
+                attachments.save_preview(state.node_id, wid, small_png(backing._backing))
+            backing._backing.finish()
+            backing._backing = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)
+            backing._relay_evicted = True
+            windows[wid].redraw()
+        kept = sum(n for w, n, _ in held if w not in gone)
+        if kept != state.reported:
+            state.reported = kept
+            attachments.report_memory(state.node_id, kept)
 
     def drop_placeholders() -> None:
         while placeholders:
@@ -237,6 +274,8 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
             redraw(client)
         if state.live and state.node_id:
             save(client)
+        if state.node_id:
+            evict(client)
         if not state.live and client._protocol is None and time.time() >= state.retry_at:
             state.retry_at = IN_FLIGHT  # one attempt at a time; its failure reschedules
             state.seen.clear()
@@ -318,6 +357,10 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
         if window is None or not state.started:
             return original["_process_new_common"](client, packet, override_redirect)
         x, y, w, h = (packet.get_i16(2), packet.get_i16(3), packet.get_u16(4), packet.get_u16(5))
+        backing = window._backing
+        if backing and getattr(backing, "_relay_evicted", False):  # a full frame follows
+            backing._relay_evicted = False
+            backing.create_surface()
         window.update_metadata(client.cook_metadata(True, packet[6]))
         window.move_resize(
             client.sx(x), client.sy(y), max(1, client.sx(w)), max(1, client.sy(h)), -1
@@ -343,6 +386,7 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
         window = client._id_to_window.get(packet.get_wid())
         if window is not None and window._backing:
             window._backing._relay_stale = False
+            window._backing._relay_drawn = time.time()
         state.last_live = time.time()
         original["_process_draw"](client, packet)
 
@@ -363,6 +407,17 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
 
     backing_cls: Any = cairo_backing_base.CairoBackingBase
     draw_alert = backing_cls.cairo_draw_alert
+    draw_backing = backing_cls.cairo_draw_backing
+
+    def cairo_draw_backing(backing: Any, context: Any, surface: Any) -> None:
+        if not getattr(backing, "_relay_evicted", False):
+            draw_backing(backing, context, surface)
+            return
+        context.set_source_rgb(0.32, 0.32, 0.32)
+        context.paint()
+        paint_picture(context, attachments.preview(state.node_id, backing.wid), *backing.size)
+
+    backing_cls.cairo_draw_backing = cairo_draw_backing
 
     def cairo_draw_alert(backing: Any, context: Any) -> None:
         gone = getattr(backing, "_relay_ended", False)
@@ -379,10 +434,53 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
         context.set_source_rgba(0, 0, 0, 0.35)
         context.rectangle(0, 0, w, h)
         context.fill()
-        paint_text(context, w, overlay_lines(state, time.time(), gone))
+        evicted = getattr(backing, "_relay_evicted", False)
+        paint_text(context, w, overlay_lines(state, time.time(), gone, evicted))
         context.restore()
 
     backing_cls.cairo_draw_alert = cairo_draw_alert
+
+
+PREVIEW_WIDTH = 480
+
+
+def size_of(allocation: Any) -> tuple[int, int]:  # pragma: no cover - GTK
+    return int(allocation.width), int(allocation.height)
+
+
+def small_png(surface: Any) -> bytes:  # pragma: no cover - cairo
+    """A copy at most PREVIEW_WIDTH wide, for the opt-in preview cache (RLY-10)."""
+    import io
+
+    import cairo
+
+    w, h = surface.get_width(), surface.get_height()
+    scale = min(1.0, PREVIEW_WIDTH / max(1, w))
+    small = cairo.ImageSurface(cairo.FORMAT_ARGB32, max(1, int(w * scale)), max(1, int(h * scale)))
+    context = cairo.Context(small)
+    context.scale(scale, scale)
+    context.set_source_surface(surface, 0, 0)
+    context.paint()
+    out = io.BytesIO()
+    small.write_to_png(out)
+    return out.getvalue()
+
+
+def paint_picture(context: Any, png: Any, width: int, height: int) -> None:  # pragma: no cover
+    """A stored preview stretched over the window, if the user keeps previews (RLY-10)."""
+    import cairo
+
+    if png is None:
+        return
+    try:
+        picture = cairo.ImageSurface.create_from_png(str(png))
+    except (cairo.Error, OSError):
+        return
+    context.save()
+    context.scale(width / max(1, picture.get_width()), height / max(1, picture.get_height()))
+    context.set_source_surface(picture, 0, 0)
+    context.paint()
+    context.restore()
 
 
 def paint_text(context: Any, width: int, lines: list[str]) -> None:  # pragma: no cover - cairo

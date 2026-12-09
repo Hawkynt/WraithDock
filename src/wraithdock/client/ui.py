@@ -231,9 +231,13 @@ SETTING_LABELS = {
     "desktop_icons": "Launchers on the desktop as well",
     "show_cert_validity": "Show certificate validity",
     "preview_cache": "Keep window previews on disk (protected cache)",
+    "frame_cap_node": "Frozen window pictures per node (MiB)",
+    "frame_cap_total": "Frozen window pictures for all nodes (MiB)",
     "check_updates": "Check nodes for updates",
     "terminal": "Terminal emulator (empty: first one found; vte: built in)",
 }
+
+SETTING_RANGES = {"frame_cap_node": (16, 4096, 16), "frame_cap_total": (64, 16384, 64)}
 
 
 def hardware(node: Row) -> str:
@@ -452,7 +456,7 @@ class Manager:
             if isinstance(initial, bool):
                 w = gtk.Switch(active=initial, halign=gtk.Align.START)
             elif isinstance(initial, int):
-                w = gtk.SpinButton.new_with_range(5, 600, 5)
+                w = gtk.SpinButton.new_with_range(*SETTING_RANGES.get(f.name, (5, 600, 5)))
                 w.set_value(initial)
             else:
                 w = gtk.Entry(text=initial, placeholder_text="kgx, konsole, foot, …")

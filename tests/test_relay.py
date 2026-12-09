@@ -58,3 +58,10 @@ def test_window_snapshots_change_only_when_windows_do() -> None:
     assert a == xpra_6.snapshot([(3, "editor", (10, 20), (640, 480))])
     assert a != xpra_6.snapshot([(3, "editor", (11, 20), (640, 480))])
     assert a[0].title == "editor" and a[0].w == 640
+
+
+def test_an_evicted_window_says_why_it_has_no_picture() -> None:
+    state = State(node="forge", reason="connection lost")
+    lines = xpra_6.overlay_lines(state, time.time(), evicted=True)
+    assert any("memory" in line for line in lines)
+    assert not any("memory" in line for line in xpra_6.overlay_lines(state, time.time()))

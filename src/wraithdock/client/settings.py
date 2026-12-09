@@ -19,6 +19,8 @@ class Settings:
     desktop_icons: bool = False  # a copy on the desktop as well
     show_cert_validity: bool = True
     preview_cache: bool = False  # RLY-10: off unless the user opts in
+    frame_cap_node: int = 256  # MiB of frozen frames per node (RLY-09)
+    frame_cap_total: int = 1024  # MiB of frozen frames for all nodes together
     check_updates: bool = True
     terminal: str = ""  # empty: the first emulator found
 

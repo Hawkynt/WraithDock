@@ -76,6 +76,8 @@ def parser() -> argparse.ArgumentParser:
     u = node_arg(sub.add_parser("update", help="update a node (PRD-08)"))
     u.add_argument("--what", choices=("agents", "system", "all"), default="all")
     sub.add_parser("doctor", help="versions, registry and per-node state")
+    pv = sub.add_parser("previews", help="the protected window preview cache (RLY-10)")
+    pv.add_argument("--clear", action="store_true", help="delete every stored preview")
     c = sub.add_parser("config", help="write ssh_config; --include adds it to ~/.ssh/config")
     c.add_argument("--include", action="store_true")
     sub.add_parser("probe", help="probe every node once (the client service does this in a loop)")
@@ -466,11 +468,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                     check=False,
                 )
             emit(args, {"node": node.alias, "state": node.state}, f"{node.alias}: {node.state}")
+        elif cmd == "previews":
+            if args.clear:
+                attachments.clear_previews()
+            emit(args, {"cleared": bool(args.clear)}, "previews cleared" if args.clear else "")
         elif cmd == "unbind":
             node = reg.get(args.node)
             revoked = ssh.revoke_self(reg, node)
             attachments.stop(node.id)
             attachments.forget(node.id)
+            attachments.clear_previews(node.id)  # RLY-10
             shutil.rmtree(reg.keys(node.id))
             from wraithdock.client import service
 

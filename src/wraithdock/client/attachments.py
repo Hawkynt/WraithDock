@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import signal
 import sys
 import time
@@ -159,6 +160,96 @@ def load_windows(node_id: str) -> list[Window]:
             )
         )
     return out[:WINDOWS_MAX]
+
+
+# -- frozen-frame memory (RLY-09) -----------------------------------------------------------------
+
+
+def evictions(
+    frames: list[tuple[int, int, float]], node_cap: int, others: int, total_cap: int
+) -> list[int]:
+    """The windows whose frozen frames go, oldest frame first, until this node fits its own cap
+    and, with what the other relays hold, the global one. `frames` is (wid, bytes, last frame)."""
+    held = sum(size for _, size, _ in frames)
+    out = []
+    for wid, size, _ in sorted(frames, key=lambda f: f[2]):
+        if held <= node_cap and held + others <= total_cap:
+            break
+        out.append(wid)
+        held -= size
+    return out
+
+
+def memory_path(node_id: str) -> Path:
+    return pidfile(node_id).with_name(f"relay-{_checked(node_id)}.mem")
+
+
+def report_memory(node_id: str, held: int) -> None:
+    file = memory_path(node_id)
+    file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    partial = file.with_name(file.name + ".partial")
+    partial.write_text(f"{held}\n")
+    partial.replace(file)
+
+
+def others_memory(node_id: str) -> int:
+    """What the other running relays hold; reports of relays that are gone do not count."""
+    total = 0
+    for file in memory_path(node_id).parent.glob("relay-*.mem"):
+        other = file.name.removeprefix("relay-").removesuffix(".mem")
+        if other == node_id or not SAFE_ID.match(other) or running(other) is None:
+            continue
+        try:
+            total += max(0, int(file.read_text().strip()))
+        except (OSError, ValueError):
+            continue
+    return total
+
+
+# -- the protected preview cache (RLY-10) ---------------------------------------------------------
+
+PREVIEW_LIMIT = 64 * 1024 * 1024
+
+
+def _previews() -> Path:
+    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    return cache / "wraithdock" / "previews"
+
+
+def preview_dir(node_id: str) -> Path:
+    return _previews() / _checked(node_id)
+
+
+def preview(node_id: str, wid: int) -> Path | None:
+    file = preview_dir(node_id) / f"{int(wid)}.png"
+    return file if file.is_file() else None
+
+
+def save_preview(node_id: str, wid: int, png: bytes, limit: int = PREVIEW_LIMIT) -> None:
+    """Only when the user opted in (settings.preview_cache): 0600 files in a 0700 directory, and
+    the oldest go once the cache passes `limit` bytes."""
+    _previews().mkdir(parents=True, exist_ok=True, mode=0o700)
+    _write_bytes(preview_dir(node_id) / f"{int(wid)}.png", png)
+    files = sorted(_previews().glob("*/*.png"), key=lambda f: f.stat().st_mtime)
+    held = sum(f.stat().st_size for f in files)
+    for file in files:
+        if held <= limit:
+            break
+        held -= file.stat().st_size
+        file.unlink(missing_ok=True)
+
+
+def clear_previews(node_id: str | None = None) -> None:
+    shutil.rmtree(preview_dir(node_id) if node_id else _previews(), ignore_errors=True)
+
+
+def _write_bytes(file: Path, data: bytes) -> None:
+    file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    partial = file.with_name(file.name + ".partial")
+    fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    partial.replace(file)
 
 
 def placeholder_lines(node: str, last_live: float, wait: int) -> list[str]:
