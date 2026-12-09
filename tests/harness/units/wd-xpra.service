@@ -1,0 +1,13 @@
+# Xpra seamless server on :100 with the GUI fixture (SPK-02): a user service under lingering, so it
+# runs without any login and outlives every client and SSH session. Enabled per role by the lab.
+[Unit]
+Description=Xpra display :100 with the counter fixture
+
+[Service]
+ExecStart=/usr/bin/xpra start :100 --daemon=no --systemd-run=no \
+  --exit-with-client=no --exit-with-children=no \
+  "--start=python /opt/wd/fixtures/counter.py %t/wd-counter.json"
+Restart=no
+
+[Install]
+WantedBy=default.target

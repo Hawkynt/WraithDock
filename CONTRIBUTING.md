@@ -127,6 +127,7 @@ Workflows live in `.github/workflows/`:
 | `generate.yml` | push to a working branch | Refreshes derived files (screenshots, references), commits them onto the branch, then dispatches `smoke.yml` for the new head. |
 | `ci.yml` | dispatched by the train on `merge-train`; called by `release.yml` | The full battery. Every OS, every category, coverage. Never on a pull request. |
 | `train.yml` | a finished Smoke or CI run, the `wake-train` job of a dispatched one, a `/merge` comment, every 30 minutes | The merge train: batches the eligible pull requests, runs `ci.yml` once on the batch, merges it. A run started with `GITHUB_TOKEN` (the train's own full run, Generate's smoke run) fires no `workflow_run` event and the schedule is best-effort, so the train's own `wake` job waits for such runs and dispatches `train.yml` when they are done (see *Waking*); `ci.yml`, `smoke.yml` and `self-test.yml` also end in a `wake-train` job that does the same. |
+| `integration.yml` | daily; manual dispatch; called by `ci.yml` once `FULL_GATE` is `true` | The container lab: `os_integration` tests (an Arch node and client under Docker, the M0 transport scenarios including a 30-minute gap), `performance` advisory. See *Bootstrap gate*. |
 | `_build.yml` | called by release/nightly | Shared build/pack step so both paths produce identical artifacts. |
 | `nightly.yml` | after the train merges into `main` | Dated `nightly-YYYYMMDD` prerelease, GFS-pruned. |
 | `release.yml` | manual dispatch | Cuts a dated `vYYYYMMDD` release with the built artifacts attached. |
@@ -138,6 +139,17 @@ push to a working branch  ->  smoke.yml + generate.yml     reduced battery, one 
 pull request              ->  nothing new                  smoke.yml on its head is the ticket to board
 merge train               ->  ci.yml on merge-train        the full battery, once for the whole batch
 push to main              ->  only the train, via the merge API; then nightly.yml
+```
+
+### Bootstrap gate
+
+Until release hardening, the train's full battery leaves out the container lab: it adds minutes
+per batch (half an hour for the long-gap scenario) while the code under it changes daily. It runs
+daily instead, and a red daily run is fixed before anything else lands. Checklist step 8.0 turns it
+into a train gate for good:
+
+```sh
+gh variable set FULL_GATE --body true --repo Hawkynt/WraithDock
 ```
 
 The workflows call shared reusable workflows, so a repo declares intent rather than

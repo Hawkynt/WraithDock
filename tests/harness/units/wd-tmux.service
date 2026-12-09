@@ -1,0 +1,11 @@
+# tmux session `wd` running the pattern printer (SPK-03), under the same user manager as Xpra.
+[Unit]
+Description=tmux session wd with the pattern fixture
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/tmux new-session -d -s wd "python /opt/wd/fixtures/pattern.py"
+ExecStop=/usr/bin/tmux kill-server
+
+[Install]
+WantedBy=default.target

@@ -24,15 +24,15 @@ Each step has a GitHub issue (linked after its number) and is one or a few PRs t
 
 ## Phase 1 — M0 transport spike  *(PRD-01, PRD-10)*
 
-- [ ] **1.1** [#11](https://github.com/Hawkynt/WraithDock/issues/11) Build `tests/harness/` VM/container scaffolding: two Arch guests on an isolated network, mDNS working. [TEST-01, SPK-01]
-- [ ] **1.2** [#12](https://github.com/Hawkynt/WraithDock/issues/12) Add the link-fault injector (down/up, loss, latency, IP change). [TEST-02]
+- [x] **1.1** [#11](https://github.com/Hawkynt/WraithDock/issues/11) Build `tests/harness/` VM/container scaffolding: two Arch guests on an isolated network, mDNS working. [TEST-01, SPK-01]
+- [x] **1.2** [#12](https://github.com/Hawkynt/WraithDock/issues/12) Add the link-fault injector (down/up, loss, latency, IP change). [TEST-02]
 - [x] **1.3** [#13](https://github.com/Hawkynt/WraithDock/issues/13) Write the fixture apps: GUI counter/editor with state query and input log, and a TUI pattern printer. [TEST-03, SPK-04]
-- [ ] **1.4** [#14](https://github.com/Hawkynt/WraithDock/issues/14) Node guest: Xpra and tmux as lingering user units with no-exit options. Confirm that SSH logout keeps them alive. [SPK-02, SPK-03]
-- [ ] **1.5** [#15](https://github.com/Hawkynt/WraithDock/issues/15) Script the scenarios (link drop, client kill, client reboot, 30 min gap) and the measurements. [SPK-05, SPK-06]
+- [x] **1.4** [#14](https://github.com/Hawkynt/WraithDock/issues/14) Node guest: Xpra and tmux as lingering user units with no-exit options. Confirm that SSH logout keeps them alive. [SPK-02, SPK-03]
+- [x] **1.5** [#15](https://github.com/Hawkynt/WraithDock/issues/15) Script the scenarios (link drop, client kill, client reboot, 30 min gap) and the measurements. [SPK-05, SPK-06]
 - [ ] **1.6** [#16](https://github.com/Hawkynt/WraithDock/issues/16) Pin the Xpra version. Read and document the client window lifecycle on transport loss. [SPK-07]
 - [ ] **1.7** [#17](https://github.com/Hawkynt/WraithDock/issues/17) *Parallel:* repeat under XWayland on GNOME or KDE. [SPK-08]
 - [ ] **1.8** [#18](https://github.com/Hawkynt/WraithDock/issues/18) Write `docs/spikes/m0-transport.md` with a go/no-go for each Relay feature. Resolve PRD-01 OQ-1, PRD-06 OQ-1 (GTK3/4) and PRD-07 OQ-1. [SPK-09]
-- [ ] **1.9** [#19](https://github.com/Hawkynt/WraithDock/issues/19) Run the scenarios as the first `integration` job in `ci.yml`. [SPK AC-4]
+- [x] **1.9** [#19](https://github.com/Hawkynt/WraithDock/issues/19) Run the scenarios as the first `integration` job in `ci.yml`. [SPK AC-4]
 
 **Gate 1 (M0):** remote PID, counter value, unsaved text and tmux scrollback survive disconnect, client kill and client reboot, in CI.
 
@@ -154,6 +154,8 @@ Each step has a GitHub issue (linked after its number) and is one or a few PRs t
 ---
 
 ## Phase 8 — Release hardening and 1.0  *(PRD-00 release definition, PRD-09)*
+
+- [ ] **8.0** [#122](https://github.com/Hawkynt/WraithDock/issues/122) Close the bootstrap gate: `gh variable set FULL_GATE --body true`, so every train batch runs the container lab (`integration.yml`) too (CONTRIBUTING.md, "Bootstrap gate"). [REL-07]
 
 - [ ] **8.1** [#92](https://github.com/Hawkynt/WraithDock/issues/92) Map every README acceptance case to test IDs in `tests/README.md`; all green. [TEST-08, PRD-10 AC-2]
 - [ ] **8.2** [#93](https://github.com/Hawkynt/WraithDock/issues/93) Security review of the pairing, renewal and signing paths and of the launcher/Exec handling (external reviewer if possible). Fix or document every finding.
