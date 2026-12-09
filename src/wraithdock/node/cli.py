@@ -72,8 +72,9 @@ def host_fingerprint(root: Path = Path("/")) -> str:
     return out[1] if len(out) > 1 else "unknown"
 
 
-def status_text(st: state.State) -> str:
-    """The console screen (NODE-15), also written to /etc/issue.d for the login prompt."""
+def status_text(st: state.State, for_agetty: bool = False) -> str:
+    """The console screen (NODE-15), also written to /etc/issue.d for the login prompt. There the
+    addresses are agetty's own `\\4`/`\\6` escapes, so a later DHCP lease shows up live."""
     node = st.node()
     addresses = subprocess.run(
         ["ip", "-brief", "address"], capture_output=True, text=True, check=False
@@ -88,7 +89,7 @@ def status_text(st: state.State) -> str:
     warning = st.boot_identity(state.root_disk_serial()) if st.root == Path("/") else ""
     return (
         f"WraithDock node {node['hostname']}  ({node['id']})\n"
-        f"  addresses   {' '.join(ips) or 'none yet'}\n"
+        f"  addresses   {'\\4  \\6' if for_agetty else ' '.join(ips) or 'none yet'}\n"
         f"  host key    {host_fingerprint(st.root)}\n"
         f"  bindings    {len(trust.bindings(st))}\n"
         f"  pairing     {'OPEN' if trust.window_open(RUNTIME) else 'closed'}"
@@ -106,7 +107,7 @@ def publish(st: state.State, details: bool = True, advertise: bool = True) -> No
     discovery.publish(st.root, xml)
     issue = st.root / "etc/issue.d/50-wraithdock.issue"
     issue.parent.mkdir(parents=True, exist_ok=True)
-    state.write(issue, status_text(st), 0o644)
+    state.write(issue, status_text(st, for_agetty=True), 0o644)
 
 
 # -- init (NODE-02; run by the stick builder in the new root, or by hand on an existing host) ----
@@ -197,9 +198,28 @@ def parser() -> argparse.ArgumentParser:
         sub.add_parser(hidden, help=argparse.SUPPRESS)
     rn = sub.add_parser("renew", help=argparse.SUPPRESS)
     rn.add_argument("client_id")
+    pb = sub.add_parser("prebind", help=argparse.SUPPRESS)  # the stick build's TRUST-20 step
+    pb.add_argument("--root", type=Path, required=True)
+    pb.add_argument("--user", required=True)
+    pb.add_argument("--reply", type=Path, required=True)
     rpc = sub.add_parser("rpc", help="one JSON request on stdin, one reply on stdout")
     rpc.add_argument("op", nargs="?", default="")
     return p
+
+
+def prebind(root: Path, user: str, request: bytes, reply_path: Path) -> None:
+    """TRUST-20: binds the creating client while the stick is still being built. The new CA signs
+    here and never leaves the encrypted root; the reply goes to a file the client user owns."""
+    st = state.State(root)
+    body = parse(request, LIMIT)
+    answer = trust.enroll(st, body, user) | {
+        "client_id": body["client_id"],
+        "hostname": st.node()["hostname"],
+    }
+    reply_path.write_text(json.dumps(answer))
+    owner = reply_path.parent.stat()
+    os.chown(reply_path, owner.st_uid, owner.st_gid)
+    reply_path.chmod(0o600)
 
 
 def rpc(op: str, body: dict[str, object]) -> object:
@@ -272,6 +292,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _out(_ask_helper({"op": op, "client_id": args.client_id}))
         case "sign-helper":
             return sign_helper(st)
+        case "prebind":
+            prebind(args.root, args.user, sys.stdin.buffer.read(LIMIT + 1), args.reply)
         case "rpc":
             body = parse(sys.stdin.buffer.read(LIMIT + 1), LIMIT) if not args.op else {}
             op = args.op or str(body.get("op", ""))

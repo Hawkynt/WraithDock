@@ -329,3 +329,14 @@ def test_wizard_demo_host_offers_only_the_removable_drives() -> None:
     assert usable == ["/dev/sda", "/dev/sdb"]  # the NVMe system disk stays refused
     assert model.validate(wizard.DEMO) == []
     assert cli.parser().parse_args([]).command is None  # no command opens the wizard
+
+
+def test_plan_prebinds_after_the_node_identity_exists() -> None:
+    selection = workloads.resolve(DEV, workloads.catalog())
+    target = build.Target("x.img", 16 * 2**30, image=True)
+    steps = build.plan(DEV, selection, target, build.Ids(), prebind_reply="/home/u/r.json")
+    names = [s.what for s in steps]
+    pre = names.index("pre-bind the creating client (TRUST-20)")
+    assert pre > next(i for i, n in enumerate(names) if "wraithdock-node init" in n)
+    assert steps[pre].stdin == "prebind" and steps[pre].argv[-1] == "/home/u/r.json"
+    assert "pre-bind the creating client (TRUST-20)" not in [s.what for s in make_plan()[0]]

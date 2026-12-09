@@ -9,6 +9,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from pathlib import Path
 
 from wraithdock import __version__
 from wraithdock.client import discovery, machine, registry, ssh
+from wraithdock.common.records import parse
 
 CODES = {
     "unreachable": ssh.EXIT_OFFLINE,
@@ -78,6 +80,10 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--include", action="store_true")
     sub.add_parser("probe", help="probe every node once (the client service does this in a loop)")
     sub.add_parser("serve", help="the client user service: probes, launchers, local socket")
+    pq = sub.add_parser("prebind-request", help="keys and a request for wraithdock-stick --prebind")
+    pq.add_argument("output", type=Path)
+    pi = sub.add_parser("prebind-import", help="register the node a pre-bound stick created")
+    pi.add_argument("reply", type=Path)
     return p
 
 
@@ -187,11 +193,31 @@ def bind(args: argparse.Namespace, reg: registry.Registry) -> int:
     if str(reply["host_pubkey"]).split()[1] != seen_key:
         print("enrollment answer names another host key: refusing", file=sys.stderr)
         return ssh.EXIT_HOSTKEY
+    host = invite.host
+    name = host.split(".")[0].lower() if not host[0].isdigit() else ""
+    node = register(reg, client_id, tmp_keys, reply, host, name)
+    emit(
+        args,
+        asdict(node),
+        f"bound {node.alias} ({fp}); try: wraithdock terminal {node.name}",
+    )
+    return 0
+
+
+def register(
+    reg: registry.Registry,
+    client_id: str,
+    tmp_keys: Path,
+    reply: dict[str, object],
+    host: str,
+    name: str,
+) -> registry.Node:
+    """The node as the enrollment reply describes it, keys moved under its id (bind, TRUST-20)."""
     node = registry.Node(
         id=str(reply["node_id"]),
         name="node",
         host_key=str(reply["host_pubkey"]),
-        addresses=[invite.host],
+        addresses=[host],
         port=int(str(reply["ssh_port"])),
         client_id=client_id,
     )
@@ -200,16 +226,37 @@ def bind(args: argparse.Namespace, reg: registry.Registry) -> int:
         f.replace(keys / f.name)
     tmp_keys.rmdir()
     ssh.store_cert(reg, node, reply)
-    node.name = invite.host.split(".")[0].lower() if not invite.host[0].isdigit() else node.id[:8]
+    node.name = name or node.id[:8]
     node.state = "unknown"
     reg.save(node)
     registry.write_config(reg, ssh.runtime_dir())
-    emit(
-        args,
-        asdict(node),
-        f"bound {node.alias} ({fp}); try: wraithdock terminal {node.name}",
-    )
-    return 0
+    return node
+
+
+def prebind_request(reg: registry.Registry, out: Path) -> None:
+    """TRUST-20, client half: fresh keys and the request the stick build signs."""
+    client_id = ssh.new_client_id()
+    tmp_keys = reg.keys(f"pending-{client_id}")
+    request = {
+        "client_id": client_id,
+        "client_name": getpass.getuser()[:64] or "client",
+        "enrollment_pubkey": ssh.keygen(
+            tmp_keys / "enrollment", f"wraithdock enrollment {client_id}"
+        ),
+        "login_pubkey": ssh.keygen(tmp_keys / "login", f"wraithdock login {client_id}"),
+    }
+    out.write_text(json.dumps(request))
+
+
+def prebind_import(reg: registry.Registry, reply_file: Path) -> registry.Node:
+    reply = parse(reply_file.read_text())
+    client_id, hostname = str(reply["client_id"]), str(reply["hostname"])
+    tmp_keys = reg.base / "keys" / f"pending-{client_id}"
+    if not re.fullmatch(r"[0-9a-f]{32}", client_id) or not tmp_keys.is_dir():
+        raise LookupError("no pending pre-binding for this reply")
+    node = register(reg, client_id, tmp_keys, reply, f"{hostname}.local", hostname)
+    reply_file.unlink()
+    return node
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -267,6 +314,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if node.bound:
                     worst = max(worst, probe(reg, node))
             return worst
+        elif cmd == "prebind-request":
+            prebind_request(reg, args.output)
+            emit(args, {"request": str(args.output)}, f"wrote {args.output}")
+        elif cmd == "prebind-import":
+            node = prebind_import(reg, args.reply)
+            emit(args, asdict(node), f"bound {node.alias}; it is reachable once the stick boots")
         elif cmd == "serve":
             from wraithdock.client import service
 

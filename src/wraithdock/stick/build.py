@@ -255,6 +255,7 @@ def plan(
     target: Target,
     ids: Ids,
     serial_console: bool = False,
+    prebind_reply: str = "",
 ) -> list[Step]:
     disk, esp, root = target.path, target.partition(1), target.partition(2)
     mapper = f"/dev/mapper/wd-build-{ids.luks[:8]}"
@@ -452,6 +453,15 @@ def plan(
             ),
         ),
     ]
+    if prebind_reply:  # TRUST-20: the request arrives on stdin, the reply goes to the client
+        steps.append(
+            Step(
+                "pre-bind the creating client (TRUST-20)",
+                (sys.executable, "-m", "wraithdock.node.cli", "prebind", "--root", MNT,
+                 "--user", config.developer.name, "--reply", prebind_reply),
+                stdin="prebind",
+            )
+        )  # fmt: skip
     services = list(selection.services) + (["scx.service"] if t.scheduler != "eevdf" else [])
     if services:
         steps.append(Step("enable services", (*chroot, "systemctl", "enable", *services)))

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -51,6 +52,16 @@ class Host:
         if zone.is_symlink():
             found["timezone"] = str(zone.readlink()).split("zoneinfo/", 1)[-1]
         return {k: v for k, v in found.items() if v}
+
+    def prebind_request(self, out: Path) -> None:
+        from wraithdock.client import cli, registry
+
+        cli.prebind_request(registry.Registry(), out)
+
+    def prebind_import(self, reply: Path) -> None:
+        from wraithdock.client import cli, registry
+
+        cli.prebind_import(registry.Registry(), reply)
 
     def create(
         self, argv: list[str], fds: list[int], line: Callable[[str], None]
@@ -106,6 +117,7 @@ PAGES = (
     "locale",
     "workloads",
     "tuning",
+    "pairing",
     "summary",
     "create",
     "done",
@@ -394,6 +406,18 @@ class Wizard:
             self.scheduler.set_active_id(t.scheduler)
             self.kernel.set_active_id(t.kernel)
 
+    def page_pairing(self) -> None:
+        gtk = self.Gtk
+        box = self.add("pairing", "Pairing")
+        self.prebind = gtk.CheckButton(label="Pre-bind this machine", active=True)
+        box.pack_start(self.prebind, False, False, 0)
+        self.note(
+            box,
+            "This machine's keys are signed by the new stick's own CA while it is built, so the "
+            "node is trusted and launchable on its first boot. The CA key stays inside the "
+            "encrypted stick. Other machines pair later from the node's console.",
+        )
+
     def page_summary(self) -> None:
         gtk = self.Gtk
         box = self.add("summary", "Summary", gtk.AssistantPageType.CONFIRM, complete=False)
@@ -549,6 +573,9 @@ class Wizard:
         work = Path(tempfile.mkdtemp(prefix="wd-wizard-"))
         profile = work / "stick.wdstick.toml"
         model.save(config, profile)
+        request = work / "prebind.json"
+        if self.prebind.get_active():
+            self.host.prebind_request(request)
         fds: list[int] = []
 
         def pipe(text: str) -> int:
@@ -576,6 +603,8 @@ class Wizard:
         ]
         if config.root == "password":
             argv += ["--password-fd", f"root={pipe(self.root_password.get_text())}"]
+        if request.exists():
+            argv += ["--prebind", str(request)]
         for e in (self.passphrase, self.passphrase2, self.user_password, self.root_password):
             self.GLib.idle_add(e.set_text, "")
         steps = 40.0
@@ -588,8 +617,10 @@ class Wizard:
             self.GLib.idle_add(self.show_line, text, fraction)
 
         code = self.host.create(argv, fds, line)
-        profile.unlink(missing_ok=True)
-        work.rmdir()
+        reply = request.with_suffix(".reply.json")
+        if code == 0 and reply.exists():
+            self.host.prebind_import(reply)
+        shutil.rmtree(work, ignore_errors=True)
         self.GLib.idle_add(self.finished, code, config)
 
     def show_line(self, text: str, fraction: float) -> None:

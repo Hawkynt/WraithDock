@@ -17,7 +17,7 @@ import random
 import re
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from wraithdock import __version__
@@ -69,6 +69,11 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--password-fd", action="append", default=[], metavar="USER=FD")
     c.add_argument("--generate-passphrase", action="store_true", help="diceware, shown once")
     c.add_argument("--serial-console", action="store_true", help="kernel console on ttyS0")
+    c.add_argument(
+        "--prebind",
+        type=Path,
+        help="a client's request (wraithdock prebind-request); the reply lands beside it",
+    )
     c.add_argument("--skip-size-check", action="store_true", help="dry runs without pacman")
     a = sub.add_parser("install-asset", help=argparse.SUPPRESS)
     for name in ("repo", "pattern", "name", "root"):
@@ -133,7 +138,13 @@ def create(args: argparse.Namespace) -> int:
         return 3
     for licence in selection.licences:
         print(f"licence: {licence}")
-    steps = build.plan(config, selection, target, build.Ids(), args.serial_console)
+    reply = ""
+    feed_extra: dict[str, Callable[[], bytes]] = {}
+    if args.prebind:
+        request = args.prebind.read_bytes()
+        reply = str(args.prebind.with_suffix(".reply.json"))
+        feed_extra["prebind"] = lambda: request
+    steps = build.plan(config, selection, target, build.Ids(), args.serial_console, reply)
     if args.dry_run:
         print(f"plan for {config.hostname} on {target.path} ({len(steps)} steps, nothing runs):")
         print("\n".join(build.describe(steps)))
@@ -153,7 +164,8 @@ def create(args: argparse.Namespace) -> int:
         else:
             with args.image_file.open("wb") as f:
                 f.truncate(args.size)
-        build.run(steps, build.feeds(config, secret), lambda line: print(line, flush=True))
+        feeds = build.feeds(config, secret) | feed_extra
+        build.run(steps, feeds, lambda line: print(line, flush=True))
     finally:
         secret.wipe()
     if args.device:

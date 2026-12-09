@@ -262,3 +262,35 @@ def test_init_is_idempotent(node: state.State) -> None:
     assert (node.root / "etc/systemd/user/wraithdock-display@.service").exists()
     assert (node.root / "var/lib/systemd/linger/dev").exists()
     assert "TrustedUserCAKeys" in (node.root / trust.SSHD_BASE).read_text()
+
+
+def test_console_screen_lets_agetty_fill_in_live_addresses(node: state.State) -> None:
+    from wraithdock.node import cli
+
+    text = cli.status_text(node, for_agetty=True)
+    assert "addresses   \\4  \\6" in text and "sudo wraithdock-node pair" in text
+    assert "\\4" not in cli.status_text(node)
+
+
+def test_prebinding_at_creation_registers_a_bound_node(
+    node: state.State, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TRUST-20 end to end without a stick: client request, build-time signing, client import."""
+    from wraithdock.client import cli as client
+    from wraithdock.client import registry
+    from wraithdock.node import cli
+
+    for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"):
+        monkeypatch.setenv(name, str(tmp_path / name.lower()))
+    work = tmp_path / "work"
+    work.mkdir()
+    request = work / "req.json"
+    assert client.main(["prebind-request", str(request)]) == 0
+    reply = work / "req.reply.json"
+    cli.prebind(node.root, "dev", request.read_bytes(), reply)
+    assert reply.stat().st_mode & 0o777 == 0o600
+    assert client.main(["prebind-import", str(reply)]) == 0
+    bound = registry.Registry().get(str(node.node()["hostname"]))
+    assert bound.bound and bound.addresses == [f"{node.node()['hostname']}.local"]
+    assert bound.id == node.node()["id"] and "ssh-ed25519" in bound.host_key
+    assert len(trust.bindings(node)) == 1 and not reply.exists()
