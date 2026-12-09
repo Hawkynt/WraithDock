@@ -40,10 +40,26 @@ class Builder:
         try:  # systemd is PID 1 (Builder.Containerfile); the tools need it running
             docker("exec", self.name, "timeout", "120", "systemctl", "is-system-running", "--wait",
                    check=False)  # fmt: skip
+            # arch-nspawn asks for its scope over the system bus; without one every chroot build
+            # fails later with a far less telling message
+            docker("exec", self.name, "sh", "-c",
+                   "for i in $(seq 30); do [ -S /run/dbus/system_bus_socket ] && exit 0;"
+                   " sleep 1; done", check=False)  # fmt: skip
+            if not self._has_bus():
+                state = docker("exec", self.name, "sh", "-c",
+                               "systemctl is-system-running; systemctl --failed --no-pager;"
+                               " systemctl status --no-pager dbus.socket dbus.service;"
+                               " journalctl -b --no-pager -n 60", check=False)  # fmt: skip
+                raise RuntimeError(f"the builder has no system bus:\n{state}")
         except BaseException:
             self.__exit__()
             raise
         return self
+
+    def _has_bus(self) -> bool:
+        done = subprocess.run(["docker", "exec", self.name, "test", "-S",
+                               "/run/dbus/system_bus_socket"], check=False)  # fmt: skip
+        return done.returncode == 0
 
     def __exit__(self, *_: object) -> None:
         docker("rm", "-f", self.name, check=False)

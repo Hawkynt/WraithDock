@@ -12,7 +12,10 @@ RUN echo "Server=https://archive.archlinux.org/repos/${ARCHIVE_DATE}/\$repo/os/\
  && sed -i '/^\[options\]/a DisableDownloadTimeout' /etc/pacman.conf \
  && pacman -Syyuu --noconfirm --needed arch-install-scripts psmisc gnupg dosfstools btrfs-progs cryptsetup \
       e2fsprogs util-linux openssh devtools sudo python python-pip git qemu-base edk2-ovmf \
- && pacman -Scc --noconfirm
+      dbus dbus-broker-units \
+ && pacman -Scc --noconfirm \
+ && systemctl unmask dbus.socket dbus.service dbus-broker.service \
+ && systemctl enable dbus.socket dbus-broker.service
 COPY . /src
 RUN pip install --break-system-packages --no-deps /src
 ENV container=docker
