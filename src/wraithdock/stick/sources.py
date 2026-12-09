@@ -121,7 +121,8 @@ def run(argv: list[str], env: dict[str, str] | None = None, cwd: Path | None = N
         done = subprocess.run(argv, env=env, cwd=cwd, stdout=out, stderr=subprocess.STDOUT,
                               check=False)  # fmt: skip
     if done.returncode:
-        raise BuildError(f"{argv[0]} failed ({done.returncode}); log: {log}")
+        tail = "\n".join(log.read_text(errors="replace").splitlines()[-40:])
+        raise BuildError(f"{argv[0]} failed ({done.returncode}); log: {log}\n{tail}")
     return ""
 
 

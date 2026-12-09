@@ -174,3 +174,11 @@ def test_a_subdirectory_build_runs_there(tmp_path: Path) -> None:
     source = Source("tileWin", "git", "https://github.com/KsmBl/tileWin.git", "packaging/aur")
     sources.build(source, tmp_path / "s", tmp_path / "c", tmp_path / "p.conf", run, user="u")
     assert seen == [tmp_path / "c/src/tileWin/packaging/aur"]
+
+
+def test_a_failed_tool_names_its_log_and_shows_its_end(tmp_path: Path) -> None:
+    log = tmp_path / "x.log"
+    with pytest.raises(sources.BuildError) as failure:
+        sources.run(["sh", "-c", "for i in $(seq 100); do echo line$i; done; exit 3"], log=log)
+    text = str(failure.value)
+    assert str(log) in text and "line100" in text and "line1\n" not in text
