@@ -124,7 +124,9 @@ Each step is one or a few PRs through the merge train (AGENTS.md). Commits use t
 
 - [ ] **6.1** Language workload manifests: Python, Node/TypeScript, Rust, C/C++, .NET (side-by-side SDK channels), Java/Kotlin, Perl. [PROF-05, 14]
 - [ ] **6.2** Containers workload: Docker on `@docker`, no TCP socket, rootless option, docs on group risk. [PROF-07]
-- [ ] **6.3** Media and tooling workloads: Filesystems, Image, Documents, Video, Audio, Archives. [catalog, AC-8]
+- [ ] **6.3** Media and tooling workloads: Filesystems, Image, Documents, Video, Audio, Archives. [PROF AC-8]
+- [ ] **6.3a** Server and platform workloads: Web server (nginx/Apache/PHP), Databases, Virtual machines (QEMU/KVM, VirtualBox, VMware), Windows apps (Wine, Proton/umu), Go, Embedded/cross; services disabled by default, hardware prerequisites and licence acceptance. [PROF-19..22, AC-10..12]
+- [ ] **6.3b** Individual packages tab: workload preselection with provenance, repo/AUR/Git search and add, removal with requirement explanations, profile storage as additions/removals. [PROF-23..25, AC-13]
 - [ ] **6.4** Build-from-source components: AUR/Git builds in a clean chroot with a cache, DKMS against the chosen kernel (ZFS), visible failures. [PROF-16]
 - [ ] **6.5** Desktop session workload: tileWin + tilewin-panel, KDE Plasma, GNOME, Xfce, display manager; file managers (failBrauwser, Thunar, Dolphin, Nautilus) as free choices. [PROF-17, 18, AC-9]
 - [ ] **6.6** Office and Editors workloads. [PROF-06]

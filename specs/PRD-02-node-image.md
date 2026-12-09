@@ -25,7 +25,7 @@ No generic node image is published. Every stick is created locally, so no two st
 | 4 | Security | FDE passphrase (+ confirm, strength meter, diceware generator), optional LUKS recovery key, root password or locked root, TPM2 "remember machines" option, remote-unlock option |
 | 5 | Users | Development user (required): name, password, shell, sudo. Optional extra users. Optional SSH public keys to authorize |
 | 6 | Locale & network | Locale, keymap, timezone, NTP, Wi-Fi networks (imported or entered), wired defaults |
-| 7 | Workloads | Visual Studio-style catalog (PRD-08): workloads with recommended and optional components, per-item size, running total against stick capacity |
+| 7 | Workloads · Individual packages | Two tabs, as in the Visual Studio Installer (PRD-08). **Workloads:** catalog with recommended and optional components, per-item size, running total against stick capacity. **Individual packages:** every package the workloads preselected, shown checked with the workload that brought it, plus search over the Arch repositories, the AUR and user-supplied Git/PKGBUILD sources to add or remove single packages |
 | 8 | Tuning (advanced) | Swap, `/tmp`, zram, CPU scheduler, CPU governor, I/O scheduler, kernel flavour. Each option has a description, the recommended default and a "when to change this" hint; presets such as *Balanced*, *Build worker*, *Memory-hungry worker*, *Low-latency GUI* fill them in |
 | 9 | Pairing | Pre-bind this client (default on when `wraithdock-client` runs for this user), certificate validity |
 | 10 | Summary | Everything chosen, except secrets shown masked; size check; "Save profile…"; destructive-action confirmation that repeats the device serial |

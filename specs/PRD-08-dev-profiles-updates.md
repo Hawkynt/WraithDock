@@ -26,7 +26,13 @@ Each stick carries exactly the tools its role needs. The `wraithdock-stick` wiza
 | .NET (C#, F#, VB.NET) | .NET SDK (current LTS) | additional SDK channels (e.g. 8, 9, 10) side by side |
 | Java / Kotlin | JDK (LTS), Gradle, Maven, Kotlin | other JDK versions |
 | Perl | perl, cpanminus | Perl::Critic, Perl::Tidy |
-| Containers | Docker Engine, Compose, Buildx | rootless mode, Podman |
+| Go | go, gopls, delve | golangci-lint |
+| Embedded / cross | arm-none-eabi toolchain, avr-gcc, OpenOCD | PlatformIO, ESP-IDF, cross toolchains for aarch64/riscv64 |
+| Containers | Docker Engine, Compose, Buildx | rootless mode, Podman, Buildah, kind/k3s |
+| Virtual machines | QEMU/KVM, libvirt, OVMF, virt-manager (as a remote GUI app) | VirtualBox (+ DKMS modules), VMware Workstation (AUR, proprietary licence accepted by the user in the wizard), Vagrant |
+| Windows apps | Wine (staging), winetricks, Wine Mono/Gecko | Proton via umu-launcher, DXVK/VKD3D-Proton, Bottles (as a remote GUI app) |
+| Web server | nginx, PHP + php-fpm, Composer | Apache httpd (+ mod_php or php-fpm), Caddy, certbot, Node.js runtime for SSR |
+| Databases | SQLite, PostgreSQL | MariaDB, Redis/Valkey, MongoDB (AUR), pgAdmin/DBeaver (as remote GUI apps) |
 | Office / VBA | LibreOffice (with VBA compatibility limits documented) | — |
 | AI agents | — (each agent chosen individually) | Codex, Claude Code, Antigravity CLI |
 | Editors | — | VS Code (code-oss), JetBrains Toolbox (first-boot download) |
@@ -63,6 +69,13 @@ Each stick carries exactly the tools its role needs. The `wraithdock-stick` wiza
 | PROF-16 | **MUST** let a component come from the AUR or from a Git source when Arch has no package (tileWin, failBrauwser, ZFS, apfs-fuse). The stick tool builds it at creation time in a clean chroot (`makechrootpkg`), caches the built package on the builder, and records source URL, commit and checksum in the manifest. DKMS modules are built against the selected kernel flavour (IMG-41), and a module that fails to build fails that component visibly, never silently. The wizard marks such components "built from source" with their extra build time. |
 | PROF-17 | **MUST** offer the desktop session as optional and independent of the remote-GUI workload: a stick with no desktop session still serves remote windows, and a stick with one still forwards single windows. Several sessions may be installed side by side; the wizard picks the default session and display manager. |
 | PROF-18 | **MUST** keep desktop choices free of fixed pairings: any file manager can be combined with any desktop session (e.g. tileWin + failBrauwser, KDE Plasma + Thunar, GNOME + Dolphin). |
+| PROF-19 | **MUST** keep server-like workloads (Web server, Databases) installed but **disabled** by default; the wizard offers "start at boot" per service, and enabled services listen on localhost only unless the user opens them explicitly (the node is no public server). |
+| PROF-20 | **MUST** state hardware prerequisites in the wizard and check them on the node at boot: KVM/VirtualBox/VMware need VT-x/AMD-V on the PC the stick runs on (reported in `wraithdock-node status`, never a boot failure); Proton/DXVK need Vulkan-capable GPU drivers. |
+| PROF-21 | **MUST** show licence terms for proprietary or non-free components (VMware Workstation, unrar, vendor agents) and require explicit acceptance before they are selected; they are never preselected by a preset. |
+| PROF-22 | **SHOULD** keep the catalog open-ended: a workload is one manifest file, and user-defined workloads in `~/.config/wraithdock/workloads/` appear in the wizard next to the built-in ones. |
+| PROF-23 | **MUST** treat workloads as a preselection, not a lock: selecting a workload checks its packages on the **Individual packages** tab, where each package shows which workloads selected it. The user can uncheck any package that is not required (unchecking a required one explains which workload needs it and offers to drop that workload) and can add any other package. |
+| PROF-24 | **MUST** let the Individual packages tab add packages from three sources: the Arch repositories (searched by name and description from a fresh sync database), the AUR, and user-supplied Git URLs or PKGBUILD directories. AUR and Git packages are built at creation time the PROF-16 way and installed preinstalled and prebuilt on the stick, never deferred to first boot; their build log is kept with the creation record. |
+| PROF-25 | **MUST** store the package selection in the stick profile as workloads plus explicit additions and removals (not as a flat expanded list), so a later catalog update still brings new workload packages while the user's own changes stay. The summary page shows the final package count, total size, and the additions and removals against the workloads. |
 
 ## Acceptance criteria
 
@@ -75,6 +88,10 @@ Each stick carries exactly the tools its role needs. The `wraithdock-stick` wiza
 - **AC-7** `wraithdock-node workloads add python` on a running node installs the workload, and the stick manifest records it.
 - **AC-8** A stick with the Filesystems, Image, Documents, Video and Audio workloads mounts ext4, XFS, exFAT, NTFS, F2FS, Btrfs and (if selected) ZFS test images read-write, and converts sample files with `magick`, `gs`, `ffmpeg` and `sox`.
 - **AC-9** A stick with tileWin + failBrauwser (both built from source) boots into the tileWin session on a PC with a screen, and failBrauwser also opens as a remote window on the client.
+- **AC-10** Windows apps: a test `.exe` (e.g. a console hello-world built with mingw) runs under Wine; a small GUI `.exe` opens as a remote window.
+- **AC-11** Web server: with the service enabled, `curl http://localhost/info.php` on the node returns PHP output from nginx + php-fpm; with it disabled, nothing listens on port 80. No service listens on a non-loopback address unless opened.
+- **AC-12** Virtual machines: on a KVM-capable PC (or nested QEMU in CI), the node boots a small VM with QEMU/KVM; on a PC without VT-x, `wraithdock-node status` reports the missing capability and the node still boots.
+- **AC-13** Individual packages: select the Rust workload, uncheck `cargo-nextest`, add `htop` (repo), an AUR package and a package from a local PKGBUILD; the created stick has exactly that set (manifest diff), the AUR and PKGBUILD packages are installed at first boot without network, and the profile stores the workload plus three additions and one removal.
 
 ## Open questions
 

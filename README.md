@@ -166,20 +166,23 @@ Every stick is LUKS2-encrypted with its own passphrase. It is unlocked at the no
 
 ### Workloads and updates
 
-Workloads are package manifests in the repository, chosen in the wizard like Visual Studio workloads, with recommended and optional components and size estimates; components without an Arch package (AUR, Git, DKMS) are built at creation time. Use `pacman -Syu` for full Arch upgrades, never partial upgrades. Selecting every workload installs all runtimes in the support matrix and the three agent CLIs. Version-specific SDKs remain selectable per project; use native package managers or supported vendor installers rather than a custom language manager.
+Workloads are package manifests in the repository, chosen in the wizard like Visual Studio workloads, with recommended and optional components and size estimates. As in the Visual Studio Installer, a workload only preselects packages: an *Individual packages* tab lets you remove any of them and add any package from the Arch repositories, the AUR or your own Git/PKGBUILD sources, all preinstalled and prebuilt on the stick; components without an Arch package (AUR, Git, DKMS) are built at creation time. Use `pacman -Syu` for full Arch upgrades, never partial upgrades. Selecting every workload installs all runtimes in the support matrix and the three agent CLIs. Version-specific SDKs remain selectable per project; use native package managers or supported vendor installers rather than a custom language manager.
 
 | Workload | Contents |
 | --- | --- |
 | Core | Arch, firmware, network, SSH, Avahi, tmux, Git, basic tools, WraithDock node (always) |
 | Remote GUI apps | Xpra, virtual display, xterm, DBus, fonts, GTK/Qt runtime, Mesa, optional GPU tooling; file managers such as failBrauwser, Thunar, Dolphin, Nautilus |
 | Desktop session | Optional local session for PCs with a screen: tileWin, KDE Plasma, GNOME or Xfce |
-| Languages | Python, Node/TypeScript, Rust, C/C++, .NET (side-by-side SDKs), Java/Kotlin, Perl — each its own workload |
+| Languages | Python, Node/TypeScript, Rust, C/C++, .NET (side-by-side SDKs), Java/Kotlin, Perl, Go, embedded cross toolchains — each its own workload |
 | Filesystems | Tools and drivers for ext4, XFS, Btrfs, exFAT, NTFS, F2FS, UDF, SquashFS; optional ZFS, bcachefs, HFS+, APFS |
 | Image / Documents | ImageMagick, libvips, exiftool, PNG/JPEG optimisers, JXL/AVIF/HEIF/WebP; Ghostscript, poppler, qpdf, pandoc, optional TeX Live |
 | Video / Audio | FFmpeg and codecs, mkvtoolnix, mediainfo, GStreamer, VA-API drivers; SoX, FLAC, LAME, Opus, Vorbis, WavPack |
 | Archives | 7-Zip, zstd, xz, lz4, brotli, lzip, zip, cabextract |
 | Office | LibreOffice with explicit VBA compatibility limitations |
-| Containers | Docker Engine, Compose, Buildx; optional rootless configuration |
+| Containers | Docker Engine, Compose, Buildx; optional rootless configuration, Podman |
+| Virtual machines | QEMU/KVM, libvirt, virt-manager; optional VirtualBox and VMware Workstation |
+| Windows apps | Wine, winetricks; optional Proton (umu-launcher), DXVK/VKD3D-Proton |
+| Web server / Databases | nginx or Apache with PHP; SQLite, PostgreSQL, optional MariaDB, Redis — installed disabled, localhost-only when enabled |
 | AI agents | Codex, Claude Code, Google Antigravity CLI (`agy`), each selectable |
 
 Resolve actual Arch package names at image build time and record a manifest with versions, sources and checksums where available. Provision vendor tools with documented, versioned sources; if redistribution is not permitted, stage an authenticated first-boot installer rather than shipping an unauthorized binary. The AI agents workload is not ready until the selected agents are installed and `--version` checks pass. Use user-local locations (e.g. `~/.local/bin`, user npm prefix) and persist their settings. No vendor login or token is baked into the image; interactive enrollment happens on the node. Cloud AI calls require the node's Internet access and the user's vendor account.
