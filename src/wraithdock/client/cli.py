@@ -318,9 +318,10 @@ def unlock(
 def main(argv: Sequence[str] | None = None) -> int:
     p = parser()
     args = p.parse_args(argv)
-    if "node" in args and not (args.node or args.node_id):
+    node_id = getattr(args, "node_id", None)  # only the verbs that take a node by id have it
+    if "node" in args and not (args.node or node_id):
         p.error(f"{args.command} needs a node (name, alias or --node-id)")
-    if "node" in args and args.node_id:
+    if "node" in args and node_id:
         args.node = args.node_id
     reg = registry.Registry()
     cmd = args.command

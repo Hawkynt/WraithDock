@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from wraithdock.client import discovery, machine, registry, ssh
+from wraithdock.client import cli, discovery, machine, registry, ssh
 
 
 @pytest.fixture(autouse=True)
@@ -271,3 +271,16 @@ def test_embedded_terminal_greys_out_exactly_while_the_bridge_says_offline() -> 
     assert vte.offline("forge (offline)") and not vte.offline("forge")
     assert vte.grey(1.0, 0.0, 0.0) == pytest.approx((0.2126 * 0.6,) * 3)
     assert vte.grey(1.0, 1.0, 1.0)[0] < 1.0  # dimmed, not merely grey
+
+
+def test_every_verb_with_a_node_parses_without_node_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`bind <address>` has a node argument but no --node-id; main must not assume one."""
+    seen: list[str] = []
+
+    def bind(args: object, reg: object) -> int:
+        seen.append(getattr(args, "node"))  # noqa: B009 - args is an argparse namespace
+        return 0
+
+    monkeypatch.setattr(cli, "bind", bind)
+    assert cli.main(["bind", "wd-node.local", "--fingerprint", "SHA256:x"]) == 0
+    assert seen == ["wd-node.local"]
