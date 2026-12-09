@@ -25,7 +25,7 @@ RED = (
 
 def red_share(lab: Lab, display: str) -> float:
     path = f"/home/dev/wd-shot-{display}.png"  # inside the node container
-    lab.user(lab.node, "xpra", "screenshot", f":{display}", path, check=False)
+    lab.user(lab.node, "xpra", "screenshot", path, f":{display}", check=False)  # FILE, DISPLAY
     out = lab.user(lab.node, "python3", "-c", RED, path, check=False)
     try:
         return float(out)
@@ -49,7 +49,7 @@ def test_a_root_window_program_shows_only_in_a_desktop_session(lab: Lab) -> None
         except TimeoutError as e:
             state = lab.user(lab.node, "sh", "-c",
                              f"systemctl --user status --no-pager -n 30 wd-desktop-{display};"
-                             f" xpra list; xpra screenshot :{display} /home/dev/probe.png 2>&1"
+                             f" xpra list; xpra screenshot /home/dev/probe.png :{display} 2>&1"
                              " | tail -5; ls -l /home/dev/probe.png", check=False)  # fmt: skip
             measured = lab.user(lab.node, "python3", "-c",
                                 RED.replace("print(", "print(im.size, im.getpixel((5, 5)), "),
