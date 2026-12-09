@@ -174,9 +174,10 @@ Workloads are package manifests in the repository, chosen in the wizard like Vis
 | Remote GUI apps | Xpra, virtual display, xterm, DBus, fonts, GTK/Qt runtime, Mesa, optional GPU tooling; file managers such as failBrauwser, Thunar, Dolphin, Nautilus |
 | Desktop session | Optional local session for PCs with a screen: tileWin, KDE Plasma, GNOME or Xfce |
 | Languages | Python, Node/TypeScript, Rust, C/C++, .NET (side-by-side SDKs), Java/Kotlin, Perl, Go, embedded cross toolchains — each its own workload |
-| Filesystems | Tools and drivers for ext4, XFS, Btrfs, exFAT, NTFS, F2FS, UDF, SquashFS; optional ZFS, bcachefs, HFS+, APFS |
-| Image / Documents | ImageMagick, libvips, exiftool, PNG/JPEG optimisers, JXL/AVIF/HEIF/WebP; Ghostscript, poppler, qpdf, pandoc, optional TeX Live |
+| Filesystems | CompressionWorkbench (`cwb`) for every archive, image and filesystem format it supports, plus tools and drivers for ext4, XFS, Btrfs, exFAT, NTFS, F2FS, UDF, SquashFS; optional ZFS, bcachefs, HFS+, APFS |
+| Image / Documents | PNGCrushCS, ImageMagick, libvips, exiftool, PNG/JPEG optimisers, JXL/AVIF/HEIF/WebP; Ghostscript, poppler, qpdf, pandoc, optional TeX Live |
 | Video / Audio | FFmpeg and codecs, mkvtoolnix, mediainfo, GStreamer, VA-API drivers; SoX, FLAC, LAME, Opus, Vorbis, WavPack |
+| DOS / BASIC | PB-Compiler (`pbc`), DOSBox-X; optional DOSBox-staging, FreeDOS tools, QB64 |
 | Archives | 7-Zip, zstd, xz, lz4, brotli, lzip, zip, cabextract |
 | Office | LibreOffice with explicit VBA compatibility limitations |
 | Containers | Docker Engine, Compose, Buildx; optional rootless configuration, Podman |

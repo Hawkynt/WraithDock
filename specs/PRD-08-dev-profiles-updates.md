@@ -13,8 +13,8 @@ Each stick carries exactly the tools its role needs. The `wraithdock-stick` wiza
 | Core (always) | firmware, NetworkManager/iwd, OpenSSH, Avahi + nss-mdns, tmux, Git, Git LFS, sudo, wraithdock-node | neovim, htop, btop |
 | Remote GUI apps | Xpra (pinned), Xvfb/dummy driver, xterm, D-Bus, fonts, GTK3/4 + Qt runtimes, Mesa | VirtualGL; file managers as remote apps: failBrauwser, Thunar, Dolphin, Nautilus |
 | Desktop session | — (pick one or more) | tileWin (+ tilewin-panel), KDE Plasma, GNOME, Xfce; a display manager; used when the stick runs on a PC with a screen and for Xpra's desktop-mode fallback |
-| Filesystems | btrfs-progs, e2fsprogs, xfsprogs, dosfstools, exfatprogs, ntfs-3g, f2fs-tools, squashfs-tools, udftools, mtools, cryptsetup, lvm2, mdadm | ZFS (`zfs-dkms`), bcachefs-tools, hfsprogs, apfs-fuse, nilfs-utils, jfsutils (built where only AUR/DKMS sources exist, PROF-16) |
-| Image | ImageMagick, libvips, exiftool, optipng, oxipng, pngcrush, jpegoptim, libjxl, libavif, libheif, libwebp | GraphicsMagick, GIMP, Inkscape (as remote GUI apps) |
+| Filesystems | CompressionWorkbench (`cwb` CLI + desktop UI, release asset) for every archive, image and filesystem format it reads and writes, btrfs-progs, e2fsprogs, xfsprogs, dosfstools, exfatprogs, ntfs-3g, f2fs-tools, squashfs-tools, udftools, mtools, cryptsetup, lvm2, mdadm | ZFS (`zfs-dkms`), bcachefs-tools, hfsprogs, apfs-fuse, nilfs-utils, jfsutils (built where only AUR/DKMS sources exist, PROF-16) |
+| Image | PNGCrushCS (CLI + viewer; built from source until it publishes a Linux asset), ImageMagick, libvips, exiftool, optipng, oxipng, pngcrush, jpegoptim, libjxl, libavif, libheif, libwebp | GraphicsMagick, GIMP, Inkscape (as remote GUI apps) |
 | Documents | Ghostscript, poppler, qpdf, pandoc | TeX Live (scheme selectable), LibreOffice headless |
 | Video | FFmpeg, x264, x265, SVT-AV1, dav1d, mkvtoolnix-cli, mediainfo, GStreamer plugins | VA-API/VDPAU drivers (intel-media-driver, libva-mesa-driver), yt-dlp |
 | Audio | SoX, FLAC, LAME, opus-tools, vorbis-tools, WavPack | Audacity (as a remote GUI app) |
@@ -27,6 +27,7 @@ Each stick carries exactly the tools its role needs. The `wraithdock-stick` wiza
 | Java / Kotlin | JDK (LTS), Gradle, Maven, Kotlin | other JDK versions |
 | Perl | perl, cpanminus | Perl::Critic, Perl::Tidy |
 | Go | go, gopls, delve | golangci-lint |
+| DOS / BASIC | PB-Compiler (`pbc`, release asset), DOSBox-X | DOSBox-staging, classic DOSBox, FreeDOS tools, QB64 |
 | Embedded / cross | arm-none-eabi toolchain, avr-gcc, OpenOCD | PlatformIO, ESP-IDF, cross toolchains for aarch64/riscv64 |
 | Containers | Docker Engine, Compose, Buildx | rootless mode, Podman, Buildah, kind/k3s |
 | Virtual machines | QEMU/KVM, libvirt, OVMF, virt-manager (as a remote GUI app) | VirtualBox (+ DKMS modules), VMware Workstation (AUR, proprietary licence accepted by the user in the wizard), Vagrant |
@@ -76,6 +77,7 @@ Each stick carries exactly the tools its role needs. The `wraithdock-stick` wiza
 | PROF-23 | **MUST** treat workloads as a preselection, not a lock: selecting a workload checks its packages on the **Individual packages** tab, where each package shows which workloads selected it. The user can uncheck any package that is not required (unchecking a required one explains which workload needs it and offers to drop that workload) and can add any other package. |
 | PROF-24 | **MUST** let the Individual packages tab add packages from three sources: the Arch repositories (searched by name and description from a fresh sync database), the AUR, and user-supplied Git URLs or PKGBUILD directories. AUR and Git packages are built at creation time the PROF-16 way and installed preinstalled and prebuilt on the stick, never deferred to first boot; their build log is kept with the creation record. |
 | PROF-25 | **MUST** store the package selection in the stick profile as workloads plus explicit additions and removals (not as a flat expanded list), so a later catalog update still brings new workload packages while the user's own changes stay. The summary page shows the final package count, total size, and the additions and removals against the workloads. |
+| PROF-26 | **MUST** support a GitHub release asset as a component source: repository, asset pattern (e.g. `pbc-linux-x64.tar.gz`), channel (latest stable, else newest nightly) and an install layout. The download is checksummed into the manifest and installed under `/opt/<tool>` with launchers and `.desktop` entries. When no asset matches the platform, the component falls back to building from its Git source (`dotnet publish -r linux-x64 --self-contained` for .NET tools), the PROF-16 way. |
 
 ## Acceptance criteria
 
@@ -92,6 +94,7 @@ Each stick carries exactly the tools its role needs. The `wraithdock-stick` wiza
 - **AC-11** Web server: with the service enabled, `curl http://localhost/info.php` on the node returns PHP output from nginx + php-fpm; with it disabled, nothing listens on port 80. No service listens on a non-loopback address unless opened.
 - **AC-12** Virtual machines: on a KVM-capable PC (or nested QEMU in CI), the node boots a small VM with QEMU/KVM; on a PC without VT-x, `wraithdock-node status` reports the missing capability and the node still boots.
 - **AC-13** Individual packages: select the Rust workload, uncheck `cargo-nextest`, add `htop` (repo), an AUR package and a package from a local PKGBUILD; the created stick has exactly that set (manifest diff), the AUR and PKGBUILD packages are installed at first boot without network, and the profile stores the workload plus three additions and one removal.
+- **AC-14** A stick with DOS/BASIC, Filesystems and Image runs `pbc --version`, `cwb --help` and the PNGCrushCS CLI; `cwb` lists the contents of a test archive and a test disk image. PNGCrushCS, without a Linux asset, was built from Git at creation.
 
 ## Open questions
 
