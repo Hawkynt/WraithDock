@@ -3,7 +3,7 @@ name: Build artifacts
 # Shared build block. Called by release.yml (manual dispatch) and nightly.yml (after a landing). The
 # single place that turns a commit into shippable artifacts, so release and nightly never diverge.
 #
-# Today: the Python sdist and wheel of the `wraithdock` package. The Arch packages (packaging/arch)
+# Today: the Python sdist and wheel of the `wraithdock` package, and the Relay's GPL source archive. The Arch packages (packaging/arch)
 # and the stick tool join here as they arrive (specs/PRD-09-packaging-ci-release.md, REL-11/REL-12).
 # There is no node image to publish: every stick is created locally (specs/PRD-02).
 on:
@@ -53,6 +53,10 @@ jobs:
           echo "$VERSION" > VERSION
           python -m pip install --upgrade build
           python -m build --outdir dist
+          # REL-12, X-07: the GPL part (the Xpra Relay) as its own source archive (docs/relay.md)
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='1970-01-01' -czf \
+            "dist/wraithdock-relay-source-$VERSION.tar.gz" src/wraithdock/relay/xpra_6.py \
+            src/wraithdock/relay/THIRD-PARTY-NOTICE.Xpra.txt docs/relay.md
           ls -l dist
 
       - uses: actions/upload-artifact@v4
