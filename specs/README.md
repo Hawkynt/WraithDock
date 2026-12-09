@@ -28,6 +28,19 @@ The root [README](../README.md) is the product contract. The PRDs here break it 
 - **Status:** Draft → Agreed (requirements frozen for the milestone) → Implemented (all MUST ACs pass in CI) → Verified (hardware/manual ACs signed off).
 - When a PRD and the root README disagree, fix one of them in the same change.
 
+## Issues and labels
+
+Every checklist step has a [GitHub issue](https://github.com/Hawkynt/WraithDock/issues), linked from
+CHECKLIST.md; each component has an epic (`type:epic`) listing its issues; each phase is a
+milestone (M0 … M6, 1.0).
+
+| Label group | Values | Set by |
+| --- | --- | --- |
+| `area:*` | transport, stick, node, trust, client, desktop, relay, workloads, ci, tests, compat | creation (from the requirement IDs) |
+| `type:*` | epic, feature, spike, security, chore, release | creation |
+| `priority:*` | must, should, may — the strongest keyword among the step's requirements | creation |
+| `status:*` | ready, in-progress, in-review (automatic); blocked, needs-decision (by hand) | `issue-status.yml` and people |
+
 ## Component map
 
 ```text
