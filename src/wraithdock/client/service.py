@@ -119,6 +119,20 @@ def remove_launchers(node: registry.Node, base: Path = APPS, keep: set[str] | No
 # -- the probe loop ------------------------------------------------------------------------------
 
 
+def restore(reg: registry.Registry, nodes: list[registry.Node]) -> list[str]:
+    """Starts the relay of every bound node whose display is wanted and not suspended."""
+    from wraithdock.client import attachments
+    from wraithdock.client.cli import attach
+
+    wanted = set(attachments.restorable([n.id for n in nodes if n.bound]))
+    started = []
+    for node in nodes:
+        if node.id in wanted and attachments.running(node.id) is None:
+            attach(node)
+            started.append(node.id)
+    return started
+
+
 class Service:
     def __init__(self) -> None:
         self.subscribers: list[socket.socket] = []
@@ -157,6 +171,8 @@ class Service:
             else:
                 n = self.attempts[node.id] = self.attempts.get(node.id, 0) + 1
                 self.due[node.id] = now + machine.backoff(n, self.rng, cap=cap)
+            if node.state == "online":
+                restore(reg, [node])  # a relay that gave up before its first session
             write_launchers(node, node.favourites)  # icons follow the state (DESK-09)
             if node.state != before:
                 self.broadcast(
@@ -193,6 +209,8 @@ class Service:
                 f.flush()
 
     def serve(self) -> None:
+        reg = registry.Registry()
+        restore(reg, list(reg.nodes()))  # RLY-08: reachable or not; placeholders meanwhile
         path = socket_path()
         path.unlink(missing_ok=True)
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

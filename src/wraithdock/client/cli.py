@@ -19,7 +19,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 from wraithdock import __version__
-from wraithdock.client import discovery, machine, registry, ssh
+from wraithdock.client import attachments, discovery, machine, registry, ssh
 from wraithdock.common.records import parse
 
 CODES = {
@@ -446,7 +446,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif cmd in ("disconnect", "reconnect"):
             node = reg.get(args.node)
             node_state(reg, node, cmd)
-            if cmd == "disconnect":
+            if cmd == "reconnect":  # CLI-12: a user action ends the suspension
+                attachments.resume(node.id)
+                if attachments.restorable([node.id]):
+                    attach(node)
+            if cmd == "disconnect":  # RLY-12: the windows go and stay gone until reconnect
+                attachments.suspend(node.id)
+                attachments.stop(node.id)
                 subprocess.run(
                     [
                         "ssh",
@@ -463,6 +469,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif cmd == "unbind":
             node = reg.get(args.node)
             revoked = ssh.revoke_self(reg, node)
+            attachments.stop(node.id)
+            attachments.forget(node.id)
             shutil.rmtree(reg.keys(node.id))
             from wraithdock.client import service
 
@@ -569,19 +577,19 @@ def ssh_argv_tty(node: registry.Node, remote: list[str], tty: bool) -> list[str]
 
 
 def attach(node: registry.Node) -> None:
-    """A stock `xpra attach` through the node's alias, unless one is attached already."""
-    conf = registry.config_home() / "ssh_config"
-    marker = f"ssh://{node.alias}/100"
-    running = (
-        subprocess.run(["pgrep", "-f", marker], capture_output=True, check=False).returncode == 0
+    """The node's display through its own relay process, unless one runs already (RLY-07)."""
+    attachments.want(node.id)
+    if attachments.running(node.id) is not None:
+        return
+    argv, env = attachments.relay_argv(node, registry.config_home() / "ssh_config")
+    relay = subprocess.Popen(
+        argv,
+        env={**os.environ, **env},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
     )
-    if not running:
-        subprocess.Popen(
-            ["xpra", "attach", marker, f"--ssh=ssh -F {conf}", "--splash=no"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+    attachments.record_pid(node.id, relay.pid)  # a second attach right now finds this one
 
 
 def doctor(args: argparse.Namespace, reg: registry.Registry) -> int:

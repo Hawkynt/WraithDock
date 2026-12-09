@@ -39,3 +39,22 @@ def test_manual_detach_is_final_and_server_restarts_are_outages() -> None:
     assert not xpra_6.keeps_offline("new client")
     assert xpra_6.keeps_offline("server shutdown") and xpra_6.keeps_offline("server upgrade")
     assert xpra_6.reason_text("CONNECTION_FAILED") == "node not reachable"
+
+
+def test_signals_and_ok_are_chosen_exits_failures_are_not() -> None:
+    """`wraithdock disconnect` ends the relay with SIGTERM, which Xpra reports as 128 + 15."""
+    assert xpra_6.chosen_exit(0) and xpra_6.chosen_exit(128 + 15) and xpra_6.chosen_exit(130)
+    assert not xpra_6.chosen_exit(1) and not xpra_6.chosen_exit(9)  # CONNECTION_LOST, ...
+
+
+def test_only_the_tray_disconnect_is_a_manual_detach() -> None:
+    assert xpra_6.user_detach(0, "client exit")
+    assert not xpra_6.user_detach(0, "exit on signal SIGTERM")  # logout, service stop
+    assert not xpra_6.user_detach(1, "client exit")
+
+
+def test_window_snapshots_change_only_when_windows_do() -> None:
+    a = xpra_6.snapshot([(3, "editor", (10, 20), (640, 480))])
+    assert a == xpra_6.snapshot([(3, "editor", (10, 20), (640, 480))])
+    assert a != xpra_6.snapshot([(3, "editor", (11, 20), (640, 480))])
+    assert a[0].title == "editor" and a[0].w == 640

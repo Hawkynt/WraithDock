@@ -30,6 +30,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from wraithdock.client import attachments
 from wraithdock.client.machine import backoff
 
 # Packets that act on the remote session; never sent while not live, never queued (RLY-03/04).
@@ -52,6 +53,7 @@ class State:
     """One per client process, which serves one node display (RLY-07)."""
 
     node: str = ""
+    node_id: str = ""  # names the attachment files; empty in a bare `python -m` run
     live: bool = False
     started: bool = False  # reached startup-complete once: from then on nothing quits on loss
     reason: str = ""
@@ -61,6 +63,8 @@ class State:
     instance: str = ""  # the server session uuid: the display instance (RLY-06)
     handshaking: bool = False  # a reconnect sent its hello and waits for the server's
     seen: set[int] = field(default_factory=set)
+    ticking: bool = False
+    saved: list[attachments.Window] = field(default_factory=list)
     rng: random.Random = field(default_factory=random.SystemRandom)
 
 
@@ -110,6 +114,23 @@ def keeps_offline(reason: str) -> bool:
     return reason not in FINAL
 
 
+def chosen_exit(code: int) -> bool:
+    """OK, or a signal (Xpra quits with 128 + signum): the relay is meant to end."""
+    return code == 0 or code >= 128
+
+
+def user_detach(code: int, reason: str) -> bool:
+    """The tray's Disconnect, not a logout or a stopped service: suspend reattach (RLY-12)."""
+    return code == 0 and reason == "client exit"
+
+
+def snapshot(
+    windows: list[tuple[int, str, tuple[int, int], tuple[int, int]]],
+) -> list[attachments.Window]:
+    """(wid, title, position, size) of the shown windows, as the placeholders will need them."""
+    return [attachments.Window(wid, title, x, y, w, h) for wid, title, (x, y), (w, h) in windows]
+
+
 # -- the hooks -----------------------------------------------------------------------------------
 
 
@@ -136,9 +157,8 @@ def install(state: State) -> None:  # pragma: no cover - runs inside Xpra; tests
 
 def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # pragma: no cover
     import cairo
-    from gi.repository import GLib
+    from gi.repository import GLib, Gtk
     from xpra.client.gtk3 import cairo_backing_base
-    from xpra.exit_codes import ExitCode
 
     cls: Any = type(app)
     original: dict[str, Callable[..., Any]] = {
@@ -146,20 +166,77 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
         for name in (
             "quit", "server_disconnect", "send", "send_now", "_process_hello",
             "_process_new_common", "_process_startup_complete", "_process_draw",
-            "window_close_event",
+            "window_close_event", "disconnect_and_quit",
         )
     }  # fmt: skip
     ended: dict[int, Any] = {}  # local windows of a display instance that is gone
+    placeholders: list[Any] = []  # RLY-08: stored windows while the node was never reached
+
+    def save(client: Any) -> None:
+        """The shown windows, for the placeholders after a client reboot (RLY-08)."""
+        shown = [
+            (wid, str(w.get_title() or ""), tuple(w.get_position()), tuple(w.get_size()))
+            for wid, w in client._id_to_window.items()
+            if not w.is_tray()
+        ]
+        now = snapshot(shown)
+        if now != state.saved:
+            state.saved = now
+            attachments.save_windows(state.node_id, now)
+
+    def show_placeholders() -> bool:
+        if placeholders:
+            return True
+        stored = attachments.load_windows(state.node_id) if state.node_id else []
+        try:
+            since = attachments.windows_path(state.node_id).stat().st_mtime if stored else 0.0
+        except OSError:
+            since = 0.0
+        for item in stored:
+            window = Gtk.Window(title=f"{item.title} (offline)")
+            window.set_default_size(item.w, item.h)
+            window.move(item.x, item.y)
+            area = Gtk.DrawingArea()
+
+            def draw(widget: Any, context: Any) -> bool:
+                wait = state.retry_at - time.time()
+                lines = attachments.placeholder_lines(
+                    state.node, since, round(wait) if wait != IN_FLIGHT and wait > 0 else 0
+                )
+                size = widget.get_allocation()
+                context.set_source_rgb(0.32, 0.32, 0.32)
+                context.paint()
+                paint_text(context, size.width, lines)
+                return False
+
+            def closed(window: Any, *_: object) -> bool:
+                placeholders.remove(window)  # no remote window to ask: it just goes
+                return False
+
+            area.connect("draw", draw)
+            window.connect("delete-event", closed)
+            window.add(area)
+            window.show_all()
+            placeholders.append(window)
+        return bool(placeholders)
+
+    def drop_placeholders() -> None:
+        while placeholders:
+            placeholders.pop().destroy()
 
     def redraw(client: Any) -> None:
         for window in [*client._id_to_window.values(), *ended.values()]:
             if not window.is_tray():
                 window.redraw()
+        for window in placeholders:
+            window.queue_draw()
 
     def tick(client: Any) -> bool:
         """Once a second for the life of the process: overlays, countdown, reconnect."""
         if not state.live or ended or any(stale(w) for w in client._id_to_window.values()):
             redraw(client)
+        if state.live and state.node_id:
+            save(client)
         if not state.live and client._protocol is None and time.time() >= state.retry_at:
             state.retry_at = IN_FLIGHT  # one attempt at a time; its failure reschedules
             state.seen.clear()
@@ -190,12 +267,20 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
             redraw(client)
 
     def quit(client: Any, exit_code: Any = 0) -> None:
-        if not state.started or exit_code in (0, ExitCode.OK):
-            original["quit"](client, exit_code)  # before the first session, or a chosen exit
+        if chosen_exit(int(exit_code or 0)) or not (state.started or show_placeholders()):
+            original["quit"](client, exit_code)  # a chosen exit, or nothing to keep on screen
             return
+        if not state.ticking:  # the first session never came: placeholders wait for it
+            state.ticking = True
+            GLib.timeout_add(1000, tick, client)
         waiting = client._protocol is None and not state.live and state.retry_at != IN_FLIGHT
         if not waiting:  # a live session or a reconnect attempt just failed; repeats are ignored
             go_offline(client, reason_text(str(getattr(exit_code, "name", exit_code))))
+
+    def disconnect_and_quit(client: Any, exit_code: Any, reason: Any) -> None:
+        if state.node_id and user_detach(int(exit_code or 0), str(reason)):
+            attachments.suspend(state.node_id)
+        original["disconnect_and_quit"](client, exit_code, reason)
 
     def server_disconnect(client: Any, reason: str, *extra: Any) -> None:
         if state.started and keeps_offline(str(reason)):
@@ -247,10 +332,11 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
                     del client._id_to_window[wid]
                     client._window_to_id.pop(window, None)
                     client.destroy_window(wid, window)
-        first = not state.started
+        drop_placeholders()  # the real windows came, where the server keeps them
         state.started, state.live, state.attempt, state.reason = True, True, 0, ""
         original["_process_startup_complete"](client, packet)
-        if first:
+        if not state.ticking:
+            state.ticking = True
             GLib.timeout_add(1000, tick, client)
 
     def process_draw(client: Any, packet: Any) -> None:
@@ -271,7 +357,7 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
         ("send_now", send_now), ("_process_hello", process_hello),
         ("_process_new_common", process_new_common),
         ("_process_startup_complete", process_startup_complete), ("_process_draw", process_draw),
-        ("window_close_event", window_close_event),
+        ("window_close_event", window_close_event), ("disconnect_and_quit", disconnect_and_quit),
     ):  # fmt: skip
         setattr(cls, name, fn)
 
@@ -293,25 +379,31 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
         context.set_source_rgba(0, 0, 0, 0.35)
         context.rectangle(0, 0, w, h)
         context.fill()
-        context.select_font_face("sans-serif", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-        lines = overlay_lines(state, time.time(), gone)
-        size = 14.0
-        context.set_font_size(size)
-        widest = max(context.text_extents(line).x_advance for line in lines)
-        if widest > w - 24:  # small windows get smaller text, never clipped text
-            size = max(7.0, size * (w - 24) / widest)
-            context.set_font_size(size)
-        step = size * 1.4
-        for n, line in enumerate(lines):
-            context.set_source_rgba(0, 0, 0, 0.6)
-            context.move_to(13, 9 + step * (n + 1))
-            context.show_text(line)
-            context.set_source_rgb(1, 1, 1)
-            context.move_to(12, 8 + step * (n + 1))
-            context.show_text(line)
+        paint_text(context, w, overlay_lines(state, time.time(), gone))
         context.restore()
 
     backing_cls.cairo_draw_alert = cairo_draw_alert
+
+
+def paint_text(context: Any, width: int, lines: list[str]) -> None:  # pragma: no cover - cairo
+    """Shadowed white lines, shrunk to fit narrow windows, never clipped (RLY-02)."""
+    import cairo
+
+    context.select_font_face("sans-serif", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    size = 14.0
+    context.set_font_size(size)
+    widest = max(context.text_extents(line).x_advance for line in lines)
+    if widest > width - 24:  # small windows get smaller text, never clipped text
+        size = max(7.0, size * (width - 24) / widest)
+        context.set_font_size(size)
+    step = size * 1.4
+    for n, line in enumerate(lines):
+        context.set_source_rgba(0, 0, 0, 0.6)
+        context.move_to(13, 9 + step * (n + 1))
+        context.show_text(line)
+        context.set_source_rgb(1, 1, 1)
+        context.move_to(12, 8 + step * (n + 1))
+        context.show_text(line)
 
 
 def main(argv: list[str]) -> int:  # pragma: no cover - the process the client service starts
@@ -320,7 +412,10 @@ def main(argv: list[str]) -> int:  # pragma: no cover - the process the client s
 
     from xpra.scripts.main import main as xpra
 
-    install(State(node=os.environ.get("WRAITHDOCK_NODE", "")))
+    node_id = os.environ.get("WRAITHDOCK_NODE_ID", "")
+    if node_id:  # `wraithdock disconnect` finds this process by it (RLY-12)
+        attachments.record_pid(node_id, os.getpid())
+    install(State(node=os.environ.get("WRAITHDOCK_NODE", ""), node_id=node_id))
     return int(xpra("xpra", ["xpra", "attach", "--reconnect=no", *argv]) or 0)
 
 
