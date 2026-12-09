@@ -81,7 +81,7 @@ jobs:
           key="$RUNNER_TEMP/minisign.key"
           (umask 077; printf '%s\n' "$MINISIGN_KEY" > "$key")
           (cd dist && sha256sum -- * > SHA256SUMS)
-          "$minisign" -S -s "$key" -t "WraithDock $$TAG" -m dist/*
+          "$minisign" -S -s "$key" -t "WraithDock $TAG" -m dist/*
           rm -f "$key"
           for f in dist/*; do
             case "$f" in *.minisig) continue ;; esac
