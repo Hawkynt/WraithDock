@@ -27,9 +27,9 @@ jobs:
     with:
       tier: full
       projects: '[{"language":"python","path":".","lint":"python -m ruff check . && python -m ruff format --check . && python -m mypy","test":"python -m pytest -m \"not (os_integration or end_to_end or performance)\" --junitxml=\"$TEST_RESULTS_DIR/pytest-full.xml\""}]'
-      # Switch on together with the pull request that makes the README follow the house convention,
-      # and add `repo-readme-gui: true` once the generated screenshots exist (specs/CHECKLIST.md 8.8).
-      repo-readme: false
+      # The README follows the house convention and its screenshots are generated (CHECKLIST 8.8).
+      repo-readme: true
+      repo-readme-gui: true
 
   # The container lab and the M0 transport scenarios (integration.yml). While the project
   # bootstraps it gates nothing: it runs daily and on demand instead, and joins the train's battery
