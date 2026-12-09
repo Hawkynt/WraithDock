@@ -1,90 +1,64 @@
 # Contributing
 
-Thanks for helping improve **ProjectName**. This guide covers building, testing, and the conventions
+Thanks for helping improve **WraithDock**. This guide covers building, testing, and the conventions
 every change is expected to follow. Coding agents must also read [`AGENTS.md`](AGENTS.md).
 
 ## Prerequisites
 
-- A recent [.NET SDK](https://dotnet.microsoft.com/download) matching the `TargetFramework` in
-  `Directory.Build.props`.
-- `perl` and `node` are only needed to run the release/versioning scripts locally; CI provides them.
+- Arch Linux (the node and client target; other distributions may work for unit tests).
+- Python ≥ 3.12 — the Arch system Python. The GTK UI later needs `python-gobject` from pacman, so
+  create the virtual environment with `--system-site-packages`.
+- For integration and image tests, as they arrive: `openssh`, `avahi`, `tmux`, `xpra`, `qemu-base`,
+  `edk2-ovmf`, `arch-install-scripts`, `cryptsetup` (specs/PRD-10).
 
 ## Build
 
 ```bash
-dotnet restore ProjectName.sln
-dotnet build ProjectName.sln -c Release --no-restore
+python -m venv --system-site-packages .venv
+source .venv/bin/activate
+python -m pip install -e '.[test]'
+python -m build            # sdist + wheel into dist/, as _build.yml does
 ```
 
 ## Test
 
 ```bash
-dotnet test ProjectName.sln -c Release                                   # everything
-dotnet test ProjectName.sln -c Release --filter "TestCategory!=Slow"     # the fast tier
+python -m ruff check . && python -m ruff format --check . && python -m mypy
+python -m pytest                                                     # everything
+python -m pytest -m "not (slow or end_to_end or os_integration or external_interop or polyglot_interop or performance)"   # the fast tier
 ```
 
-Tests are [NUnit](https://nunit.org). New behaviour is test-first: add the failing test, then make it
-pass. Keep test data deterministic (fixed seeds/strings) and generate it in setup rather than
-committing large binary fixtures.
+Tests are [pytest](https://pytest.org). New behaviour is test-first: add the failing test, then make
+it pass. Keep test data deterministic (fixed seeds, strings, clocks) and generate it in setup rather
+than committing large binary fixtures.
 
 ### The two tiers
 
 A test belongs to the **fast tier** unless it says otherwise. That direction is deliberate: marking
-every fast test would mean tagging thousands of them and remembering to tag each new one, and the
-one somebody forgets silently drops out of the fast tier without anybody noticing. Opting out is a
-decision somebody makes once, in the open.
+every fast test would mean remembering to mark each new one, and the one somebody forgets silently
+drops out of the fast tier without anybody noticing. Opting out is a decision somebody makes once, in
+the open.
 
-A test opts out by carrying one of these categories:
+A test opts out by carrying one of these markers (registered in `pyproject.toml`; `--strict-markers`
+rejects a typo):
 
-| Category | For |
+| Marker | For |
 |---|---|
-| `Slow` | Quick in kind, expensive in practice — a large fixture, a long deadline, a wall-clock wait. The general escape hatch. |
-| `EndToEnd` | Drives the built artifact, a mount, or a real external tool end to end. |
-| `OsIntegration` | Needs something of the host: a driver, a service, elevated rights, a display. |
-| `ExternalInterop` | Checks our output against a third-party tool (7-Zip, zstd, flac …). |
-| `PolyglotInterop` | Round-trips through another language ecosystem. |
-| `Performance` | Asserts on wall-clock or throughput. Advisory: a shared runner must never turn a timing assertion into a red pull request. |
+| `slow` | Quick in kind, expensive in practice — a large fixture, a long deadline, a wall-clock wait. The general escape hatch. |
+| `end_to_end` | Drives a built artifact end to end: a stick image created by `wraithdock-stick` and booted in QEMU/OVMF. |
+| `os_integration` | Needs real host services: OpenSSH, Avahi, systemd user managers, tmux, Xpra, loop devices. |
+| `external_interop` | Checks our behaviour against a third-party tool. |
+| `polyglot_interop` | Round-trips through another language ecosystem. |
+| `performance` | Asserts on wall-clock or throughput. Advisory: a shared runner must never turn a timing assertion into a red pull request. |
 
-**Opting out defers a test, it never skips one.** Everything runs in the merge train's full battery. The tiers
-decide *when*, not *whether*.
-
-**Write `TestCategory!=`, never `Category!=`.** They select the same tests and report the same
-results, and only one of them actually skips anything: with `Category!=` the adapter filters the
-REPORTING and still executes the excluded fixtures. Measured on a 5,489-test suite, same assembly,
-same attributes:
-
-```
---filter "Category!=Slow"        5155 selected, 5143 passed, 12 skipped   5m17s
---filter "TestCategory!=Slow"    5155 selected, 5143 passed, 12 skipped     52s
-```
-
-Six times the cost for an identical answer. A fast tier written with `Category!=` looks correct in
-every way except the clock, which is the one thing it exists for.
-
-**Filter by category, never by `FullyQualifiedName`, once a suite is large.** With the NUnit3 VSTest
-adapter, an FQN filter selecting more than roughly two thousand tests makes the adapter **execute the
-whole assembly and discard the results of the tests the filter excluded**. Measured on a 27,555-case
-suite: a 3,707-case FQN selection charged 183s of test time and took **870s of wall clock**, with 681s
-of it in pauses no test duration accounts for. Stack samples of the test host during those pauses
-showed it running tests that were not in the selection and had no entry in the results file. A
-`Category` filter does not do this at any size — the same suite filtered by category runs 22,342 cases
-in 215s with no gaps at all.
-
-The practical rule: shard by category or by assembly. An FQN shard of a large suite costs more than
-running everything.
-
-Two rules that make the difference real:
+**Opting out defers a test, it never skips one.** Everything except `performance` runs in the merge
+train's full battery, and `performance` runs there advisory. The tiers decide *when*, not *whether*.
+The shared `polyglot-ci.yml` applies these filters; every test sees `TEST_TIER` (`fast` or `full`).
 
 - **A test in the fast tier finishes in well under a second.** If it does not, either make it so or
-  tag it `Slow`. A fast tier that creeps up to twenty minutes stops being read, and then people
-  open pull requests to find out whether their code compiles — which runs the expensive tier ten
-  times per change instead of once.
-- **Measure over a window long enough to mean something.** A test that divides CPU time by
-  wall-clock, counts allocations per operation, or reads any other rate needs a sustained sample.
-  Over 90 ms the reading is thread start-up and tiered JIT, not the thing being measured; that is
-  how a four-core runner once reported 6.2 cores busy. Run such a test to a *duration*, not to a
-  fixed iteration count, so the window holds on a fast machine and a slow one alike — and tag it
-  `Slow`, because now it is.
+  mark it `slow`. A fast tier that creeps up to twenty minutes stops being read.
+- **Measure over a window long enough to mean something.** A test that reads a rate needs a sustained
+  sample; run it to a *duration*, not to a fixed iteration count, and mark it `performance`.
 
 ## Commit conventions
 
@@ -95,10 +69,10 @@ Two rules that make the difference real:
 
 ## Code style
 
-- K&R braces (opening brace on the same line, `} else` and `} catch` on the closing brace's
-  line), 2-space indent (C#), file-scoped namespaces, `_camelCase` private fields, `this.`
-  qualification, XML docs on public members, LF endings.
-- `Nullable` and `ImplicitUsings` are enabled centrally in `Directory.Build.props`.
+- `ruff format` and `ruff check` (configured in `pyproject.toml`), `mypy --strict`. Type annotations
+  on everything, 4-space indent, line length 100, LF endings.
+- Subprocesses take argv lists; never `shell=True`. Secrets travel through file descriptors only.
+- Shell scripts (image assembly): `set -euo pipefail`, shellcheck clean.
 
 ## GUI screenshots
 
@@ -148,7 +122,7 @@ Workflows live in `.github/workflows/`:
 | `train.yml` | a finished Smoke or CI run, the `wake-train` job of a dispatched one, a `/merge` comment, every 30 minutes | The merge train: batches the eligible pull requests, runs `ci.yml` once on the batch, merges it. A run started with `GITHUB_TOKEN` (the train's own full run, Generate's smoke run) fires no `workflow_run` event and the schedule is best-effort, so the train's own `wake` job waits for such runs and dispatches `train.yml` when they are done (see *Waking*); `ci.yml`, `smoke.yml` and `self-test.yml` also end in a `wake-train` job that does the same. |
 | `_build.yml` | called by release/nightly | Shared build/pack step so both paths produce identical artifacts. |
 | `nightly.yml` | after the train merges into `main` | Dated `nightly-YYYYMMDD` prerelease, GFS-pruned. |
-| `release.yml` | manual dispatch | Cuts a dated `vYYYYMMDD` release; publishes NuGet packages when configured. |
+| `release.yml` | manual dispatch | Cuts a dated `vYYYYMMDD` release with the built artifacts attached. |
 
 ### Reduced on every push, full once per batch
 
@@ -166,9 +140,10 @@ copying a matrix:
 # .github/workflows/smoke.yml
 jobs:
   smoke:
-    uses: Hawkynt/RepositoryTemplate/.github/workflows/dotnet-smoke.yml@v1
+    uses: Hawkynt/RepositoryTemplate/.github/workflows/polyglot-ci.yml@v1
     with:
-      solution: ProjectName.sln
+      tier: fast
+      projects: '[{"language":"python","path":".","lint":"python -m ruff check . && ..."}]'
 ```
 
 Three properties of this split are not negotiable:
@@ -176,8 +151,8 @@ Three properties of this split are not negotiable:
 - **Every job declares `timeout-minutes`.** Without one a job inherits GitHub's six-hour default, so
   anything wedged — a hung mount, a deadlocked pump, a UI waiting on a window that never opens —
   holds a runner for six hours and queues every other job behind it. Size it at roughly twice the
-  observed successful run. The shared workflows take `timeout-minutes` and
-  `coverage-timeout-minutes` inputs and default to 60 and 120.
+  observed successful run. `polyglot-ci.yml` takes a `timeout-minutes` input and defaults to 20 for
+  the fast tier and 60 for the full one.
 - **Coverage is a reporting metric, not a gate.** Instrumentation costs several times the test run.
   Once it exceeds what a pull request can wait for, set `coverage: false` on the shared workflow and
   measure on a schedule instead, in a workflow that is *not* `cancel-in-progress` so it can actually
@@ -295,32 +270,6 @@ linter:
 ```bash
 actionlint .github/workflows/*.yml
 ```
-
-### When the package-README check fails
-
-The check regenerates each package's README and `REFERENCE.md` from the built assembly plus its XML
-docs, and compares. Two things about it are worth knowing before you try to debug one locally.
-
-**The generated output depends on the SDK.** CI installs a preview SDK (`dotnet-quality: preview`),
-which emits XML documentation for C# `extension(T)` members; a stable SDK does not. So a reference
-regenerated on a stable SDK loses those summaries, and one regenerated on CI gains them — the same
-source, the same command, two different correct answers. A check that passes locally can fail on CI
-for that reason alone, and a stale reference can ship because the author's SDK could not see the
-difference.
-
-**Take CI's output, do not rebuild.** The action uploads the regenerated files as a
-`package-readmes` artifact whenever the check fails, precisely so a red build is a download rather
-than a debugging session:
-
-```bash
-gh api "repos/OWNER/REPO/actions/runs/<run-id>/artifacts" \
-  --jq '.artifacts[] | select(.name=="package-readmes") | .id'
-gh api "repos/OWNER/REPO/actions/artifacts/<id>/zip" > readmes.zip
-```
-
-Diff before committing, and diff with `--strip-trailing-cr`. The check may run on a Windows runner,
-where the generator writes CRLF; against LF files in git that shows every line as changed and hides
-whether anything real moved.
 
 ### When the repo-README check fails
 
