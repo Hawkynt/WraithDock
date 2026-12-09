@@ -512,6 +512,79 @@ class Manager:
         (self.apps_combo if page == "apps" else self.sessions_combo).set_active_id(node_id)
 
 
+# -- the tray (DESK-06) ---------------------------------------------------------------------------
+
+
+def indicator_module() -> Any:
+    import gi
+
+    for name in ("AyatanaAppIndicator3", "AppIndicator3"):
+        try:
+            gi.require_version(name, "0.1")
+            return __import__("gi.repository", fromlist=[name]).__dict__[name]
+        except (ValueError, ImportError, KeyError):
+            continue
+    return None
+
+
+def tray_menu(backend: Backend, gtk: Any, menu: Any) -> None:
+    """Node states and a terminal per online node; rebuilt from the service every few seconds."""
+    for child in menu.get_children():
+        menu.remove(child)
+    for n in backend.nodes():
+        item = gtk.MenuItem(label=f"{n['name']}: {n.get('state', '?')}")
+        if n.get("state") == "online":
+            sub = gtk.Menu()
+            term = gtk.MenuItem(label="Terminal")
+            term.connect(
+                "activate", _clicked, later(backend.verb, "terminal", "--node-id", n["id"])
+            )
+            sub.append(term)
+            item.set_submenu(sub)
+        else:
+            item.set_sensitive(False)
+        menu.append(item)
+    menu.append(gtk.SeparatorMenuItem())
+    manager = gtk.MenuItem(label="Open WraithDock")
+    manager.connect("activate", _clicked, later(_spawn_manager))
+    menu.append(manager)
+    leave = gtk.MenuItem(label="Quit tray")
+    leave.connect("activate", lambda *_: gtk.main_quit())
+    menu.append(leave)
+    menu.show_all()
+
+
+def _spawn_manager() -> None:
+    import subprocess
+
+    subprocess.Popen([sys.executable, "-m", "wraithdock.client.ui"], start_new_session=True)
+
+
+def tray(backend: Backend) -> int:
+    from gi.repository import GLib
+
+    gtk = _gtk()
+    module = indicator_module()
+    if module is None:
+        print("no AppIndicator/StatusNotifierItem support on this desktop", file=sys.stderr)
+        return 1
+    ind = module.Indicator.new(
+        "wraithdock", "network-server", module.IndicatorCategory.APPLICATION_STATUS
+    )
+    ind.set_status(module.IndicatorStatus.ACTIVE)
+    menu = gtk.Menu()
+    tray_menu(backend, gtk, menu)
+    ind.set_menu(menu)
+
+    def refresh() -> bool:
+        tray_menu(backend, gtk, menu)
+        return True
+
+    GLib.timeout_add_seconds(10, refresh)
+    gtk.main()
+    return 0
+
+
 # -- screenshots (DESK-17, 18) -------------------------------------------------------------------
 
 SCENARIOS = ("manager", "binding", "catalog", "sessions", "settings")
@@ -550,7 +623,10 @@ def screenshot(scenario: str, output: Path) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="wraithdock-ui", description="the WraithDock node manager")
     p.add_argument("--screenshot-demo", metavar="SCENARIO:FILE.png")
+    p.add_argument("--tray", action="store_true", help="a tray icon with node states (DESK-06)")
     args = p.parse_args(argv)
+    if args.tray:
+        return tray(Backend())
     if args.screenshot_demo:
         scenario, _, out = args.screenshot_demo.partition(":")
         screenshot(scenario, Path(out or f"{scenario}.png"))

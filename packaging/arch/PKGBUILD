@@ -47,7 +47,8 @@ package_wraithdock-client() {
   pkgdesc="WraithDock client: CLI, node manager, launchers and the user service"
   depends=("python-wraithdock=$pkgver" openssh tmux xpra python-gobject gtk3)
   optdepends=('avahi: discover nodes on the local network' 'zbar: bind from a photo of the QR code'
-              'zenity: the offline-launcher diagnostic' 'desktop-file-utils: refresh the menu')
+              'zenity: the offline-launcher diagnostic'
+              'libappindicator-gtk3: the tray icon' 'desktop-file-utils: refresh the menu')
   _tree
   install -Dm755 "$srcdir/tree/usr/bin/wraithdock" "$pkgdir/usr/bin/wraithdock"
   install -Dm755 "$srcdir/tree/usr/bin/wraithdock-ui" "$pkgdir/usr/bin/wraithdock-ui"
@@ -55,6 +56,7 @@ package_wraithdock-client() {
     "$pkgdir/usr/lib/systemd/user/wraithdock.service"
   install -Dm644 "$startdir/wraithdock-ui.desktop" \
     "$pkgdir/usr/share/applications/io.github.hawkynt.WraithDock.desktop"
+  install -Dm644 "$startdir/wraithdock-tray.desktop" "$pkgdir/etc/xdg/autostart/wraithdock-tray.desktop"
   install -Dm644 "$startdir/../../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
 

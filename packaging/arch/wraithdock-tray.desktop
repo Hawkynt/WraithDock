@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=WraithDock tray
+Comment=Node states and quick terminals
+Exec=wraithdock-ui --tray
+Icon=network-server
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
