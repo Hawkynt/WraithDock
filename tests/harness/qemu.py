@@ -126,8 +126,11 @@ class Machine:
         self.send(f"echo B{marker}; {command}; echo E{marker}\n")
         # Not anchored at a line start: systemd's shell integration prefixes OSC 3008 escapes.
         # The echoed command cannot match, there B<marker> is followed by ';', not a newline.
-        m = self.expect(rf"(?s)B{marker}\r?\n(.*?)\r?\n[^\n]*?E{marker}", timeout)
-        return OSC.sub("", m[1]).replace("\r", "")
+        # A command with no output puts E<marker> on the line right after B<marker>, behind
+        # those escapes, so the body may be empty: everything up to E, minus one line end.
+        m = self.expect(rf"(?s)B{marker}\r?\n(.*?)E{marker}", timeout)
+        body = OSC.sub("", m[1]).replace("\r", "")
+        return body[:-1] if body.endswith("\n") else body
 
     def put(self, path: str, data: bytes) -> None:
         """A file onto the booted stick over the serial console: base64 lines in a heredoc,
