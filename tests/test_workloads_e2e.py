@@ -1,10 +1,10 @@
 """Every language workload on one stick, building and running its smoke project (PRD-08 AC-1).
 
-The stick has Python, Perl, .NET, C/C++, Rust, Java/Kotlin, Node/TypeScript, Office and
-Containers. tests/workloads goes onto it over the serial console. Every project must print
-SMOKE-OK, and after a reboot the Compose stack must find the token it wrote into its named volume.
-Downloads at run time (rustup's toolchain, NuGet's SDK packs, the busybox image) come over
-QEMU's user network, as they would on a real node.
+The stick has Python, Perl, .NET, C/C++, Rust, Java/Kotlin, Node/TypeScript, Office, Editors,
+AI agents and Containers. tests/workloads goes onto it over the serial console. Every project
+must print SMOKE-OK, and after a reboot the Compose stack must find the token it wrote into its
+named volume. Downloads at run time (rustup's toolchain, NuGet's SDK packs, the busybox image,
+the agent CLIs) come over QEMU's user network, as they would on a real node.
 """
 
 from __future__ import annotations
@@ -33,8 +33,12 @@ LANGUAGES = (
     "editors",
     "containers",
 )
+AGENTS = "ai-agents"  # probed by tests/workloads/agents; its terms are accepted here (PROF-21)
 CONFIG = model.StickConfig(
-    hostname="wd-workloads", users=(model.User("dev"),), workloads=("core", *LANGUAGES)
+    hostname="wd-workloads",
+    users=(model.User("dev"),),
+    workloads=("core", *LANGUAGES, AGENTS),
+    accepted_licences=(AGENTS,),
 )
 PROJECTS = Path(__file__).parent / "workloads"
 IGNORED = {"build", "out", "obj", "bin", "target", ".venv"}
