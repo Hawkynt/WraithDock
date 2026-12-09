@@ -10,6 +10,7 @@ RUN echo "Server=https://archive.archlinux.org/repos/${ARCHIVE_DATE}/\$repo/os/\
       > /etc/pacman.d/mirrorlist \
  && pacman -Syyuu --noconfirm --needed openssh avahi nss-mdns tmux iproute2 iputils python python-pip qrencode tk \
       xpra xorg-server xf86-video-dummy xorg-server-xvfb xdotool xorg-xsetroot python-pillow \
+      mesa mesa-utils virtualgl \
  && pacman -Scc --noconfirm \
  && sed -i 's/^hosts: .*resolve/hosts: mymachines mdns_minimal [NOTFOUND=return] resolve/' \
       /etc/nsswitch.conf \
