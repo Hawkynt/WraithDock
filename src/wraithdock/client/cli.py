@@ -67,6 +67,10 @@ def parser() -> argparse.ArgumentParser:
     kind.add_argument("--gui", dest="kind", action="store_const", const="gui")
     kind.add_argument("--tui", dest="kind", action="store_const", const="tui")
     kind.add_argument("--job", dest="kind", action="store_const", const="job")
+    kind.add_argument(
+        "--desktop", dest="kind", action="store_const", const="desktop",
+        help="a whole remote desktop, for programs that do not work as single windows",
+    )  # fmt: skip
     r.add_argument("--app", default="", help="desktop entry id instead of a command")
     r.add_argument("argv", nargs="*")
     st = node_arg(sub.add_parser("stop", help="end one session on a node"))
@@ -441,6 +445,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             if (args.kind or "gui") == "gui":
                 attach(node)
+            elif args.kind == "desktop":  # CMP-04: stock Xpra shows the one desktop window
+                display = str(reply["session"]).split(":")[1]
+                subprocess.Popen(
+                    desktop_attach_argv(node, int(display)),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
             emit(args, reply, f"started {reply['session']}")
         elif cmd == "apps":
             found = ssh.rpc(reg.get(args.node), "apps").get("apps")
@@ -607,6 +619,12 @@ def workloads_command(action: str, names: list[str]) -> list[str]:
 
 def ssh_argv_tty(node: registry.Node, remote: list[str], tty: bool) -> list[str]:
     return ssh.ssh_argv(node, *remote, tty=tty, batch=False)
+
+
+def desktop_attach_argv(node: registry.Node, display: int) -> list[str]:
+    conf = registry.config_home() / "ssh_config"
+    return ["xpra", "attach", f"ssh://{node.alias}/{display}", f"--ssh=ssh -F {conf}",
+            "--splash=no"]  # fmt: skip
 
 
 def attach(node: registry.Node) -> None:

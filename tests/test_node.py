@@ -522,3 +522,13 @@ def test_a_system_update_snapshots_the_root_first_when_snapshots_are_on() -> Non
 
     with pytest.raises(RuntimeError, match="no space"):
         updates.pre_update_snapshot(broken)
+
+
+def test_a_desktop_session_is_its_own_display_with_a_quoted_child() -> None:
+    """CMP-04: the fallback for apps that do not work seamlessly; argv stays one argv."""
+    argv = sessions.desktop_argv(201, ["xsetroot", "-solid", "red; rm -rf ~"])
+    assert argv[:5] == ["systemd-run", "--user", "--collect", "--unit=wd-desktop-201", "--"]
+    assert argv[5:7] == ["xpra", "start-desktop"] and ":201" in argv
+    assert "--start-child=xsetroot -solid 'red; rm -rf ~'" in argv
+    assert "--exit-with-children=yes" in argv
+    assert sessions.free_display({200, 201, 203}) == 202

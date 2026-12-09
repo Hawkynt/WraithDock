@@ -122,6 +122,7 @@ wraithdock terminal forge
 wraithdock run forge --gui -- firefox
 wraithdock run forge --tui -- htop
 wraithdock run forge --job -- dotnet build -c Release
+wraithdock run forge --desktop -- xfce4-session   # a whole desktop, for programs that need one
 wraithdock sessions forge
 wraithdock disconnect forge
 wraithdock reconnect forge

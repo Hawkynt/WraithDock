@@ -159,6 +159,11 @@ def launch(
             ["xpra", "control", f":{display}", "start", *argv], check=True, capture_output=True
         )
         return f"gui:{display}:{argv[0]}"
+    if kind == "desktop":  # CMP-04: a whole virtual desktop, for apps seamless mode cannot show
+        used = {d["display"] for d in sessions(Path("/run/user") / str(os.getuid()))["displays"]}
+        display = free_display(used)
+        subprocess.run(desktop_argv(display, argv), check=True, capture_output=True)
+        return f"desktop:{display}:{argv[0]}"
     if kind == "tui":
         _ensure_tmux()
         out = _run(
@@ -191,12 +196,37 @@ def stop(session: str) -> None:
         subprocess.run(["tmux", "kill-window", "-t", rest], check=True)
     elif kind == "job" and rest.startswith("wd-job-"):
         subprocess.run(["systemctl", "--user", "stop", rest], check=True)
+    elif kind == "desktop":
+        display = int(rest.split(":")[0])
+        subprocess.run(["systemctl", "--user", "stop", f"wd-desktop-{display}"], check=True)
     elif kind == "display":
         subprocess.run(
             ["systemctl", "--user", "stop", f"wraithdock-display@{int(rest)}"], check=True
         )
     else:
         raise ValueError(f"cannot stop {session!r}")
+
+
+X11_SOCKETS = Path("/tmp/.X11-unix")  # noqa: S108 - the X11 socket directory, read only
+DESKTOPS = range(200, 300)  # seamless displays stay below, from DISPLAY up
+
+
+def free_display(used: set[int]) -> int:
+    for display in DESKTOPS:
+        socket = X11_SOCKETS / f"X{display}"  # a display some other X server holds
+        if display not in used and not socket.exists():
+            return display
+    raise LookupError("no free desktop display")
+
+
+def desktop_argv(display: int, argv: list[str]) -> list[str]:
+    """`xpra start-desktop` as a transient user unit that ends with its program. Xpra takes the
+    child as one command line, so the argv is quoted into it, never joined with spaces."""
+    return [
+        "systemd-run", "--user", "--collect", f"--unit=wd-desktop-{display}", "--",
+        "xpra", "start-desktop", f":{display}", "--daemon=no", "--systemd-run=no", "--mdns=no",
+        "--exit-with-children=yes", f"--start-child={shlex.join(argv)}",
+    ]  # fmt: skip
 
 
 def _ensure_display(display: int) -> None:

@@ -9,7 +9,7 @@ ARG ARCHIVE_DATE=2026/12/01
 RUN echo "Server=https://archive.archlinux.org/repos/${ARCHIVE_DATE}/\$repo/os/\$arch" \
       > /etc/pacman.d/mirrorlist \
  && pacman -Syyuu --noconfirm --needed openssh avahi nss-mdns tmux iproute2 iputils python python-pip qrencode tk \
-      xpra xorg-server xf86-video-dummy xorg-server-xvfb xdotool \
+      xpra xorg-server xf86-video-dummy xorg-server-xvfb xdotool xorg-xsetroot python-pillow \
  && pacman -Scc --noconfirm \
  && sed -i 's/^hosts: .*resolve/hosts: mymachines mdns_minimal [NOTFOUND=return] resolve/' \
       /etc/nsswitch.conf \
