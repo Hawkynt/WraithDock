@@ -182,3 +182,25 @@ def test_a_failed_tool_names_its_log_and_shows_its_end(tmp_path: Path) -> None:
         sources.run(["sh", "-c", "for i in $(seq 100); do echo line$i; done; exit 3"], log=log)
     text = str(failure.value)
     assert str(log) in text and "line100" in text and "line1\n" not in text
+
+
+def test_the_chroot_tools_always_see_a_user(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """arch-nspawn builds its slice name from $SUDO_USER or $USER (PROF-16)."""
+    monkeypatch.delenv("USER", raising=False)
+    monkeypatch.delenv("SUDO_USER", raising=False)
+    seen: dict[str, str] = {}
+
+    def run(argv: list[str], env: dict[str, str] | None = None, cwd: Path | None = None,
+            log: Path | None = None) -> str:  # fmt: skip
+        if argv[0] in ("mkarchroot", "makechrootpkg"):
+            assert env is not None
+            seen[argv[0]] = env.get("USER", "")
+            if argv[0] == "makechrootpkg":
+                Path(env["PKGDEST"], "t-1-1-any.pkg.tar.zst").write_bytes(b"p")
+        return "c0ffee\n" if "rev-parse" in argv else ""
+
+    sources.build(Source("t", "aur", "https://aur.archlinux.org/t.git"), tmp_path / "s",
+                  tmp_path / "c", tmp_path / "p.conf", run, user="u")  # fmt: skip
+    assert seen == {"mkarchroot": "root", "makechrootpkg": "root"}

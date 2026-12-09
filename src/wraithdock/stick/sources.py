@@ -152,18 +152,21 @@ def build(source: Source, root: Path, cache: Path, pacman_conf: Path, run: Run =
     log = root / LOGS / f"{source.name}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.touch()
+    # arch-nspawn names its slice after $SUDO_USER or $USER; with neither set (a root shell
+    # from a service or a container) the name is empty and systemd refuses the scope
+    tools = {**os.environ, "USER": os.environ.get("USER") or "root"}
     if not list(pkgdest.glob("*.pkg.tar.*")):
         chroot = cache / "chroot"
         if (chroot / "root").exists():  # clean and current: the same snapshot as the stick
             run(["arch-nspawn", "-C", str(pacman_conf), str(chroot / "root"),
-                 "pacman", "-Syu", "--noconfirm"], log=log)  # fmt: skip
+                 "pacman", "-Syu", "--noconfirm"], env=tools, log=log)  # fmt: skip
         else:
             chroot.mkdir(parents=True, exist_ok=True)
             run(["mkarchroot", "-C", str(pacman_conf), str(chroot / "root"), "base-devel"],
-                log=log)  # fmt: skip
+                env=tools, log=log)  # fmt: skip
         pkgdest.mkdir(parents=True, exist_ok=True)
         run(["chown", "-R", f"{user}:", str(src), str(pkgdest)])
-        env = {**os.environ, "PKGDEST": str(pkgdest), "LOGDEST": str(pkgdest)}
+        env = {**tools, "PKGDEST": str(pkgdest), "LOGDEST": str(pkgdest)}
         run(["makechrootpkg", "-c", "-r", str(chroot), "-U", user, "--", "--noconfirm"],
             env=env, cwd=src / source.subdir, log=log)  # fmt: skip
     packages = sorted(p for p in pkgdest.glob("*.pkg.tar.*") if not p.name.endswith(".sig"))
