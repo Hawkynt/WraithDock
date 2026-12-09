@@ -20,6 +20,8 @@ pytestmark = pytest.mark.os_integration
 
 def pair(lab: Lab) -> Iterator[tuple[str, str]]:
     """Opens a pairing window on the node; yields (code, fingerprint) from its console."""
+    # Browsing can see the node before its name resolves; every caller connects by name.
+    wait("mDNS name", lambda: bool(lab.resolve(f"{lab.node_host}.local")), 60)
     proc = subprocess.Popen(
         ["docker", "exec", lab.node, "wraithdock-node", "pair", "--minutes", "2"],
         stdout=subprocess.PIPE,

@@ -126,6 +126,25 @@ class Lab:
         entry = docker("exec", self.client, "getent", "ahostsv4", host, check=False)
         return entry.split()[0] if entry else ""
 
+    def diagnose(self) -> str:
+        """What the lab looks like right now, for a failed test's report: addresses, how the
+        node's name resolves on the client (nss and Avahi), the Avahi and client-unit journals."""
+        probes = [
+            (self.client, ["ip", "-br", "addr"]),
+            (self.node, ["ip", "-br", "addr"]),
+            (self.client, ["getent", "ahostsv4", f"{self.node_host}.local"]),
+            (self.client, ["avahi-resolve-host-name", "-4", f"{self.node_host}.local"]),
+            (self.client, ["journalctl", "-u", "avahi-daemon", "-n", "40", "--no-pager"]),
+            (self.node, ["journalctl", "-u", "avahi-daemon", "-n", "40", "--no-pager"]),
+            (self.client, ["runuser", "-u", "dev", "--", "env", "XDG_RUNTIME_DIR=/run/user/1000",
+                           "journalctl", "--user", "-u", "wd-attach", "-n", "60", "--no-pager"]),
+        ]  # fmt: skip
+        out = []
+        for name, argv in probes:
+            text = docker("exec", name, "timeout", "10", *argv, check=False)
+            out.append(f"$ [{name}] {' '.join(argv)}\n{text}")
+        return "\n".join(out)
+
     # -- the client's Xpra session ----------------------------------------------------------------
 
     def attach(self, relay: bool = False) -> None:

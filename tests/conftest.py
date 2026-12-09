@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from pathlib import Path
 
 import pytest
@@ -22,3 +22,20 @@ def results() -> Path:
     path = Path(os.environ.get("TEST_RESULTS_DIR", "test-results"))
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item, call: pytest.CallInfo[None]
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """A failed lab test carries the lab's state with it: CI keeps no container to look into."""
+    report = yield
+    running = getattr(item, "funcargs", {}).get("lab") or getattr(item, "funcargs", {}).get(
+        "attached"
+    )
+    if report.failed and isinstance(running, Lab):
+        try:
+            report.sections.append(("lab state", running.diagnose()))
+        except Exception as e:  # noqa: BLE001 - diagnostics must never mask the failure
+            report.sections.append(("lab state", f"unavailable: {e}"))
+    return report
