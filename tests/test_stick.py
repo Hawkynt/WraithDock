@@ -752,3 +752,42 @@ def test_the_plan_makes_the_chosen_session_the_default() -> None:
     user = files["var/lib/AccountsService/users/dev"]
     assert "Session=tilewin" in user
     assert "Session=/usr/share/wayland-sessions/tilewin.desktop" in files["var/lib/sddm/state.conf"]
+
+
+# -- secret scan of release packages and the ESP (IMG-22, REL AC-5) ------------------------------
+
+
+# The samples are put together at run time: the sdist carries this file, and the release scan
+# must not find them in it.
+BEGIN = "-----BEGIN "
+
+
+def test_the_secret_scan_finds_keys_hashes_ids_and_tokens(tmp_path: Path) -> None:
+    from wraithdock.stick import scan
+
+    clean = tmp_path / "clean"
+    (clean / "EFI/BOOT").mkdir(parents=True)
+    (clean / "EFI/BOOT/BOOTX64.EFI").write_bytes(b"MZ\0\0" + bytes(64))
+    (clean / "loader.conf").write_text("timeout 3\n# the $6$ prefix marks SHA-512 crypt\n")
+    (clean / "machine-id").write_text("uninitialized\n")
+    assert scan.scan([clean]) == []
+    dirty = tmp_path / "dirty"
+    dirty.mkdir()
+    (dirty / "id").write_text(BEGIN + "OPENSSH PRIVATE KEY-----\nb3Blbg==\n")
+    hashed = "$".join(("", "y", "j9T", "abcdefghijklmnop", "ABCDEFGHIJKLMNOPQRSTUVWXYZ01234"))
+    (dirty / "shadow").write_text(f"dev:{hashed}:1::\n")
+    (dirty / "machine-id").write_text("0123456789abcdef0123456789abcdef\n")
+    (dirty / "ssh_host_ed25519_key").write_text("x")
+    (dirty / "env").write_text("TOKEN=" + "_".join(("ghp", "a" * 36)) + "\n")
+    rules = sorted(f.rule for f in scan.scan([dirty]))
+    assert rules == ["crypt-hash", "github-token", "host-key-file", "machine-id", "private-key"]
+
+
+def test_the_scan_cli_fails_on_a_finding(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "k").write_text(BEGIN + "RSA PRIVATE KEY-----\n")
+    assert cli.main(["scan", str(tmp_path)]) == 1
+    assert "private-key" in capsys.readouterr().out
+    (tmp_path / "k").unlink()
+    assert cli.main(["scan", str(tmp_path)]) == 0

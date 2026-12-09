@@ -88,6 +88,15 @@ def test_no_plaintext_identity_on_the_image(stick: Builder) -> None:
     assert hits.strip() == "0"
 
 
+def test_the_esp_carries_no_secret(stick: Builder) -> None:
+    """IMG-22, PRD-09 AC-5: the only unencrypted filesystem holds no key, hash, ID or token."""
+    out = stick.sh(
+        "mkdir -p /mnt/esp && mount -o ro,loop,offset=1048576 /work/stick.img /mnt/esp && "
+        "{ wraithdock-stick scan /mnt/esp; echo rc=$?; ls /mnt/esp/EFI; umount /mnt/esp; }"
+    )
+    assert "rc=0" in out and "BOOT" in out, out
+
+
 def test_a_copied_stick_is_told_apart_and_can_become_a_node_of_its_own(stick: Builder) -> None:
     """AC-4 / IMG-21: a byte copy on another device blocks enrollment until it is re-initialised,
     which gives it an identity of its own."""

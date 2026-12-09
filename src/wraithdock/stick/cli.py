@@ -91,6 +91,8 @@ def parser() -> argparse.ArgumentParser:
     bs.add_argument("spec")
     bs.add_argument("root", type=Path)
     bs.add_argument("pacman_conf", type=Path)
+    sc = sub.add_parser("scan", help="secret scan of packages or an ESP (IMG-22)")
+    sc.add_argument("paths", type=Path, nargs="+")
     lo = sub.add_parser("localhost-only", help=argparse.SUPPRESS)
     lo.add_argument("root", type=Path)
     cd = sub.add_parser("check-dkms", help=argparse.SUPPRESS)
@@ -294,6 +296,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         ).stdout
         if failed := sources.dkms_failures(status, sources.kernels(args.root)):
             raise SystemExit(f"DKMS modules not built for every kernel: {', '.join(failed)}")
+    elif args.command == "scan":
+        from wraithdock.stick import scan
+
+        findings = scan.scan(args.paths)
+        for f in findings:
+            print(f"{f.rule}: {f.path}")
+        return 1 if findings else 0
     elif args.command == "localhost-only":
         from wraithdock.stick import servers
 
