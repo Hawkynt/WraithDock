@@ -82,6 +82,12 @@ def parser() -> argparse.ArgumentParser:
     for name in ("repo", "pattern", "name", "root"):
         a.add_argument(name)
     a.add_argument("source", nargs="?", default="")
+    bs = sub.add_parser("build-source", help=argparse.SUPPRESS)
+    bs.add_argument("spec")
+    bs.add_argument("root", type=Path)
+    bs.add_argument("pacman_conf", type=Path)
+    cd = sub.add_parser("check-dkms", help=argparse.SUPPRESS)
+    cd.add_argument("root", type=Path)
     s = sub.add_parser("install-self", help=argparse.SUPPRESS)
     s.add_argument("root", type=Path)
     m = sub.add_parser("manifest", help=argparse.SUPPRESS)
@@ -258,6 +264,23 @@ def main(argv: Sequence[str] | None = None) -> int:
                 assets.install(args.repo, args.pattern, args.name, Path(args.root), args.source)
             )
         )
+    elif args.command == "build-source":
+        from wraithdock.stick import sources
+
+        record = sources.build(sources.parse(args.spec), args.root, sources.CACHE, args.pacman_conf)
+        print(f"{args.spec}: {record['commit']} {', '.join(record['packages'])}")
+    elif args.command == "check-dkms":
+        from wraithdock.stick import sources
+
+        probe = "command -v dkms >/dev/null && dkms status"
+        status = subprocess.run(
+            [*build.CHROOT[:-1], str(args.root), "sh", "-c", probe],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout
+        if failed := sources.dkms_failures(status, sources.kernels(args.root)):
+            raise SystemExit(f"DKMS modules not built for every kernel: {', '.join(failed)}")
     elif args.command == "install-self":
         install_self(args.root)
     elif args.command == "manifest":

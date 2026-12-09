@@ -15,11 +15,12 @@ import secrets as random
 import subprocess
 import sys
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from wraithdock.stick import sources
 from wraithdock.stick.model import StickConfig
 from wraithdock.stick.secrets import Secrets
 from wraithdock.stick.workloads import Selection
@@ -374,7 +375,7 @@ def plan(
         Step("mount the ESP", ("mount", "--mkdir", "-o", "umask=0077", esp, f"{MNT}/boot")),
     ]
     packages = [*selection.packages, t.kernel, f"{t.kernel}-headers"]
-    packages += ["base-devel", "git"] if selection.aur else []
+    packages += ["dkms"] if any("dkms" in spec for spec in selection.aur) else []
     packages += ["mkinitcpio-systemd-tool", "dropbear"] if config.remote_unlock else []
     steps += [
         Step(
@@ -517,8 +518,7 @@ def plan(
                 (*chroot, "systemctl", "disable", *selection.services_disabled),
             )
         )
-    for name in selection.aur:
-        steps += aur_steps(name)
+    steps += source_steps(list(selection.aur))
     for asset in selection.assets:
         steps.append(
             Step(
@@ -568,43 +568,23 @@ def plan(
     return steps
 
 
-def aur_steps(name: str) -> list[Step]:
-    """AUR packages are built at creation inside the new root, never at first boot (PROF-16)."""
-    chroot = CHROOT
-    build = f"/var/cache/wd-aur/{name}"
-    script = (
-        f"set -e; cd {build}; . ./PKGBUILD; "
-        'pacman -S --needed --noconfirm --asdeps "${depends[@]}" "${makedepends[@]}"; '
-        "runuser -u wd-build -- makepkg --noconfirm --skippgpcheck; "
-        "pacman -U --noconfirm ./*.pkg.tar.zst"
-    )
+def source_steps(specs: Iterable[str]) -> list[Step]:
+    """AUR, Git and PKGBUILD components: built on the builder in a clean chroot, installed
+    prebuilt, never at first boot; a DKMS module must build for every kernel (PROF-16, 24)."""
+    if not specs:
+        return []
+    conf = f"{MNT}/../wd-pacman.conf"
+    steps = [
+        Step(f"build {spec} from source", (*SELF, "build-source", spec, MNT, conf))
+        for spec in specs
+    ]
     return [
+        *steps,
         Step(
-            f"AUR {name}: build user",
-            (
-                *chroot,
-                "sh",
-                "-c",
-                "id wd-build >/dev/null 2>&1 || useradd -r -m -d /var/cache/wd-aur wd-build",
-            ),
+            "install the packages built from source",
+            (*CHROOT, "sh", "-c", f"pacman -U --noconfirm --needed /{sources.BUILT}/*.pkg.tar.*"),
         ),
-        Step(
-            f"AUR {name}: fetch",
-            (
-                *chroot,
-                "runuser",
-                "-u",
-                "wd-build",
-                "--",
-                "git",
-                "clone",
-                "--depth",
-                "1",
-                f"https://aur.archlinux.org/{name}.git",
-                build,
-            ),
-        ),
-        Step(f"AUR {name}: build and install", (*chroot, "bash", "-c", script)),
+        Step("DKMS modules built for every kernel", (*SELF, "check-dkms", MNT)),
     ]
 
 

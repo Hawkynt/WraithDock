@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from importlib.resources import files
 from typing import Any
 
+from wraithdock.stick import sources
 from wraithdock.stick.model import StickConfig
 
 HEADROOM = 1.2  # IMG-29: refuse sticks smaller than estimate + 20 %
@@ -95,8 +96,9 @@ def resolve(config: StickConfig, workloads: Mapping[str, Workload]) -> Selection
     for p in config.remove_packages:
         packages.pop(p, None)
         aur.pop(p, None)
-    for p in config.add_packages:
-        target = aur if p in {q for w in chosen for q in w.aur_optional} else packages
+    built = {q for w in chosen for q in w.aur_optional}
+    for p in config.add_packages:  # aur:, git+ and /dir additions are built (PROF-24)
+        target = aur if p in built or sources.is_source(p) else packages
         target.setdefault(p, []).append("added" if p not in offered else "optional")
     return Selection(
         packages={p: tuple(ws) for p, ws in sorted(packages.items())},

@@ -1,0 +1,187 @@
+"""Components built from source at creation (PRD-08 PROF-16, PROF-24).
+
+A component that Arch does not package comes from the AUR (`zfs-dkms`, `aur:tilewin`), a Git
+repository with a PKGBUILD (`git+https://…`) or a local PKGBUILD directory (`/path/to/dir`). The
+stick tool builds it on the builder with devtools' `makechrootpkg` in a clean chroot
+(`<cache>/chroot`, made by `mkarchroot` from the stick's own pacman configuration). Packages are
+cached per source commit, so the next stick from the same commit skips the build. The packages
+are then copied into the new root for `pacman -U`, and the source URL, commit, package checksums
+and build log are recorded with the creation record. A build that fails or produces nothing fails
+its step, and with it the creation. A DKMS module that did not build for every installed kernel
+does the same (`dkms_failures`).
+
+Sourcing: rung 0. makechrootpkg, mkarchroot, git and dkms do the work; this module only
+orders them and keeps the record.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+CACHE = Path("/var/cache/wraithdock/build")
+BUILT = "var/cache/wd-built"  # inside the new root: the packages for `pacman -U`
+RECORD = "var/lib/wraithdock/built.json"
+LOGS = "var/lib/wraithdock/build-logs"
+NAME = re.compile(r"^[A-Za-z0-9@_+][A-Za-z0-9@._+-]{0,127}$")
+HTTPS = re.compile(r"^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~%/+-]+$")
+
+Run = Callable[..., str]
+
+
+class BuildError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class Source:
+    name: str
+    kind: str  # aur | git | dir
+    location: str  # clone URL, or the PKGBUILD directory on the builder
+
+
+def _name(name: str) -> str:
+    if not NAME.match(name) or ".." in name:
+        raise ValueError(f"not a package name: {name!r}")
+    return name
+
+
+def parse(spec: str) -> Source:
+    """`name` or `aur:name` (AUR), `git+https://…` (a repository with a PKGBUILD), `/abs/dir`."""
+    if spec.startswith("git+"):
+        url = spec.removeprefix("git+")
+        if not HTTPS.match(url):
+            raise ValueError(f"only https:// Git URLs are built: {spec!r}")
+        return Source(_name(url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")), "git", url)
+    if spec.startswith("/"):
+        path = spec.rstrip("/")
+        return Source(_name(path.rsplit("/", 1)[-1]), "dir", path)
+    name = _name(spec.removeprefix("aur:"))
+    return Source(name, "aur", f"https://aur.archlinux.org/{name}.git")
+
+
+def is_source(spec: str) -> bool:
+    return spec.startswith(("aur:", "git+", "/"))
+
+
+def split(additions: Iterable[str]) -> tuple[list[str], list[Source]]:
+    """The profile's additions: repository packages, and what has to be built (PROF-24)."""
+    repo, built = [], []
+    for spec in additions:
+        if is_source(spec):
+            built.append(parse(spec))
+        else:
+            repo.append(spec)
+    return repo, built
+
+
+def build_user() -> str:
+    """makechrootpkg refuses to build as root: the user who ran sudo, else nobody."""
+    user = os.environ.get("SUDO_USER", "")
+    return user if user and user != "root" else "nobody"
+
+
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def run(argv: list[str], env: dict[str, str] | None = None, cwd: Path | None = None,
+        log: Path | None = None) -> str:  # fmt: skip
+    """Runs one tool; with `log` its output goes there and a failure names the log."""
+    if log is None:
+        return subprocess.run(argv, env=env, cwd=cwd, capture_output=True, text=True,
+                              check=True).stdout  # fmt: skip
+    with log.open("a") as out:
+        done = subprocess.run(argv, env=env, cwd=cwd, stdout=out, stderr=subprocess.STDOUT,
+                              check=False)  # fmt: skip
+    if done.returncode:
+        raise BuildError(f"{argv[0]} failed ({done.returncode}); log: {log}")
+    return ""
+
+
+def _checkout(source: Source, src: Path, run: Run) -> str:
+    """The sources in `src`; returns the commit (Git) or a digest of the directory (PKGBUILD)."""
+    if source.kind == "dir":
+        shutil.rmtree(src, ignore_errors=True)
+        shutil.copytree(source.location, src, symlinks=True)
+        files = sorted(p for p in src.rglob("*") if p.is_file())
+        return digest(b"".join(p.name.encode() + p.read_bytes() for p in files))[:40]
+    git = ["git", "-c", "safe.directory=*"]
+    if (src / ".git").exists():
+        run([*git, "-C", str(src), "pull", "--ff-only", "--quiet"])
+    else:
+        src.parent.mkdir(parents=True, exist_ok=True)
+        run([*git, "clone", "--quiet", "--", source.location, str(src)])
+    return run([*git, "-C", str(src), "rev-parse", "HEAD"]).strip()
+
+
+def build(source: Source, root: Path, cache: Path, pacman_conf: Path, run: Run = run,
+          user: str = "") -> dict[str, Any]:  # fmt: skip
+    """Builds (or takes from the cache) one component and stages it in `root`."""
+    user = user or build_user()
+    src = cache / "src" / source.name
+    commit = _checkout(source, src, run)
+    pkgdest = cache / "pkgs" / source.name / commit
+    log = root / LOGS / f"{source.name}.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.touch()
+    if not list(pkgdest.glob("*.pkg.tar.*")):
+        chroot = cache / "chroot"
+        if (chroot / "root").exists():  # clean and current: the same snapshot as the stick
+            run(["arch-nspawn", "-C", str(pacman_conf), str(chroot / "root"),
+                 "pacman", "-Syu", "--noconfirm"], log=log)  # fmt: skip
+        else:
+            chroot.mkdir(parents=True, exist_ok=True)
+            run(["mkarchroot", "-C", str(pacman_conf), str(chroot / "root"), "base-devel"],
+                log=log)  # fmt: skip
+        pkgdest.mkdir(parents=True, exist_ok=True)
+        run(["chown", "-R", f"{user}:", str(src), str(pkgdest)])
+        env = {**os.environ, "PKGDEST": str(pkgdest), "LOGDEST": str(pkgdest)}
+        run(["makechrootpkg", "-c", "-r", str(chroot), "-U", user, "--", "--noconfirm"],
+            env=env, cwd=src, log=log)  # fmt: skip
+    packages = sorted(p for p in pkgdest.glob("*.pkg.tar.*") if not p.name.endswith(".sig"))
+    if not packages:
+        raise BuildError(f"{source.name}: the build produced no package; log: {log}")
+    staged = root / BUILT
+    staged.mkdir(parents=True, exist_ok=True)
+    record: dict[str, Any] = {"kind": source.kind, "source": source.location, "commit": commit,
+                              "packages": {}}  # fmt: skip
+    for package in packages:
+        shutil.copy2(package, staged / package.name)
+        record["packages"][package.name] = digest(package.read_bytes())
+    file = root / RECORD
+    built = json.loads(file.read_text()) if file.exists() else {}
+    built[source.name] = record
+    file.write_text(json.dumps(built, indent=2, sort_keys=True) + "\n")
+    return record
+
+
+def dkms_failures(status: str, kernels: Iterable[str]) -> list[str]:
+    """`dkms status` output: the modules not installed for every kernel on the stick."""
+    wanted = set(kernels)
+    installed: dict[str, set[str]] = {}
+    for line in status.splitlines():
+        head, _, state = line.rpartition(": ")
+        if not head:
+            continue
+        parts = [p.strip() for p in head.split(",")]
+        ok = installed.setdefault(parts[0], set())
+        if len(parts) >= 2 and state.strip().startswith("installed"):
+            ok.add(parts[1])
+    return sorted(m for m, ok in installed.items() if not wanted <= ok)
+
+
+def kernels(root: Path) -> list[str]:
+    """The kernels installed in `root`: module directories that belong to a package."""
+    base = root / "usr/lib/modules"
+    return (
+        sorted(d.name for d in base.iterdir() if (d / "pkgbase").exists()) if base.exists() else []
+    )

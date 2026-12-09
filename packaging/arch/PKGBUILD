@@ -70,6 +70,7 @@ package_wraithdock-client() {
 package_wraithdock-stick() {
   pkgdesc="WraithDock stick builder: wizard, workload manifests, image assembly"
   depends=(python "python-wraithdock=$pkgver" arch-install-scripts cryptsetup btrfs-progs dosfstools openssh
+           devtools sudo git
            util-linux gnupg psmisc)
   optdepends=('qemu-base: try a stick image in a VM' 'edk2-ovmf: UEFI firmware for that VM')
   _tree

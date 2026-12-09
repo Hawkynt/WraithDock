@@ -8,7 +8,7 @@ RUN echo "Server=https://archive.archlinux.org/repos/${ARCHIVE_DATE}/\$repo/os/\
       > /etc/pacman.d/mirrorlist \
  && sed -i '/^\[options\]/a DisableDownloadTimeout' /etc/pacman.conf \
  && pacman -Syyuu --noconfirm --needed arch-install-scripts psmisc gnupg dosfstools btrfs-progs cryptsetup \
-      e2fsprogs util-linux openssh python python-pip git qemu-base edk2-ovmf \
+      e2fsprogs util-linux openssh devtools sudo python python-pip git qemu-base edk2-ovmf \
  && pacman -Scc --noconfirm
 COPY . /src
 RUN pip install --break-system-packages --no-deps /src
