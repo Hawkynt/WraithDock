@@ -62,10 +62,12 @@ src = ["src", "tests"]
 select = ["E", "F", "W", "I", "UP", "B", "S", "SIM"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+# Tests and the harness run fixed argv lists of their own: S603/S607 would flag every one.
+"tests/**" = ["S101", "S603", "S607"]
 
 [tool.mypy]
 strict = true
 python_version = "3.12"
 files = ["src", "tests"]
-mypy_path = "src"
+mypy_path = ["src", "tests"]
+explicit_package_bases = true

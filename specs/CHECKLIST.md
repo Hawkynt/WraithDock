@@ -26,7 +26,7 @@ Each step has a GitHub issue (linked after its number) and is one or a few PRs t
 
 - [ ] **1.1** [#11](https://github.com/Hawkynt/WraithDock/issues/11) Build `tests/harness/` VM/container scaffolding: two Arch guests on an isolated network, mDNS working. [TEST-01, SPK-01]
 - [ ] **1.2** [#12](https://github.com/Hawkynt/WraithDock/issues/12) Add the link-fault injector (down/up, loss, latency, IP change). [TEST-02]
-- [ ] **1.3** [#13](https://github.com/Hawkynt/WraithDock/issues/13) Write the fixture apps: GUI counter/editor with state query and input log, and a TUI pattern printer. [TEST-03, SPK-04]
+- [x] **1.3** [#13](https://github.com/Hawkynt/WraithDock/issues/13) Write the fixture apps: GUI counter/editor with state query and input log, and a TUI pattern printer. [TEST-03, SPK-04]
 - [ ] **1.4** [#14](https://github.com/Hawkynt/WraithDock/issues/14) Node guest: Xpra and tmux as lingering user units with no-exit options. Confirm that SSH logout keeps them alive. [SPK-02, SPK-03]
 - [ ] **1.5** [#15](https://github.com/Hawkynt/WraithDock/issues/15) Script the scenarios (link drop, client kill, client reboot, 30 min gap) and the measurements. [SPK-05, SPK-06]
 - [ ] **1.6** [#16](https://github.com/Hawkynt/WraithDock/issues/16) Pin the Xpra version. Read and document the client window lifecycle on transport loss. [SPK-07]
