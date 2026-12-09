@@ -1,0 +1,10 @@
+schema = 1
+name = "Desktop session"
+description = "A local session for PCs with a screen; pick the desktops on the packages tab."
+packages = ["sddm"]
+optional = ["plasma-meta", "gnome", "xfce4", "xfce4-goodies"]
+aur = []
+aur_optional = ["tilewin", "tilewin-panel"]
+services = []
+services_disabled = []
+requires = []

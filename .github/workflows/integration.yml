@@ -2,7 +2,7 @@ name: Integration
 
 # The container lab (tests/harness): an Arch node and client booting systemd, Xpra and tmux under
 # Docker, then the M0 transport scenarios (PRD-01 AC-4); the 30-minute gap runs beside the rest.
-# `os_integration` runs here and only here, `performance` advisory. ci.yml calls this as part of the
+# `os_integration` and `end_to_end` (a stick built and booted in QEMU) run here and only here, `performance` advisory. ci.yml calls this as part of the
 # train's full battery once FULL_GATE is `true`; until then the daily run is where it executes.
 on:
   workflow_call: {}
@@ -29,6 +29,9 @@ jobs:
             select: not long_gap
           - part: long-gap
             select: long_gap
+          - part: stick
+            marker: end_to_end
+            select: ""
     env:
       TEST_TIER: full
       TEST_RESULTS_DIR: test-results
@@ -39,8 +42,9 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -e ".[test]"
       - run: mkdir -p test-results
-      - run: python -m pytest -m os_integration -k "$SELECT" --junitxml="test-results/$PART.xml"
+      - run: python -m pytest -m "$MARKER" -k "$SELECT" --junitxml="test-results/$PART.xml"
         env:
+          MARKER: ${{ matrix.marker || 'os_integration' }}
           SELECT: ${{ matrix.select }}
           PART: ${{ matrix.part }}
       - name: performance (advisory)

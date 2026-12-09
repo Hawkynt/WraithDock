@@ -1,0 +1,10 @@
+schema = 1
+name = "Java / Kotlin"
+description = "JDK (LTS), Gradle, Maven, Kotlin."
+packages = ["jdk21-openjdk", "gradle", "maven", "kotlin"]
+optional = ["jdk17-openjdk"]
+aur = []
+aur_optional = []
+services = []
+services_disabled = []
+requires = []

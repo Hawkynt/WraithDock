@@ -8,8 +8,8 @@ name: CI
 # first gate. See CONTRIBUTING.md, "The merge train".
 #
 # Integration tiers that need real OpenSSH/Avahi/tmux/Xpra or QEMU are jobs of their own here
-# (specs/PRD-10-test-infrastructure.md): `os_integration` runs in `integration`, which also runs
-# `performance` advisory, so the shared job excludes both; see the `integration` job for when it runs. Linux only: WraithDock targets Arch Linux.
+# (specs/PRD-10-test-infrastructure.md): `os_integration` and `end_to_end` run in `integration`, which also runs
+# `performance` advisory, so the shared job excludes them; see the `integration` job for when it runs. Linux only: WraithDock targets Arch Linux.
 on:
   workflow_call: {}
   workflow_dispatch: {}
@@ -26,7 +26,7 @@ jobs:
     uses: Hawkynt/RepositoryTemplate/.github/workflows/polyglot-ci.yml@v1
     with:
       tier: full
-      projects: '[{"language":"python","path":".","lint":"python -m ruff check . && python -m ruff format --check . && python -m mypy","test":"python -m pytest -m \"not (os_integration or performance)\" --junitxml=\"$TEST_RESULTS_DIR/pytest-full.xml\""}]'
+      projects: '[{"language":"python","path":".","lint":"python -m ruff check . && python -m ruff format --check . && python -m mypy","test":"python -m pytest -m \"not (os_integration or end_to_end or performance)\" --junitxml=\"$TEST_RESULTS_DIR/pytest-full.xml\""}]'
       # Switch on together with the pull request that makes the README follow the house convention,
       # and add `repo-readme-gui: true` once the generated screenshots exist (specs/CHECKLIST.md 8.8).
       repo-readme: false

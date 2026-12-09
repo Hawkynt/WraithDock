@@ -1,0 +1,22 @@
+schema = 1
+name = "Filesystems"
+description = "Every common filesystem's tools, plus CompressionWorkbench for archive, image and filesystem formats."
+packages = ["btrfs-progs", "e2fsprogs", "xfsprogs", "dosfstools", "exfatprogs", "ntfs-3g", "f2fs-tools", "squashfs-tools", "udftools", "mtools", "cryptsetup", "lvm2", "mdadm"]
+optional = ["bcachefs-tools", "nilfs-utils", "jfsutils"]
+aur = []
+aur_optional = ["zfs-dkms", "hfsprogs", "apfs-fuse-git"]
+services = []
+services_disabled = []
+requires = []
+
+[[assets]]
+name = "cwb"
+repo = "Hawkynt/CompressionWorkbench"
+pattern = "CompressionWorkbench-CLI-linux-x64-*.zip"
+source = "https://github.com/Hawkynt/CompressionWorkbench.git"
+
+[[assets]]
+name = "cwb-ui"
+repo = "Hawkynt/CompressionWorkbench"
+pattern = "CompressionWorkbench-UI-linux-x64-*.zip"
+source = "https://github.com/Hawkynt/CompressionWorkbench.git"

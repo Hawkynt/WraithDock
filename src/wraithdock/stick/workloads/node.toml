@@ -1,0 +1,10 @@
+schema = 1
+name = "Node.js / TypeScript"
+description = "Node LTS with npm, pnpm and TypeScript."
+packages = ["nodejs-lts-jod", "npm", "pnpm", "typescript"]
+optional = ["yarn", "deno", "bun"]
+aur = []
+aur_optional = []
+services = []
+services_disabled = []
+requires = []

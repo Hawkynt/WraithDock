@@ -1,0 +1,11 @@
+schema = 1
+name = "Virtual machines"
+description = "QEMU/KVM with libvirt and OVMF."
+packages = ["qemu-full", "libvirt", "edk2-ovmf", "virt-manager", "dnsmasq"]
+optional = ["virtualbox", "virtualbox-host-dkms"]
+aur = []
+aur_optional = ["vmware-workstation", "vagrant"]
+services = []
+services_disabled = ["libvirtd"]
+requires = ["kvm"]
+licence = "VMware Workstation is proprietary; its licence is accepted in the wizard"

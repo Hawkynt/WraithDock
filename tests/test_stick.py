@@ -1,0 +1,303 @@
+"""The stick builder's model, catalog, safety layer, secrets and plan (PRD-02, PRD-08)."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import tarfile
+import zipfile
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from wraithdock.stick import assets, build, cli, devices, model, secrets, workloads
+
+DEV = model.StickConfig(hostname="wd-forge", users=(model.User("dev"),))
+
+
+# -- model (IMG-23, 24, 42; AC-7) ----------------------------------------------------------------
+
+
+def test_default_profile_is_valid_and_round_trips(tmp_path: Path) -> None:
+    config = model.with_preset(
+        replace(DEV, users=(model.User("dev", ("docker",), ("ssh-ed25519 AAAA k",)),)),
+        "memory-hungry",
+    )
+    assert model.validate(config) == []
+    path = tmp_path / "p.wdstick.toml"
+    model.save(config, path)
+    assert model.load(path) == config
+
+
+@pytest.mark.parametrize(
+    ("change", "field"),
+    [
+        ({"hostname": "-bad"}, "hostname"),
+        ({"users": ()}, "users"),
+        ({"users": (model.User("root"),)}, "users"),
+        ({"workloads": ("rust",)}, "workloads"),
+        ({"tuning": model.Tuning(swap="zram+swapfile")}, "tuning.swapfile_gib"),
+        ({"tuning": model.Tuning(scheduler="scx_lavd", kernel="linux-lts")}, "tuning.scheduler"),
+        ({"add_packages": ("htop",), "remove_packages": ("htop",)}, "packages"),
+    ],
+)
+def test_conflicts_are_explained_not_fixed(change: dict[str, object], field: str) -> None:
+    assert field in [p.field for p in model.validate(replace(DEV, **change))]  # type: ignore[arg-type]
+
+
+def test_tmpfs_without_swap_on_small_ram_is_refused() -> None:
+    small = replace(DEV, tuning=model.Tuning(swap="none"))
+    assert "tuning.tmp" in [p.field for p in model.validate(small, ram_gib=2)]
+    assert model.validate(small, ram_gib=16) == []
+
+
+def test_profiles_never_hold_secrets_and_reject_unknown_keys() -> None:
+    text = model.dumps(DEV)
+    assert "password" not in text and "passphrase" not in text
+    with pytest.raises(ValueError, match="unknown profile keys: password"):
+        model.loads('password = "hunter2"\n' + text)
+    with pytest.raises(ValueError, match="unknown users keys: password"):
+        model.loads(text + 'password = "hunter2"\n')
+    with pytest.raises(ValueError, match="schema"):
+        model.loads(text.replace("schema = 1", "schema = 9"))
+
+
+# -- workloads (PROF-01..04, 13, 23..26) ---------------------------------------------------------
+
+
+def test_catalog_loads_every_workload() -> None:
+    catalog = workloads.catalog()
+    assert {"core", "remote-gui", "rust", "dos-basic", "filesystems", "image"} <= set(catalog)
+    assert [a.name for a in catalog["filesystems"].assets] == ["cwb", "cwb-ui"]
+    assert catalog["dos-basic"].assets[0].repo == "Hawkynt/PB-Compiler"
+    assert catalog["image"].assets[0].name == "pngcrushcs"
+    assert "nginx" in catalog["web"].services_disabled
+
+
+def test_resolution_keeps_provenance_and_applies_changes() -> None:
+    config = replace(
+        DEV,
+        workloads=("core", "remote-gui", "rust", "dos-basic"),
+        add_packages=("htop", "qb64"),
+        remove_packages=("sccache",),
+    )
+    sel = workloads.resolve(config, workloads.catalog())
+    assert sel.packages["openssh"] == ("core",)
+    assert sel.packages["htop"] == ("optional",)
+    assert "sccache" not in sel.packages
+    assert set(sel.aur) == {"dosbox-x", "qb64"}
+    with pytest.raises(ValueError, match="required by core"):
+        workloads.resolve(replace(DEV, remove_packages=("openssh",)), workloads.catalog())
+    with pytest.raises(ValueError, match="unknown workloads"):
+        workloads.resolve(replace(DEV, workloads=("core", "nope")), workloads.catalog())
+
+
+def test_unknown_packages_fail_and_sizes_add_up() -> None:
+    def fake(argv: list[str]) -> str:
+        return {
+            "-Slq": "a\nb\n",
+            "-Sgq": "grp\n",
+            "-Sp": "a\nb\n",
+            "-Si": "Name : a\nInstalled Size  : 1,5 GiB\nName : b\nInstalled Size : 512.00 KiB\n",
+        }[argv[0]]
+
+    assert workloads.missing(["a", "grp", "zz"], fake) == ["zz"]
+    assert workloads.installed_mib(["a", "b"], fake) == pytest.approx(1536.5)
+    assert workloads.required_bytes(0) == int(2048 * 1.2 * 2**20)
+
+
+# -- devices (IMG-11..13, AC-5) ------------------------------------------------------------------
+
+
+def disk(name: str, **kw: object) -> dict[str, object]:
+    base: dict[str, object] = {
+        "name": name,
+        "path": f"/dev/{name}",
+        "size": 32 * 10**9,
+        "type": "disk",
+        "rm": True,
+        "hotplug": True,
+        "tran": "usb",
+        "model": "Stick",
+        "serial": f"S-{name}",
+        "mountpoints": [None],
+        "fstype": None,
+    }
+    return base | kw
+
+
+def listing(*disks: dict[str, object]) -> str:
+    return json.dumps({"blockdevices": list(disks)})
+
+
+def test_device_refusals() -> None:
+    root = disk(
+        "nvme0n1",
+        rm=False,
+        hotplug=False,
+        tran="nvme",
+        children=[{"name": "p2", "type": "part", "mountpoints": ["/"]}],
+    )
+    found = {
+        d.path: d
+        for d in devices.parse(
+            listing(
+                disk("sdb"),
+                root,
+                disk("sdc", children=[{"name": "c1", "type": "part", "mountpoints": ["/media/x"]}]),
+                disk("sdd", rm=False, hotplug=False, tran="sata"),
+                disk("sde", serial=None),
+                disk("sdf", children=[{"name": "f1", "type": "part", "fstype": "LVM2_member"}]),
+            )
+        )
+    }
+    assert found["/dev/sdb"].refusals == ()
+    assert "the running system boots from it" in found["/dev/nvme0n1"].refusals
+    assert found["/dev/sdc"].refusals == ("mounted at /media/x",)
+    assert found["/dev/sdd"].refusals == ("not removable (use --allow-fixed to override)",)
+    assert "reports no serial" in found["/dev/sde"].refusals[0]
+    assert found["/dev/sdf"].refusals == ("part of a RAID or LVM set",)
+    assert (
+        devices.parse(listing(disk("sdd", rm=False, hotplug=False)), allow_fixed=True)[0].refusals
+        == ()
+    )
+
+
+def test_serial_is_checked_again_before_wiping() -> None:
+    chosen = devices.find("/dev/sdb", listing=listing(disk("sdb")))
+    devices.recheck(chosen, listing=listing(disk("sdb")))
+    with pytest.raises(RuntimeError, match="changed: serial"):
+        devices.recheck(chosen, listing=listing(disk("sdb", serial="OTHER")))
+    with pytest.raises(RuntimeError, match="mounted"):
+        mounted = disk("sdb", children=[{"name": "b1", "type": "part", "mountpoints": ["/m"]}])
+        devices.recheck(chosen, listing=listing(mounted))
+
+
+# -- secrets (IMG-14, 25) ------------------------------------------------------------------------
+
+
+def test_secrets_hide_wipe_and_judge() -> None:
+    s = secrets.Secret("correct horse")
+    assert "correct" not in repr(s) and "correct" not in str(s)
+    s.wipe()
+    assert s.reveal() == b""
+    assert not secrets.strength(secrets.Secret("short"))[0]
+    assert secrets.strength(secrets.Secret("Tr0ub4dor&3xyz"))[0]
+    assert secrets.strength(secrets.diceware(5))[0]
+    assert len(secrets.words()) == 7776
+
+
+def test_secret_from_fd_strips_the_newline() -> None:
+    r, w = os.pipe()
+    os.write(w, b"hunter2-hunter2\n")
+    os.close(w)
+    assert secrets.from_fd(r).reveal() == b"hunter2-hunter2"
+
+
+# -- plan (IMG-01..10, 13, 18, 33, 36..41) -------------------------------------------------------
+
+
+def make_plan(config: model.StickConfig = DEV) -> tuple[list[build.Step], build.Ids]:
+    ids = build.Ids()
+    target = build.Target("x.img", 16 * 2**30, image=True)
+    return build.plan(config, workloads.resolve(config, workloads.catalog()), target, ids), ids
+
+
+def test_plan_encrypts_by_uuid_and_feeds_secrets_on_stdin() -> None:
+    steps, ids = make_plan()
+    luks = next(s for s in steps if "luksFormat" in s.argv)
+    assert {"--type", "luks2", "--pbkdf", "argon2id", ids.luks} <= set(luks.argv)
+    assert luks.stdin == "passphrase"
+    assert all("passphrase" not in " ".join(s.argv) for s in steps)
+    fstab = next(s for s in steps if s.file == "etc/fstab").content
+    assert f"UUID={ids.btrfs} / btrfs noatime" in fstab and "/dev/" not in fstab
+    entry = next(s for s in steps if s.file == "boot/loader/entries/wraithdock.conf").content
+    assert f"rd.luks.name={ids.luks}=wd-forge" in entry and "noresume" in entry
+    assert any(s.argv[-3:] == ("--esp-path=/boot", "--no-variables", "--graceful") for s in steps)
+    assert "autodetect" not in next(s for s in steps if s.file == "etc/mkinitcpio.conf").content
+
+
+def test_plan_renders_tuning() -> None:
+    config = model.with_preset(DEV, "memory-hungry")
+    steps, _ = make_plan(config)
+    files = {s.file: s.content for s in steps if s.file}
+    assert "min(ram * 0.5, 16384)" in files["etc/systemd/zram-generator.conf"]
+    assert any("mkswapfile" in s.argv for s in steps)
+    assert "/swap/swapfile none swap" in files["etc/fstab"]
+    steps, _ = make_plan(model.with_preset(DEV, "build-worker"))
+    files = {s.file: s.content for s in steps if s.file}
+    assert files["etc/default/scx"].startswith("SCX_SCHEDULER=scx_rusty")
+    assert "tmpfs /tmp" not in files["etc/fstab"]
+
+
+def test_dry_run_prints_the_plan(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    profile = tmp_path / "p.wdstick.toml"
+    model.save(DEV, profile)
+    assert (
+        cli.main(
+            [
+                "create",
+                "--profile",
+                str(profile),
+                "--image-file",
+                str(tmp_path / "x.img"),
+                "--dry-run",
+                "--skip-size-check",
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "luksFormat" in out and "pacstrap" in out and not (tmp_path / "x.img").exists()
+
+
+def test_plan_runner_feeds_secrets_and_captures(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    steps = [
+        build.Step("capture", ("echo", "LOOP"), capture="loop"),
+        build.Step("feed", ("sh", "-c", f"cat > {out}"), stdin="passphrase"),
+        build.Step("fill", ("sh", "-c", f"echo {{loop}} >> {out}")),
+    ]
+    build.run(steps, {"passphrase": lambda: b"pw:"}, lambda _: None)
+    assert out.read_text() == "pw:LOOP\n"
+
+
+# -- release assets (PROF-26) --------------------------------------------------------------------
+
+
+def test_asset_pick_prefers_stable_then_nightly() -> None:
+    nightly = {
+        "tag_name": "nightly-1",
+        "prerelease": True,
+        "assets": [{"name": "pbc-linux-x64.tar.gz", "browser_download_url": "n"}],
+    }
+    stable = {
+        "tag_name": "v1",
+        "prerelease": False,
+        "assets": [{"name": "pbc-linux-x64.tar.gz", "browser_download_url": "s"}],
+    }
+    assert assets.pick([nightly, stable], "pbc-linux-*.tar.gz") == (
+        "v1",
+        "pbc-linux-x64.tar.gz",
+        "s",
+    )
+    assert assets.pick([nightly], "pbc-linux-*.tar.gz")[2] == "n"  # type: ignore[index]
+    assert assets.pick([nightly], "*win*") is None
+
+
+def test_unpack_rejects_traversal_and_finds_entry(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.zip"
+    with zipfile.ZipFile(bad, "w") as z:
+        z.writestr("../evil", "x")
+    with pytest.raises(ValueError, match="unsafe"):
+        assets.unpack(bad, tmp_path / "out")
+    good = tmp_path / "good.tar.gz"
+    with tarfile.open(good, "w:gz") as t:
+        data = b"\x7fELF..."
+        info = tarfile.TarInfo("pbc/pbc")
+        info.size, info.mode = len(data), 0o755
+        t.addfile(info, io.BytesIO(data))
+    assets.unpack(good, tmp_path / "opt")
+    assert assets.entry_point(tmp_path / "opt", "pbc") == tmp_path / "opt/pbc/pbc"

@@ -29,8 +29,8 @@ def test_version(prog: str, main: Main, capsys: pytest.CaptureFixture[str]) -> N
 
 
 @pytest.mark.parametrize(("prog", "main"), ENTRY_POINTS)
-def test_no_arguments_prints_help(
-    prog: str, main: Main, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert main([]) == 0
+def test_help(prog: str, main: Main, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exited:
+        main(["--help"])
+    assert exited.value.code == 0
     assert capsys.readouterr().out.startswith(f"usage: {prog}")

@@ -1,0 +1,124 @@
+"""Stick images built and booted in a container (PRD-10 TEST-04).
+
+`Builder` runs `wraithdock-stick create --image-file` as root in a privileged Arch container,
+with secrets on file descriptors exactly as a user would pass them. `Machine` boots the image in
+QEMU with OVMF from the same container: the stick on USB, a sentinel disk beside it, the serial
+console on a pipe, where the LUKS prompt is answered and commands run after a login.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import secrets
+import subprocess
+import time
+from pathlib import Path
+
+from harness.lab import docker
+
+IMAGE = "wraithdock-builder"
+REPO = Path(__file__).resolve().parents[2]
+PASSPHRASE = "correct horse battery staple"  # noqa: S105 - the throwaway test stick's own
+PASSWORD = "dev-password-for-tests"  # noqa: S105 - test stick only
+OVMF = "/usr/share/edk2/x64/OVMF_CODE.4m.fd"
+OVMF_VARS = "/usr/share/edk2/x64/OVMF_VARS.4m.fd"
+
+
+class Builder:
+    def __init__(self, work: Path) -> None:
+        self.work = work
+        self.name = f"wd-builder-{secrets.token_hex(3)}"
+
+    def __enter__(self) -> Builder:
+        docker("build", "-q", "-t", IMAGE, "-f", str(REPO / "tests/harness/Builder.Containerfile"),
+               str(REPO))  # fmt: skip
+        kvm = ["--device", "/dev/kvm"] if Path("/dev/kvm").exists() else []
+        docker("run", "-d", "--privileged", "--name", self.name, "-v", "/dev:/dev",
+               "-v", f"{self.work}:/work", *kvm, IMAGE, "sleep", "infinity")  # fmt: skip
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        docker("rm", "-f", self.name, check=False)
+
+    def sh(self, script: str, stdin: str | None = None) -> str:
+        return docker("exec", "-i", self.name, "bash", "-c", script, stdin=stdin)
+
+    def create(self, profile: str, image: str = "stick.img", size: str = "8G") -> None:
+        (self.work / "profile.wdstick.toml").write_text(profile)
+        self.sh(
+            f"wraithdock-stick create --profile /work/profile.wdstick.toml --image-file "
+            f"/work/{image} --size {size} --serial-console --passphrase-fd 3 --password-fd dev=4 "
+            f"3< <(printf %s '{PASSPHRASE}') 4< <(printf %s '{PASSWORD}') > /work/create.log 2>&1"
+            " || { tail -50 /work/create.log; exit 1; }"
+        )
+
+
+class Machine:
+    """One boot of a stick image; `run()` executes a command on its serial console."""
+
+    def __init__(self, builder: Builder, image: str, ram_mib: int = 2048, serial: str = "STICK1"):
+        self.builder = builder
+        self.log = ""
+        vars_copy = f"/work/vars-{secrets.token_hex(2)}.fd"
+        builder.sh(f"cp {OVMF_VARS} {vars_copy}")
+        accel = "-accel kvm -cpu host" if Path("/dev/kvm").exists() else "-accel tcg"
+        argv = (
+            f"exec qemu-system-x86_64 -machine q35 {accel} -m {ram_mib} -smp 2 -nographic "
+            f"-drive if=pflash,format=raw,readonly=on,file={OVMF} "
+            f"-drive if=pflash,format=raw,file={vars_copy} "
+            f"-drive file=/work/{image},if=none,id=stick,format=raw "
+            f"-device qemu-xhci -device usb-storage,drive=stick,serial={serial},removable=on "
+            "-drive file=/work/sentinel.img,if=virtio,format=raw "
+            "-nic user,model=virtio-net-pci -serial mon:stdio"
+        )
+        self.proc = subprocess.Popen(
+            ["docker", "exec", "-i", builder.name, "bash", "-c", argv],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )  # fmt: skip
+        assert self.proc.stdout is not None
+        os.set_blocking(self.proc.stdout.fileno(), False)
+
+    def expect(self, pattern: str, timeout: float = 300) -> re.Match[str]:
+        assert self.proc.stdout is not None
+        start, seen = time.monotonic(), len(self.log)
+        while time.monotonic() - start < timeout:
+            chunk = self.proc.stdout.read()
+            if chunk:
+                self.log += chunk.decode(errors="replace")
+            if m := re.search(pattern, self.log[seen:]):
+                return m
+            if self.proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        raise TimeoutError(f"no {pattern!r} on the console; last output:\n{self.log[-3000:]}")
+
+    def send(self, text: str) -> None:
+        assert self.proc.stdin is not None
+        self.proc.stdin.write(text.encode())
+        self.proc.stdin.flush()
+
+    def unlock_and_login(self, hostname: str) -> None:
+        self.expect(rf"[Pp]assphrase for .*{re.escape(hostname)}")  # IMG-33
+        self.send(PASSPHRASE + "\n")
+        self.expect(rf"{re.escape(hostname)} login:", 600)
+        self.send("dev\n")
+        self.expect("Password:")
+        self.send(PASSWORD + "\n")
+        self.expect(r"\$ $", 60)
+
+    def run(self, command: str, timeout: float = 120) -> str:
+        marker = secrets.token_hex(4)
+        self.send(f"echo B{marker}; {command}; echo E{marker}\n")
+        m = self.expect(rf"\nB{marker}\r?\n(.*?)\r?\nE{marker}", timeout)
+        return m[1].replace("\r", "")
+
+    def poweroff(self) -> None:
+        self.send("sudo -S systemctl poweroff\n")
+        self.expect("assword", 30)
+        self.send(PASSWORD + "\n")
+        self.proc.wait(timeout=180)
+
+    def kill(self) -> None:
+        self.proc.kill()
+        self.builder.sh("pkill -f qemu-system || true")

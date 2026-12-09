@@ -1,0 +1,10 @@
+schema = 1
+name = "Editors"
+description = "Terminal and remote GUI editors."
+packages = ["neovim", "vim"]
+optional = ["emacs", "code", "helix"]
+aur = []
+aur_optional = []
+services = []
+services_disabled = []
+requires = []

@@ -1,0 +1,10 @@
+schema = 1
+name = "Containers"
+description = "Docker Engine with Compose and Buildx; data on the @docker subvolume, no TCP socket."
+packages = ["docker", "docker-compose", "docker-buildx"]
+optional = ["podman", "buildah"]
+aur = []
+aur_optional = []
+services = ["docker"]
+services_disabled = []
+requires = []

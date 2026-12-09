@@ -1,0 +1,16 @@
+schema = 1
+name = "DOS / BASIC"
+description = "PB-Compiler and DOSBox-X for DOS-era BASIC and software."
+packages = []
+optional = ["dosbox"]
+aur = ["dosbox-x"]
+aur_optional = ["dosbox-staging", "qb64"]
+services = []
+services_disabled = []
+requires = []
+
+[[assets]]
+name = "pbc"
+repo = "Hawkynt/PB-Compiler"
+pattern = "pbc-linux-x64.tar.gz"
+source = "https://github.com/Hawkynt/PB-Compiler.git"

@@ -1,0 +1,10 @@
+schema = 1
+name = "Windows apps"
+description = "Wine and Proton (umu) for Windows programs."
+packages = ["wine", "wine-mono", "wine-gecko", "winetricks"]
+optional = []
+aur = ["umu-launcher"]
+aur_optional = []
+services = []
+services_disabled = []
+requires = []

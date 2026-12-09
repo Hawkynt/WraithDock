@@ -1,0 +1,10 @@
+schema = 1
+name = "Web server"
+description = "nginx, Apache and PHP; services ship disabled and localhost-only."
+packages = ["nginx", "apache", "php", "php-fpm"]
+optional = []
+aur = []
+aur_optional = []
+services = []
+services_disabled = ["nginx", "httpd", "php-fpm"]
+requires = []

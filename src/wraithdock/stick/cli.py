@@ -1,11 +1,194 @@
-"""`wraithdock-stick`: create one encrypted node stick (specs/PRD-02-node-image.md, IMG-23)."""
+"""`wraithdock-stick`: create an encrypted node stick from a profile (PRD-02 IMG-23).
+
+    wraithdock-stick profile new --hostname wd-forge --user dev -o forge.wdstick.toml
+    wraithdock-stick create --profile forge.wdstick.toml --image-file forge.img --size 16G --dry-run
+    wraithdock-stick create --profile forge.wdstick.toml --device /dev/sdX
+
+Secrets are prompted on the TTY or read from inherited file descriptors (`--passphrase-fd 3`,
+`--password-fd dev=4`), never from arguments (IMG-14).
+"""
 
 from __future__ import annotations
 
+import argparse
+import json
+import os
+import random
+import re
+import subprocess
+import sys
 from collections.abc import Sequence
+from pathlib import Path
 
-from wraithdock.common.entry import run
+from wraithdock import __version__
+from wraithdock.stick import build, devices, model, secrets, workloads
+
+ADJECTIVES = "amber brisk calm deft eager feral gentle hidden ivory jolly keen lucid misty"
+NOUNS = "anvil badger comet delta ember forge grove harbor island kettle lantern meadow"
+
+
+def size(text: str) -> int:
+    m = re.fullmatch(r"(\d+)\s*([MGT])(?:i?B)?", text.strip(), re.I)
+    if not m:
+        raise argparse.ArgumentTypeError(f"size like 16G, not {text!r}")
+    return int(m[1]) * {"M": 2**20, "G": 2**30, "T": 2**40}[m[2].upper()]
+
+
+def suggest_hostname() -> str:
+    pick = random.SystemRandom().choice  # IMG-28 default suggestion
+    return f"wd-{pick(ADJECTIVES.split())}-{pick(NOUNS.split())}"
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="wraithdock-stick", description=__doc__.split("\n")[0])
+    p.add_argument("--version", action="version", version=f"wraithdock-stick {__version__}")
+    sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("workloads", help="list the workload catalog")
+    d = sub.add_parser("devices", help="list target sticks and why any are refused")
+    d.add_argument("--allow-fixed", action="store_true")
+    pr = sub.add_parser("profile", help="write a new profile")
+    pr.add_argument("action", choices=["new"])
+    pr.add_argument("--hostname", default="")
+    pr.add_argument("--user", default="dev")
+    pr.add_argument("--workload", action="append", default=[])
+    pr.add_argument("--preset", choices=sorted(model.PRESETS), default="balanced")
+    pr.add_argument("-o", "--output", type=Path, required=True)
+    c = sub.add_parser("create", help="create a stick or an image file")
+    c.add_argument("--profile", type=Path, required=True)
+    target = c.add_mutually_exclusive_group(required=True)
+    target.add_argument("--device")
+    target.add_argument("--image-file", type=Path)
+    c.add_argument("--size", type=size, default=size("16G"), help="image file size (16G)")
+    c.add_argument("--dry-run", action="store_true", help="print the plan, change nothing")
+    c.add_argument("--allow-fixed", action="store_true")
+    c.add_argument("--yes", action="store_true", help="skip the wipe confirmation")
+    c.add_argument("--passphrase-fd", type=int)
+    c.add_argument("--password-fd", action="append", default=[], metavar="USER=FD")
+    c.add_argument("--generate-passphrase", action="store_true", help="diceware, shown once")
+    c.add_argument("--serial-console", action="store_true", help="kernel console on ttyS0")
+    c.add_argument("--skip-size-check", action="store_true", help="dry runs without pacman")
+    a = sub.add_parser("install-asset", help=argparse.SUPPRESS)
+    for name in ("repo", "pattern", "name", "root"):
+        a.add_argument(name)
+    a.add_argument("source", nargs="?", default="")
+    m = sub.add_parser("manifest", help=argparse.SUPPRESS)
+    m.add_argument("root", type=Path)
+    return p
+
+
+def gather(config: model.StickConfig, args: argparse.Namespace) -> secrets.Secrets:
+    s = secrets.Secrets()
+    if args.generate_passphrase:
+        s.passphrase = secrets.diceware()
+        print(f"FDE passphrase (write it down, shown once): {s.passphrase.reveal().decode()}")
+    elif args.passphrase_fd is not None:
+        s.passphrase = secrets.from_fd(args.passphrase_fd)
+    elif not args.dry_run:
+        s.passphrase = secrets.prompt(f"FDE passphrase for {config.hostname}")
+    if s.passphrase is not None and not (verdict := secrets.strength(s.passphrase))[0]:
+        raise SystemExit(f"passphrase rejected: {verdict[1]}")
+    for item in args.password_fd:
+        user, _, fd = item.partition("=")
+        s.passwords[user] = secrets.from_fd(int(fd))
+    wanted = [u.name for u in config.users] + (["root"] if config.root == "password" else [])
+    for user in wanted:
+        if user not in s.passwords and not args.dry_run:
+            s.passwords[user] = secrets.prompt(f"password for {user}", check=False)
+    return s
+
+
+def create(args: argparse.Namespace) -> int:
+    config = model.load(args.profile)
+    if problems := model.validate(config):
+        for problem in problems:
+            print(f"{args.profile}: {problem.field}: {problem.message}", file=sys.stderr)
+        return 2
+    selection = workloads.resolve(config, workloads.catalog())
+    if not args.skip_size_check:
+        if unknown := workloads.missing([*selection.packages]):
+            print(f"unknown packages: {', '.join(unknown)}", file=sys.stderr)
+            return 2
+        needed = workloads.required_bytes(workloads.installed_mib(selection.packages))
+    else:
+        needed = 0
+    if args.device:
+        device = devices.find(args.device, args.allow_fixed)
+        if device.refusals:
+            print(f"refusing {device.path}: {'; '.join(device.refusals)}", file=sys.stderr)
+            return 3
+        target = build.Target(device.path, device.size, image=False, serial=device.serial)
+    else:
+        target = build.Target(str(args.image_file), args.size, image=True)
+    if target.size < needed:
+        print(f"too small: {target.size / 2**30:.1f} GiB, need {needed / 2**30:.1f} GiB "
+              "(estimate + 20 %)", file=sys.stderr)  # fmt: skip
+        return 3
+    for licence in selection.licences:
+        print(f"licence: {licence}")
+    steps = build.plan(config, selection, target, build.Ids(), args.serial_console)
+    if args.dry_run:
+        print(f"plan for {config.hostname} on {target.path} ({len(steps)} steps, nothing runs):")
+        print("\n".join(build.describe(steps)))
+        return 0
+    if os.geteuid() != 0:
+        print("creating a stick needs root (partitioning, LUKS, pacstrap)", file=sys.stderr)
+        return 4
+    if args.device and not args.yes:
+        answer = input(f"WIPE {device.label}? type the serial to confirm: ")
+        if answer.strip() != device.serial:
+            print("not confirmed, nothing written")
+            return 1
+    secret = gather(config, args)
+    try:
+        if args.device:
+            devices.recheck(device, args.allow_fixed)
+        else:
+            with args.image_file.open("wb") as f:
+                f.truncate(args.size)
+        build.run(steps, build.feeds(config, secret), lambda line: print(line, flush=True))
+    finally:
+        secret.wipe()
+    if args.device:
+        os.sync()
+        subprocess.run(["eject", args.device], check=False)  # best effort (checklist 2.15)
+    print(f"created {config.hostname} on {target.path}")
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    return run("wraithdock-stick", "Configure and create one encrypted WraithDock stick.", argv)
+    args = parser().parse_args(argv)
+    if args.command == "workloads":
+        for w in workloads.catalog().values():
+            print(f"{w.id:12} {w.name:22} {len(w.packages):3} packages  {w.description}")
+    elif args.command == "devices":
+        for device in devices.parse(devices.lsblk(), args.allow_fixed):
+            print(
+                device.label
+                + ("" if not device.refusals else f"  REFUSED: {'; '.join(device.refusals)}")
+            )
+    elif args.command == "profile":
+        config = model.StickConfig(
+            hostname=args.hostname or suggest_hostname(),
+            users=(model.User(args.user),),
+            workloads=tuple(dict.fromkeys(["core", "remote-gui", *args.workload])),
+        )
+        config = model.with_preset(config, args.preset)
+        if problems := model.validate(config):
+            raise SystemExit("; ".join(f"{p.field}: {p.message}" for p in problems))
+        model.save(config, args.output)
+        print(f"wrote {args.output}")
+    elif args.command == "create":
+        return create(args)
+    elif args.command == "install-asset":
+        from wraithdock.stick import assets
+
+        print(
+            json.dumps(
+                assets.install(args.repo, args.pattern, args.name, Path(args.root), args.source)
+            )
+        )
+    elif args.command == "manifest":
+        path = args.root / "var/lib/wraithdock/manifest.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(build.manifest(args.root), indent=2) + "\n")
+    return 0

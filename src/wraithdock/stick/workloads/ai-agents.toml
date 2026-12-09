@@ -1,0 +1,13 @@
+schema = 1
+name = "AI agents"
+description = "Agent CLIs installed at first boot as the development user (npm)."
+packages = ["nodejs-lts-jod", "npm"]
+optional = []
+aur = []
+aur_optional = []
+services = []
+services_disabled = []
+requires = []
+
+[first_boot]
+npm = ["@anthropic-ai/claude-code", "@openai/codex", "@google/gemini-cli"]

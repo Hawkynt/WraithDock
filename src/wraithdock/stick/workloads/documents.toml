@@ -1,0 +1,10 @@
+schema = 1
+name = "Documents"
+description = "Ghostscript, poppler, qpdf, pandoc."
+packages = ["ghostscript", "poppler", "qpdf", "pandoc-cli"]
+optional = ["texlive-basic", "texlive-latexextra", "libreoffice-fresh"]
+aur = []
+aur_optional = []
+services = []
+services_disabled = []
+requires = []

@@ -1,0 +1,626 @@
+"""Stick creation (PRD-02 IMG-01..10, 16, 18, 21, 26..28, 33, 36..41; PRD-08 PROF-16, 19, 26).
+
+`plan()` turns a validated configuration into an ordered list of steps: argv lists for upstream
+tools (sfdisk, cryptsetup, mkfs, pacstrap, arch-chroot, bootctl, ssh-keygen) and files rendered
+into the new root. The builder picks every UUID itself, so the plan is complete before anything
+runs: `--dry-run` prints exactly what a real run executes (IMG-13). Secrets reach tools only on
+stdin (IMG-14).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets as random
+import subprocess
+import sys
+import uuid
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from wraithdock.stick.model import StickConfig
+from wraithdock.stick.secrets import Secrets
+from wraithdock.stick.workloads import Selection
+
+MIB = 2**20
+ESP_MIB = 1024
+MNT = "/mnt/wraithdock"
+SUBVOLUMES = {
+    "@": "/",
+    "@home": "/home",
+    "@docker": "/var/lib/docker",
+    "@log": "/var/log",
+    "@pkg": "/var/cache/pacman/pkg",
+    "@snapshots": "/.snapshots",
+    "@swap": "/swap",
+}
+MOUNT_OPTIONS = "noatime,compress=zstd:3"
+SELF = (sys.executable, "-m", "wraithdock.stick.cli")
+
+
+@dataclass(frozen=True)
+class Ids:
+    """Every identifier of one stick, chosen before the first write."""
+
+    node: str = field(default_factory=lambda: str(uuid.uuid4()))
+    disk: str = field(default_factory=lambda: str(uuid.uuid4()))
+    esp_part: str = field(default_factory=lambda: str(uuid.uuid4()))
+    root_part: str = field(default_factory=lambda: str(uuid.uuid4()))
+    luks: str = field(default_factory=lambda: str(uuid.uuid4()))
+    btrfs: str = field(default_factory=lambda: str(uuid.uuid4()))
+    esp_volume: str = field(default_factory=lambda: random.token_hex(4).upper())
+    machine: str = field(default_factory=lambda: random.token_hex(16))
+
+    @property
+    def esp_fs(self) -> str:
+        return f"{self.esp_volume[:4]}-{self.esp_volume[4:]}"
+
+
+@dataclass(frozen=True)
+class Target:
+    """A whole stick (`--device`) or a loop-backed image file (`--image-file`, IMG-01)."""
+
+    path: str
+    size: int
+    image: bool
+    serial: str = ""
+
+    def partition(self, n: int) -> str:
+        if self.image:
+            return f"{{loop{n}}}"  # filled in when the loop device exists
+        return f"{self.path}{'p' if self.path[-1].isdigit() else ''}{n}"
+
+
+@dataclass(frozen=True)
+class Step:
+    what: str
+    argv: tuple[str, ...] = ()
+    stdin: str = ""  # a key of the creation's secret feeds
+    file: str = ""  # path inside the new root, written with `content`
+    content: str = ""
+    mode: int = 0o644
+    capture: str = ""  # store stdout under this name (loop devices)
+
+
+# -- rendered files ------------------------------------------------------------------------------
+
+
+def cmdline(config: StickConfig, ids: Ids, serial_console: bool = False) -> str:
+    """The mapper name is the hostname, so the unlock prompt names the stick (IMG-33)."""
+    args = [
+        f"rd.luks.name={ids.luks}={config.hostname}",
+        "rd.luks.options=discard",
+        f"root=/dev/mapper/{config.hostname}",
+        "rootflags=subvol=@",
+        "rw",
+        "systemd.gpt_auto=0",
+        "noresume",
+        "quiet",
+    ]
+    if serial_console:
+        args += ["console=tty0", "console=ttyS0,115200"]
+    return " ".join(args)
+
+
+def fstab(config: StickConfig, ids: Ids) -> str:
+    rows = [
+        f"UUID={ids.btrfs} {mnt} btrfs {MOUNT_OPTIONS},subvol={sv} 0 0"
+        for sv, mnt in SUBVOLUMES.items()
+        if sv != "@swap" or config.tuning.swapfile_gib
+    ]
+    rows.append(f"UUID={ids.esp_fs} /boot vfat noatime,umask=0077 0 2")
+    t = config.tuning
+    if t.tmp == "tmpfs":
+        rows.append(
+            f"tmpfs /tmp tmpfs size={round(t.tmp_fraction * 100)}%,mode=1777,nosuid,nodev 0 0"
+        )
+    if t.swap == "zram+swapfile":
+        rows.append("/swap/swapfile none swap defaults,pri=10 0 0")
+    return "\n".join(rows) + "\n"
+
+
+def mkinitcpio(config: StickConfig) -> str:
+    """Generic, no `autodetect`: the stick boots on any PC (IMG-04)."""
+    return (
+        "MODULES=(usb_storage uas xhci_pci ehci_pci ahci nvme sd_mod btrfs)\n"
+        "BINARIES=()\nFILES=()\n"
+        "HOOKS=(base systemd keyboard sd-vconsole microcode modconf block sd-encrypt filesystems"
+        " fsck)\n"
+    )
+
+
+def loader_entries(config: StickConfig, ids: Ids, serial_console: bool) -> dict[str, str]:
+    kernel, args = config.tuning.kernel, cmdline(config, ids, serial_console)
+
+    def entry(title: str, suffix: str) -> str:
+        return (
+            f"title   {config.hostname} ({title})\nlinux   /vmlinuz-{kernel}{suffix}\n"
+            f"initrd  /initramfs-{kernel}{suffix}.img\noptions {args}\n"
+        )
+
+    return {
+        "boot/loader/loader.conf": "default wraithdock.conf\ntimeout 3\neditor no\n",
+        "boot/loader/entries/wraithdock.conf": entry(kernel, ""),
+        "boot/loader/entries/wraithdock-previous.conf": entry("previous kernel", "-previous"),
+    }
+
+
+PREVIOUS_KERNEL_HOOK = """[Trigger]
+Type = Package
+Operation = Upgrade
+Target = linux
+Target = linux-lts
+Target = linux-zen
+
+[Action]
+Description = Keeping the running kernel as the fallback boot entry (WraithDock)
+When = PreTransaction
+Exec = /usr/bin/sh /usr/local/lib/wraithdock/keep-previous-kernel.sh
+"""
+
+KEEP_PREVIOUS_KERNEL = """for k in /boot/vmlinuz-linux*; do
+  case $k in *-previous) continue ;; esac
+  cp -f "$k" "$k-previous"
+  i=/boot/initramfs-${k#/boot/vmlinuz-}
+  cp -f "$i.img" "$i-previous.img"
+done
+"""
+
+
+def tuning_files(config: StickConfig) -> dict[str, str]:
+    t, out = config.tuning, {}
+    if t.swap != "none":
+        cap = f"min(ram * {t.zram_fraction}, {t.zram_cap_gib * 1024})"
+        out["etc/systemd/zram-generator.conf"] = (
+            f"[zram0]\nzram-size = {cap}\ncompression-algorithm = {t.zram_algorithm}\n"
+            "swap-priority = 100\n"
+        )
+        out["etc/sysctl.d/90-wraithdock-swap.conf"] = (
+            f"vm.swappiness = {t.swappiness}\nvm.page-cluster = {t.page_cluster}\n"
+        )
+    else:
+        out["etc/systemd/zram-generator.conf"] = "# swap disabled in the stick profile\n"
+    if t.tmp == "disk":
+        out["etc/tmpfiles.d/wraithdock-tmp.conf"] = "D /tmp 1777 root root -\n"
+    if t.scheduler != "eevdf":
+        out["etc/default/scx"] = f"SCX_SCHEDULER={t.scheduler}\nSCX_FLAGS=\n"
+    out["etc/tmpfiles.d/wraithdock-governor.conf"] = (
+        f"w- /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor - - - - {t.governor}\n"
+    )
+    return out
+
+
+def system_files(config: StickConfig, ids: Ids, target: Target) -> dict[str, str]:
+    """Identity, flash wear, internal-disk lockout (IMG-08, 09, 18, 21)."""
+    stick = f'ENV{{ID_PART_TABLE_UUID}}=="{ids.disk}"'
+    return {
+        "etc/hostname": config.hostname + "\n",
+        "etc/hosts": f"127.0.0.1 localhost\n::1 localhost\n127.0.1.1 {config.hostname}\n",
+        "etc/machine-id": ids.machine + "\n",
+        "etc/locale.gen": f"{config.locale} UTF-8\n",
+        "etc/locale.conf": f"LANG={config.locale}\n",
+        "etc/vconsole.conf": f"KEYMAP={config.keymap}\n",
+        "etc/wraithdock/node.toml": (
+            f'schema = 1\nnode_id = "{ids.node}"\nhostname = "{config.hostname}"\n'
+            f'boot_disk = "{ids.disk}"\nboot_serial = "{target.serial}"\n'
+        ),
+        "etc/systemd/journald.conf.d/50-wraithdock.conf": "[Journal]\nSystemMaxUse=200M\n",
+        "etc/udev/rules.d/60-wraithdock-disks.rules": (
+            "# Only the boot stick is used: other disks are never auto-mounted (IMG-09).\n"
+            f'SUBSYSTEM=="block", ENV{{DEVTYPE}}=="disk|partition", {stick.replace("==", "!=")}, '
+            'ENV{UDISKS_IGNORE}="1", ENV{UDISKS_AUTO}="0"\n'
+            f'ACTION=="add|change", SUBSYSTEM=="block", ENV{{DEVTYPE}}=="disk", {stick}, '
+            f'ATTR{{queue/scheduler}}="{config.tuning.io_scheduler}"\n'
+        ),
+        "etc/sudoers.d/10-wheel": "%wheel ALL=(ALL:ALL) ALL\n",
+        "etc/pacman.d/hooks/90-wraithdock-previous-kernel.hook": PREVIOUS_KERNEL_HOOK,
+        "usr/local/lib/wraithdock/keep-previous-kernel.sh": KEEP_PREVIOUS_KERNEL,
+    }
+
+
+def pacman_conf(archive_date: str) -> str:
+    """With an archive date, every repository reads from that snapshot (IMG-17)."""
+    base = Path("/etc/pacman.conf").read_text() if Path("/etc/pacman.conf").exists() else ""
+    if not archive_date:
+        return base
+    server = f"Server = https://archive.archlinux.org/repos/{archive_date}/$repo/os/$arch"
+    return base.replace("Include = /etc/pacman.d/mirrorlist", server)
+
+
+# -- the plan ------------------------------------------------------------------------------------
+
+
+def plan(
+    config: StickConfig,
+    selection: Selection,
+    target: Target,
+    ids: Ids,
+    serial_console: bool = False,
+) -> list[Step]:
+    disk, esp, root = target.path, target.partition(1), target.partition(2)
+    mapper = f"/dev/mapper/wd-build-{ids.luks[:8]}"
+    chroot = ("arch-chroot", MNT)
+    t = config.tuning
+    esp_start, root_start = MIB, (1 + ESP_MIB) * MIB
+    root_size = target.size - root_start - MIB  # leave room for the backup GPT
+    steps = [
+        Step(
+            "partition: GPT, ESP, LUKS2 root",
+            ("sfdisk", "--wipe", "always", disk),
+            stdin=f"sfdisk:label: gpt\nlabel-id: {ids.disk}\n"
+            f"start=2048, size={ESP_MIB * 2048}, type=U, uuid={ids.esp_part}, name=ESP\n"
+            f"type=L, uuid={ids.root_part}, name=wraithdock\n",
+        ),
+    ]
+    if target.image:
+        steps += [
+            Step(
+                "loop device for the ESP",
+                (
+                    "losetup",
+                    "--find",
+                    "--show",
+                    "--offset",
+                    str(esp_start),
+                    "--sizelimit",
+                    str(ESP_MIB * MIB),
+                    disk,
+                ),
+                capture="loop1",
+            ),
+            Step(
+                "loop device for the root",
+                (
+                    "losetup",
+                    "--find",
+                    "--show",
+                    "--offset",
+                    str(root_start),
+                    "--sizelimit",
+                    str(root_size),
+                    disk,
+                ),
+                capture="loop2",
+            ),
+        ]
+    steps += [
+        Step(
+            "format the ESP (FAT32)",
+            ("mkfs.fat", "-F", "32", "-n", "WDESP", "-i", ids.esp_volume, esp),
+        ),
+        Step(
+            "encrypt the root (LUKS2, argon2id)",
+            (
+                "cryptsetup",
+                "luksFormat",
+                "--batch-mode",
+                "--type",
+                "luks2",
+                "--pbkdf",
+                "argon2id",
+                "--uuid",
+                ids.luks,
+                "--label",
+                config.hostname,
+                "--key-file",
+                "-",
+                root,
+            ),
+            stdin="passphrase",
+        ),
+        Step(
+            "open the root",
+            ("cryptsetup", "open", "--key-file", "-", root, mapper.rsplit("/", 1)[1]),
+            stdin="passphrase",
+        ),
+        Step(
+            "format the root (Btrfs)",
+            ("mkfs.btrfs", "-q", "-L", config.hostname, "-U", ids.btrfs, mapper),
+        ),
+        Step("mount the top level", ("mount", "--mkdir", mapper, MNT)),
+        *[
+            Step(f"subvolume {sv}", ("btrfs", "subvolume", "create", f"{MNT}/{sv}"))
+            for sv in SUBVOLUMES
+        ],
+        Step("unmount the top level", ("umount", MNT)),
+        Step("mount @", ("mount", "-o", f"{MOUNT_OPTIONS},subvol=@", mapper, MNT)),
+        *[
+            Step(
+                f"mount {sv}",
+                ("mount", "--mkdir", "-o", f"{MOUNT_OPTIONS},subvol={sv}", mapper, MNT + mnt),
+            )
+            for sv, mnt in SUBVOLUMES.items()
+            if sv != "@"
+        ],
+        Step("no copy-on-write for swap", ("chattr", "+C", f"{MNT}/swap")),
+        Step("mount the ESP", ("mount", "--mkdir", "-o", "umask=0077", esp, f"{MNT}/boot")),
+    ]
+    packages = [*selection.packages, t.kernel, f"{t.kernel}-headers"]
+    packages += ["base-devel", "git"] if selection.aur else []
+    steps += [
+        Step(
+            "pacman configuration",
+            file="../wd-pacman.conf",
+            content=pacman_conf(config.archive_date),
+        ),
+        Step(
+            "install the system (pacstrap)",
+            ("pacstrap", "-K", "-C", f"{MNT}/../wd-pacman.conf", MNT, *dict.fromkeys(packages)),
+        ),
+        Step("filesystem table by UUID", file="etc/fstab", content=fstab(config, ids)),
+        *[
+            Step(f"write /{name}", file=name, content=content)
+            for name, content in {
+                **system_files(config, ids, target),
+                **tuning_files(config),
+                "etc/mkinitcpio.conf": mkinitcpio(config),
+            }.items()
+        ],
+        Step(
+            "time zone",
+            (*chroot, "ln", "-sf", f"/usr/share/zoneinfo/{config.timezone}", "/etc/localtime"),
+        ),
+        Step("locales", (*chroot, "locale-gen")),
+    ]
+    if t.swap == "zram+swapfile":
+        steps.append(
+            Step(
+                "swapfile on @swap",
+                (
+                    "btrfs",
+                    "filesystem",
+                    "mkswapfile",
+                    "--size",
+                    f"{t.swapfile_gib}g",
+                    f"{MNT}/swap/swapfile",
+                ),
+            )
+        )
+    if t.tmp == "disk":
+        steps.append(Step("on-disk /tmp", (*chroot, "systemctl", "mask", "tmp.mount")))
+    for i, user in enumerate(config.users):
+        groups = ",".join(dict.fromkeys(("wheel",) * (i == 0) + user.groups))
+        steps.append(
+            Step(
+                f"user {user.name}",
+                (
+                    *chroot,
+                    "useradd",
+                    "-m",
+                    "-s",
+                    "/bin/bash",
+                    *(("-G", groups) if groups else ()),
+                    user.name,
+                ),
+            )
+        )
+        if user.ssh_keys:
+            steps.append(
+                Step(
+                    f"ssh keys of {user.name}",
+                    file=f"home/{user.name}/.ssh/authorized_keys",
+                    content="\n".join(user.ssh_keys) + "\n",
+                    mode=0o600,
+                )
+            )
+            steps.append(
+                Step(
+                    f"own ~{user.name}/.ssh",
+                    (*chroot, "chown", "-R", f"{user.name}:{user.name}", f"/home/{user.name}/.ssh"),
+                )
+            )
+    steps.append(Step("passwords (yescrypt via chpasswd)", (*chroot, "chpasswd"), stdin="chpasswd"))
+    if config.root == "locked":
+        steps.append(Step("lock root", (*chroot, "passwd", "--lock", "root")))
+    steps += [
+        Step("SSH host keys", (*chroot, "ssh-keygen", "-A")),
+        Step(
+            "node user CA",
+            (
+                "ssh-keygen",
+                "-q",
+                "-t",
+                "ed25519",
+                "-N",
+                "",
+                "-C",
+                f"wraithdock user CA {config.hostname}",
+                "-f",
+                f"{MNT}/etc/wraithdock/user_ca",
+            ),
+        ),
+        Step(
+            "node signing key",
+            (
+                "ssh-keygen",
+                "-q",
+                "-t",
+                "ed25519",
+                "-N",
+                "",
+                "-C",
+                f"wraithdock signing {config.hostname}",
+                "-f",
+                f"{MNT}/etc/wraithdock/signing_key",
+            ),
+        ),
+    ]
+    services = list(selection.services) + (["scx.service"] if t.scheduler != "eevdf" else [])
+    if services:
+        steps.append(Step("enable services", (*chroot, "systemctl", "enable", *services)))
+    if selection.services_disabled:
+        steps.append(
+            Step(
+                "ship server services disabled (PROF-19)",
+                (*chroot, "systemctl", "disable", *selection.services_disabled),
+            )
+        )
+    for name in selection.aur:
+        steps += aur_steps(name)
+    for asset in selection.assets:
+        steps.append(
+            Step(
+                f"install {asset.name} from {asset.repo}",
+                (
+                    *SELF,
+                    "install-asset",
+                    asset.repo,
+                    asset.pattern,
+                    asset.name,
+                    MNT,
+                    *((asset.source,) if asset.source else ()),
+                ),
+            )
+        )
+    if selection.first_boot:
+        steps.append(
+            Step(
+                "first-boot installs",
+                file="etc/wraithdock/first-boot.json",
+                content=json.dumps(selection.first_boot) + "\n",
+            )
+        )
+    for name, content in loader_entries(config, ids, serial_console).items():
+        steps.append(Step(f"write /{name}", file=name, content=content))
+    steps += [
+        Step("initramfs (generic)", (*chroot, "mkinitcpio", "-P")),
+        Step(
+            "systemd-boot on the removable path",
+            (*chroot, "bootctl", "install", "--esp-path=/boot", "--no-variables", "--graceful"),
+        ),
+        Step("clean the package cache", (*chroot, "pacman", "-Scc", "--noconfirm")),
+        Step("manifest", (*SELF, "manifest", MNT)),
+        Step("unmount", ("umount", "--recursive", MNT)),
+        Step("close the root", ("cryptsetup", "close", mapper.rsplit("/", 1)[1])),
+    ]
+    if target.image:
+        steps += [Step("detach loops", ("losetup", "--detach", "{loop1}", "{loop2}"))]
+    return steps
+
+
+def aur_steps(name: str) -> list[Step]:
+    """AUR packages are built at creation inside the new root, never at first boot (PROF-16)."""
+    chroot = ("arch-chroot", MNT)
+    build = f"/var/cache/wd-aur/{name}"
+    script = (
+        f"set -e; cd {build}; . ./PKGBUILD; "
+        'pacman -S --needed --noconfirm --asdeps "${depends[@]}" "${makedepends[@]}"; '
+        "runuser -u wd-build -- makepkg --noconfirm --skippgpcheck; "
+        "pacman -U --noconfirm ./*.pkg.tar.zst"
+    )
+    return [
+        Step(
+            f"AUR {name}: build user",
+            (
+                *chroot,
+                "sh",
+                "-c",
+                "id wd-build >/dev/null 2>&1 || useradd -r -m -d /var/cache/wd-aur wd-build",
+            ),
+        ),
+        Step(
+            f"AUR {name}: fetch",
+            (
+                *chroot,
+                "runuser",
+                "-u",
+                "wd-build",
+                "--",
+                "git",
+                "clone",
+                "--depth",
+                "1",
+                f"https://aur.archlinux.org/{name}.git",
+                build,
+            ),
+        ),
+        Step(f"AUR {name}: build and install", (*chroot, "bash", "-c", script)),
+    ]
+
+
+# -- running a plan ------------------------------------------------------------------------------
+
+
+def feeds(config: StickConfig, secrets: Secrets) -> dict[str, Callable[[], bytes]]:
+    def chpasswd() -> bytes:
+        rows = [u.name.encode() + b":" + secrets.passwords[u.name].reveal() for u in config.users]
+        if config.root == "password":
+            rows.append(b"root:" + secrets.passwords["root"].reveal())
+        return b"\n".join(rows) + b"\n"
+
+    def passphrase() -> bytes:
+        if secrets.passphrase is None:
+            raise RuntimeError("no FDE passphrase given")
+        return secrets.passphrase.reveal()
+
+    return {"passphrase": passphrase, "chpasswd": chpasswd}
+
+
+def fill(text: str, values: Mapping[str, str]) -> str:
+    for k, v in values.items():
+        text = text.replace("{" + k + "}", v)
+    return text
+
+
+def describe(steps: list[Step]) -> Iterator[str]:
+    for n, step in enumerate(steps, 1):
+        what = f"write {step.file}" if step.file else " ".join(step.argv)
+        fed = f"  < {step.stdin.split(':')[0]}" if step.stdin else ""
+        yield f"{n:3}. {step.what}\n     {what}{fed}"
+
+
+def run(
+    steps: list[Step], feed: Mapping[str, Callable[[], bytes]], log: Callable[[str], None]
+) -> None:
+    values: dict[str, str] = {}
+    for step in steps:
+        log(f"==> {step.what}")
+        if step.file:
+            path = Path(MNT) / step.file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(step.content, encoding="utf-8")
+            path.chmod(step.mode)
+            continue
+        data = None
+        if step.stdin.startswith("sfdisk:"):
+            data = step.stdin[7:].encode()
+        elif step.stdin:
+            data = feed[step.stdin]()
+        argv = [fill(a, values) for a in step.argv]
+        done = subprocess.run(
+            argv, input=data, stdout=subprocess.PIPE, stderr=sys.stderr, check=False
+        )
+        if data:
+            data = b"\0" * len(data)
+        if done.returncode:
+            raise RuntimeError(f"step failed ({done.returncode}): {step.what}")
+        if step.capture:
+            values[step.capture] = done.stdout.decode().strip()
+
+
+# -- manifest and assets -------------------------------------------------------------------------
+
+
+def manifest(root: Path, selection: Selection | None = None) -> dict[str, object]:
+    """Packages, versions and sources on the stick (IMG-16); no secrets are in scope here."""
+    listing = subprocess.run(
+        ["pacman", "--root", str(root), "-Q"], capture_output=True, text=True, check=True
+    ).stdout
+    packages = dict(line.split(" ", 1) for line in listing.splitlines() if " " in line)
+    assets_file = root / "etc/wraithdock/assets.json"
+    assets = json.loads(assets_file.read_text()) if assets_file.exists() else {}
+    return {
+        "schema": 1,
+        "packages": packages,
+        "assets": assets,
+        "workloads": dict(selection.packages) if selection else {},
+    }
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(MIB), b""):
+            h.update(chunk)
+    return h.hexdigest()

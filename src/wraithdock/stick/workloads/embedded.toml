@@ -1,0 +1,10 @@
+schema = 1
+name = "Embedded / cross"
+description = "ARM and AVR toolchains, OpenOCD."
+packages = ["arm-none-eabi-gcc", "arm-none-eabi-newlib", "avr-gcc", "avr-libc", "openocd"]
+optional = ["platformio-core", "aarch64-linux-gnu-gcc", "riscv64-linux-gnu-gcc"]
+aur = []
+aur_optional = []
+services = []
+services_disabled = []
+requires = []

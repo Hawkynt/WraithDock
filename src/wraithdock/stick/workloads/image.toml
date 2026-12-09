@@ -1,0 +1,16 @@
+schema = 1
+name = "Image"
+description = "ImageMagick, libvips, optimisers and modern formats, plus PNGCrushCS."
+packages = ["imagemagick", "libvips", "perl-image-exiftool", "optipng", "oxipng", "pngcrush", "jpegoptim", "libjxl", "libavif", "libheif", "libwebp"]
+optional = ["graphicsmagick", "gimp", "inkscape"]
+aur = []
+aur_optional = []
+services = []
+services_disabled = []
+requires = []
+
+[[assets]]
+name = "pngcrushcs"
+repo = "Hawkynt/PNGCrushCS"
+pattern = "*linux-x64*.zip"
+source = "https://github.com/Hawkynt/PNGCrushCS.git"

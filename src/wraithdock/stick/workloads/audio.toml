@@ -1,0 +1,10 @@
+schema = 1
+name = "Audio"
+description = "SoX and the common codecs."
+packages = ["sox", "flac", "lame", "opus-tools", "vorbis-tools", "wavpack"]
+optional = ["audacity"]
+aur = []
+aur_optional = []
+services = []
+services_disabled = []
+requires = []

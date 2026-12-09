@@ -1,0 +1,10 @@
+schema = 1
+name = "Databases"
+description = "PostgreSQL, MariaDB, Redis-compatible Valkey, SQLite; disabled until enabled."
+packages = ["postgresql", "mariadb", "valkey", "sqlite"]
+optional = []
+aur = []
+aur_optional = []
+services = []
+services_disabled = ["postgresql", "mariadb", "valkey"]
+requires = []
