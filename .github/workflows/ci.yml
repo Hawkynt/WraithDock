@@ -1,0 +1,51 @@
+name: CI
+
+# The full battery. Rename ProjectName.sln below to this repo's solution.
+#
+# It does NOT run on a pull request or on a push to main. The merge train (train.yml) dispatches it on
+# the `merge-train` branch, once for a whole batch of pull requests that each passed smoke.yml, and
+# merges the batch when it is green. `workflow_call` stays, because release.yml runs this as its own
+# first gate. See CONTRIBUTING.md, "The merge train".
+#
+# Almost everything lives in the shared reusable workflow; a repo with something exotic keeps that
+# one job here and lets the shared one do the rest. Repo-specific jobs go in this file, next to `ci`.
+on:
+  workflow_call: {}
+  workflow_dispatch: {}
+
+# It runs the code of every pull request in the batch, a fork's included: read-only, no secrets.
+permissions:
+  contents: read
+
+jobs:
+  # The `if:` guard keeps this from running in RepositoryTemplate itself, which has no solution to
+  # build. It is harmless in generated repos: their name never equals the template's.
+  ci:
+    if: ${{ github.repository != 'Hawkynt/RepositoryTemplate' }}
+    uses: Hawkynt/RepositoryTemplate/.github/workflows/dotnet-ci.yml@v1
+    with:
+      solution: ProjectName.sln
+      dotnet-version: '10.0.x'
+      os-matrix: '["ubuntu-latest","windows-latest"]'
+      # Switch on together with the pull request that makes this repo's README follow the house
+      # convention (repo-readme/README.md), and add `repo-readme-gui: true` if it ships a UI.
+      repo-readme: false
+
+  # A run started with GITHUB_TOKEN - the train dispatching this on merge-train, Generate dispatching
+  # it for its refresh commit - fires no workflow_run event, and the train's schedule is best-effort:
+  # wake the train when the run is done. A workflow_dispatch is the one event GITHUB_TOKEN may start.
+  # Nothing of the tested code runs in this job. See CONTRIBUTING.md, "The merge train".
+  wake-train:
+    needs: [ci]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        # A repository without a train has nothing to wake: say so, do not fail the battery.
+        run: gh workflow run train.yml --repo "$REPO" --ref "$BRANCH" || echo "::notice::train.yml not dispatched"

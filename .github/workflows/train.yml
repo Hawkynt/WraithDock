@@ -1,0 +1,31 @@
+name: Train
+
+# The merge train: the only way into main. Specification: CONTRIBUTING.md, "The merge train".
+# Wakes on a finished Smoke or CI run, on a `/merge` comment, and every 30 minutes as a fallback.
+on:
+  workflow_run:
+    workflows: [Smoke, CI, Self-test]
+    types: [completed]
+  issue_comment:
+    types: [created]
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch: {}
+
+permissions:
+  actions: write
+  contents: write
+  issues: write
+  pull-requests: write
+  statuses: write
+
+jobs:
+  train:
+    uses: Hawkynt/RepositoryTemplate/.github/workflows/merge-train.yml@v1
+    secrets: inherit
+    with:
+      # The guard picks the template's own battery: it has no solution, so its gate and its full
+      # battery are both the self-test, and it cuts no nightlies. Harmless in generated repos.
+      gate-workflow: ${{ github.repository == 'Hawkynt/RepositoryTemplate' && 'self-test.yml' || 'smoke.yml' }}
+      full-workflow: ${{ github.repository == 'Hawkynt/RepositoryTemplate' && 'self-test.yml' || 'ci.yml' }}
+      nightly-workflow: ${{ github.repository == 'Hawkynt/RepositoryTemplate' && '' || 'nightly.yml' }}

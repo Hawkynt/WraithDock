@@ -1,0 +1,124 @@
+name: Merge train (shared)
+
+# The merge train every repo runs. A repo's train.yml is a thin caller:
+#
+#     on:
+#       workflow_run: { workflows: [Smoke, CI], types: [completed] }
+#       issue_comment: { types: [created] }
+#       schedule: [{ cron: '*/30 * * * *' }]
+#       workflow_dispatch: {}
+#     jobs:
+#       train:
+#         uses: Hawkynt/RepositoryTemplate/.github/workflows/merge-train.yml@v1
+#         secrets: inherit
+#
+# What it does and why is specified in CONTRIBUTING.md, "The merge train". The jobs here hold the
+# write token and never execute code from a pull request: they run train.py, which only calls
+# `git merge-tree`, `git commit-tree`, `git push` and the GitHub API.
+
+on:
+  workflow_call:
+    inputs:
+      gate-workflow:
+        description: 'Workflow whose success on a pull request head lets it board. Empty for none.'
+        type: string
+        default: smoke.yml
+      full-workflow:
+        description: 'Workflow holding the full battery; dispatched on the merge-train branch.'
+        type: string
+        default: ci.yml
+      nightly-workflow:
+        description: 'Workflow dispatched after a landing. Empty for none.'
+        type: string
+        default: nightly.yml
+      max-batch:
+        description: 'Most pull requests one train carries.'
+        type: number
+        default: 8
+      refresh-workflows:
+        description: >-
+          Space-separated workflows dispatched on the default branch after a landing, to regenerate
+          documents and images; they propose the result as a pull request through
+          commit-generated-file. A name the repo does not have is skipped.
+        type: string
+        default: generate.yml
+    secrets:
+      MERGE_TRAIN_APP_ID:
+        description: 'Optional GitHub App id. With it, pull requests that change workflows merge too.'
+        required: false
+      MERGE_TRAIN_APP_KEY:
+        description: 'Private key of that App.'
+        required: false
+
+jobs:
+  # `/merge` from the owner. Its own job, outside the train's concurrency group: a queued train run
+  # can be replaced by a newer one, and the approval must not be lost with it.
+  command:
+    if: >-
+      github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/merge') &&
+      github.event.comment.user.id == github.event.repository.owner.id
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: Hawkynt/RepositoryTemplate/merge-train@v1
+        with:
+          mode: command
+          token: ${{ github.token }}
+
+  train:
+    needs: command
+    if: >-
+      !cancelled() && (github.event_name != 'issue_comment' || needs.command.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # One train per repository, never cancelled midway: a tick may be merging.
+    concurrency:
+      group: merge-train
+      cancel-in-progress: false
+    env:
+      HAS_APP: ${{ secrets.MERGE_TRAIN_APP_ID != '' && secrets.MERGE_TRAIN_APP_KEY != '' }}
+    steps:
+      - name: App token
+        id: app
+        if: ${{ env.HAS_APP == 'true' }}
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.MERGE_TRAIN_APP_ID }}
+          private-key: ${{ secrets.MERGE_TRAIN_APP_KEY }}
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token || github.token }}
+
+      - uses: Hawkynt/RepositoryTemplate/merge-train@v1
+        with:
+          token: ${{ steps.app.outputs.token || github.token }}
+          can-write-workflows: ${{ env.HAS_APP }}
+          gate-workflow: ${{ inputs.gate-workflow }}
+          full-workflow: ${{ inputs.full-workflow }}
+          nightly-workflow: ${{ inputs.nightly-workflow }}
+          max-batch: ${{ inputs.max-batch }}
+          refresh-workflows: ${{ inputs.refresh-workflows }}
+
+  # CONTRIBUTING.md, "Waking": a gate or full run started with GITHUB_TOKEN fires no workflow_run
+  # event and the schedule is best-effort, so wait for such runs here and dispatch the caller's
+  # train when they are done. Outside the train's group, and only the newest waiter lives: a newer
+  # one sees the same runs. Ends at once when nothing dispatched is in flight. Runs no PR code.
+  wake:
+    needs: train
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    concurrency:
+      group: merge-train-wake
+      cancel-in-progress: true
+    steps:
+      - uses: Hawkynt/RepositoryTemplate/merge-train@v1
+        with:
+          mode: wake
+          token: ${{ github.token }}
+          gate-workflow: ${{ inputs.gate-workflow }}
+          full-workflow: ${{ inputs.full-workflow }}

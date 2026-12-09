@@ -1,0 +1,85 @@
+name: Nightly
+
+# Fires after the merge train lands on main: the train dispatches it, because a merge made with
+# GITHUB_TOKEN fires no push event (the push trigger covers a train running with an App token). The
+# code landing here already passed the full battery as exactly this tree, so this builds it rather
+# than testing it again. Does NOT push to NuGet: publishing is release-only.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+# Force JavaScript-based actions to run on Node 24 instead of the deprecated Node 20 ahead of
+# the 2026-06-16 hard cutover, until we bump each action to a Node-24-native major version.
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  build:
+    # The repository guard keeps the template repo from cutting nightlies of itself; harmless in
+    # generated repos.
+    if: ${{ github.repository != 'Hawkynt/RepositoryTemplate' }}
+    uses: ./.github/workflows/_build.yml
+    with:
+      ref: ${{ github.sha }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0                         # update-changelog.mjs reads git log
+      - name: Compute nightly tag
+        run: echo "TAG=nightly-$(date -u +%Y%m%d)" >> "$GITHUB_ENV"
+      # _build.yml uploads app-artifacts with `if-no-files-found: ignore`, so a NuGet-only repo
+      # produces no such artifact at all and download-artifact@v4 errors on the missing name.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: app-artifacts
+          path: dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # --notes-only: CHANGELOG.md is committed by release.yml exclusively.
+      - name: Generate release notes (functional changes, bucketed by + - * # !)
+        uses: Hawkynt/RepositoryTemplate/release-notes@v1
+        with:
+          mode: nightly
+          notes: RELEASE_NOTES.md
+
+      # Same-day re-run: drop the existing nightly release AND its tag first, so the tag always
+      # points at the SHA that was actually built.
+      - name: Replace same-day nightly (release + tag), if any
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release delete "$TAG" --cleanup-tag --yes || true
+      - name: Publish nightly prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          files: dist/*
+          body_path: RELEASE_NOTES.md            # commit-message changelog, not GitHub's PR notes
+
+  prune:
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: GFS prune of old nightlies (7 daily + 4 weekly + 3 monthly)
+        uses: Hawkynt/RepositoryTemplate/prune-nightlies@v1

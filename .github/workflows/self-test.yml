@@ -1,0 +1,115 @@
+name: Self-test
+
+# The other workflows in this repo carry a `github.repository != 'Hawkynt/RepositoryTemplate'` guard
+# so they no-op inside the template itself. This one deliberately does NOT: it is the only thing that
+# exercises the shared tooling before `v1` moves, and `v1` ships instantly to every consuming repo.
+#
+# In this repo it is both the gate (on a working-branch push) and the full battery (dispatched by the
+# merge train on `merge-train`), because the template has no solution for smoke.yml and ci.yml.
+on:
+  push:
+    branches-ignore: [main, merge-train]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  package-readme:
+    name: package-readme (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # Covers the pure logic (anchors, doc-comment flattening, marker splicing, the linter) and
+      # then builds scripts/fixtures/Fixture.Package and compares the generated API reference against
+      # the checked-in golden file. A change in what the generator emits fails here first.
+      - name: package-readme self-test
+        run: dotnet run scripts/package-readme.cs -- --self-test
+
+  props:
+    name: Directory.Build.props is valid XML
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # A malformed comment here breaks `dotnet build` in every repo generated from this template,
+      # and nothing else in the pipeline would notice.
+      - name: Parse the props file
+        run: python3 -c "import xml.dom.minidom, sys; xml.dom.minidom.parse('Directory.Build.props'); print('valid')"
+
+  scripts:
+    name: Helper scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Syntax-check the Node helpers
+        run: |
+          for f in scripts/*.mjs; do
+            node --check "$f"
+          done
+
+      - name: Test the merge train
+        run: python3 merge-train/test_train.py
+
+      - name: Test commit-generated-file
+        run: bash scripts/test-commit-generated-file.sh
+
+      - name: version.pl reports a version for this repo
+        run: perl scripts/version.pl --build
+
+      # Covers the pure logic (emoji splitting, section ranking, order, the badge block) and then
+      # compares the findings on scripts/fixtures/repo-readme/defective.md against the golden file.
+      - name: repo-readme self-test
+        run: node scripts/repo-readme.mjs --self-test
+
+      # The card every repository without a UI shows under its pitch. Golden SVG, byte for byte.
+      - name: repo-hero self-test
+        run: node scripts/repo-hero.mjs --self-test
+
+      # This repo's README is the one document the checker is guaranteed to be run against, so a rule
+      # regression cannot reach `v1` — which ships instantly to every consuming repo — without failing
+      # here first. The waiver is real: a template has nothing to build, and inventing a section that
+      # says so would be documentation written to satisfy a linter.
+      - name: This repo's own README follows the convention
+        run: |
+          node scripts/repo-readme.mjs --check . \
+            --repo Hawkynt/RepositoryTemplate \
+            --allow 'heading-missing:🛠️ Building'
+
+  # A run started with GITHUB_TOKEN - the train dispatching this on merge-train, Generate dispatching
+  # it for its refresh commit - fires no workflow_run event, and the train's schedule is best-effort:
+  # wake the train when the run is done. A workflow_dispatch is the one event GITHUB_TOKEN may start.
+  # Nothing of the tested code runs in this job. See CONTRIBUTING.md, "The merge train".
+  wake-train:
+    needs: [package-readme, props, scripts]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        # A repository without a train has nothing to wake: say so, do not fail the battery.
+        run: gh workflow run train.yml --repo "$REPO" --ref "$BRANCH" || echo "::notice::train.yml not dispatched"
