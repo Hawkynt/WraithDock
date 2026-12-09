@@ -1,0 +1,71 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wraithdock"
+dynamic = ["version"]
+description = "Portable, encrypted Linux dev nodes on USB sticks: discovered, paired once, their terminals and GUI apps on your desktop over SSH + Xpra."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "LGPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "Hawkynt" }]
+keywords = ["remote-development", "ssh", "xpra", "tmux", "arch-linux", "usb", "luks", "homelab"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Environment :: X11 Applications :: GTK",
+  "Intended Audience :: Developers",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development",
+  "Topic :: System :: Networking",
+]
+
+[project.urls]
+Homepage = "https://github.com/Hawkynt/WraithDock"
+Issues = "https://github.com/Hawkynt/WraithDock/issues"
+
+[project.optional-dependencies]
+test = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
+
+[project.scripts]
+wraithdock = "wraithdock.client.cli:main"
+wraithdock-node = "wraithdock.node.cli:main"
+wraithdock-stick = "wraithdock.stick.cli:main"
+
+[tool.setuptools.dynamic]
+version = { file = "VERSION" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers"]
+# The house tiers (CONTRIBUTING.md, "The two tiers"): a test is fast unless it carries one of these.
+markers = [
+  "slow: quick in kind, expensive in practice",
+  "end_to_end: drives a built artifact end to end - a stick image booted in QEMU",
+  "os_integration: needs real host services - OpenSSH, Avahi, systemd, tmux, Xpra",
+  "external_interop: checks behaviour against a third-party tool",
+  "polyglot_interop: round-trips through another language ecosystem",
+  "performance: asserts on wall-clock or throughput; advisory, never red",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "S", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["src", "tests"]
+mypy_path = "src"
