@@ -56,6 +56,11 @@ def parser() -> argparse.ArgumentParser:
     pr.add_argument("--workload", action="append", default=[])
     pr.add_argument("--preset", choices=sorted(model.PRESETS), default="balanced")
     pr.add_argument("--recovery-key", action="store_true", help="a printable second LUKS key")
+    pr.add_argument(
+        "--docker-rootless",
+        action="store_true",
+        help="Docker per user instead of the root-equivalent docker group (PROF-07)",
+    )
     pr.add_argument("--remote-unlock", action="store_true", help="SSH unlock from the initramfs")
     pr.add_argument("-o", "--output", type=Path, required=True)
     c = sub.add_parser("create", help="create a stick or an image file")
@@ -248,6 +253,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             workloads=tuple(dict.fromkeys(["core", "remote-gui", *args.workload])),
             recovery_key=args.recovery_key,
             remote_unlock=args.remote_unlock,
+            docker_rootless=args.docker_rootless,
         )
         config = model.with_preset(config, args.preset)
         if problems := model.validate(config):

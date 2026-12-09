@@ -94,6 +94,12 @@ def resolve(config: StickConfig, workloads: Mapping[str, Workload]) -> Selection
     required = {p: ws for p, ws in packages.items() if "core" in ws}
     if blocked := sorted(set(config.remove_packages) & set(required)):
         raise ValueError(f"required by core, cannot be removed: {', '.join(blocked)}")
+    services = list(dict.fromkeys(s for w in chosen for s in w.services))
+    disabled = list(dict.fromkeys(s for w in chosen for s in w.services_disabled))
+    if config.docker_rootless and "containers" in config.workloads:  # PROF-07
+        aur.setdefault("docker-rootless-extras", []).append("containers")
+        services = [s for s in services if s != "docker"]
+        disabled.append("docker")
     for p in config.remove_packages:
         packages.pop(p, None)
         aur.pop(p, None)
@@ -105,8 +111,8 @@ def resolve(config: StickConfig, workloads: Mapping[str, Workload]) -> Selection
         packages={p: tuple(ws) for p, ws in sorted(packages.items())},
         aur={p: tuple(ws) for p, ws in sorted(aur.items())},
         assets=tuple(a for w in chosen for a in w.assets),
-        services=tuple(dict.fromkeys(s for w in chosen for s in w.services)),
-        services_disabled=tuple(dict.fromkeys(s for w in chosen for s in w.services_disabled)),
+        services=tuple(services),
+        services_disabled=tuple(disabled),
         first_boot={k: tuple(v) for w in chosen for k, v in w.first_boot.items()},
         licences=tuple(w.licence for w in chosen if w.licence),
     )

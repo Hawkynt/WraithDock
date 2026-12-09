@@ -491,3 +491,55 @@ def test_aur_search_reads_the_rpc_answer_and_marks_the_spec() -> None:
     found = workloads.parse_aur(answer)
     assert [(f.name, f.repo, f.spec) for f in found] == [("yay-bin", "aur", "aur:yay-bin")]
     assert workloads.parse_aur(b"not json") == []
+
+
+# -- the Containers workload (PROF-07) -----------------------------------------------------------
+
+DOCKER = replace(DEV, workloads=("core", "containers"))
+
+
+def plan_for(config: model.StickConfig) -> list[build.Step]:
+    sel = workloads.resolve(config, workloads.catalog())
+    return build.plan(config, sel, build.Target("x.img", 2**36, image=True), build.Ids())
+
+
+def test_rootful_docker_puts_the_developer_in_the_docker_group() -> None:
+    """The documented, root-equivalent default: the daemon runs, the developer may use it."""
+    sel = workloads.resolve(DOCKER, workloads.catalog())
+    assert "docker" in sel.services and "docker-rootless-extras" not in sel.aur
+    useradd = next(s for s in plan_for(DOCKER) if s.what == "user dev")
+    assert "docker" in useradd.argv[useradd.argv.index("-G") + 1].split(",")
+
+
+def test_rootless_docker_has_no_system_daemon_and_no_docker_group() -> None:
+    rootless = replace(DOCKER, docker_rootless=True)
+    sel = workloads.resolve(rootless, workloads.catalog())
+    assert "docker" not in sel.services and "docker" in sel.services_disabled
+    assert "docker-rootless-extras" in sel.aur
+    steps = plan_for(rootless)
+    useradd = next(s for s in steps if s.what == "user dev")
+    assert "docker" not in useradd.argv[useradd.argv.index("-G") + 1].split(",")
+    argvs = [" ".join(s.argv) for s in steps]
+    assert any("--add-subuids" in a and "dev" in a for a in argvs)
+    assert any("--global enable docker.socket" in a for a in argvs)
+    env = next(s for s in steps if s.file == "etc/profile.d/docker-rootless.sh")
+    assert "XDG_RUNTIME_DIR/docker.sock" in env.content
+
+
+def test_rootless_needs_the_containers_workload() -> None:
+    problems = model.validate(replace(DEV, docker_rootless=True))
+    assert any(p.field == "workloads" and "Containers" in p.message for p in problems)
+
+
+def test_docker_never_listens_on_tcp() -> None:
+    """PROF-07: no daemon.json hosts and no -H tcp:// anywhere in the plan."""
+    for config in (DOCKER, replace(DOCKER, docker_rootless=True)):
+        text = " ".join(" ".join(s.argv) + s.content for s in plan_for(config))
+        assert "tcp://" not in text
+
+
+def test_the_rootless_socket_is_enabled_after_its_package_is_installed() -> None:
+    whats = [s.what for s in plan_for(replace(DOCKER, docker_rootless=True))]
+    installed = whats.index("install the packages built from source")
+    assert whats.index("rootless Docker in every user session") > installed
+    assert whats.index("subordinate user and group IDs for dev") > whats.index("user dev")

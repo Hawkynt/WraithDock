@@ -84,6 +84,7 @@ class StickConfig:
     archive_date: str = ""  # YYYY/MM/DD pins every package (IMG-17)
     remote_unlock: bool = False
     recovery_key: bool = False  # a second LUKS key from systemd-cryptenroll, shown once (IMG-25)
+    docker_rootless: bool = False  # PROF-07: Docker per user instead of a root-equivalent group
     schema: int = SCHEMA
 
     @property
@@ -104,6 +105,8 @@ def validate(config: StickConfig, ram_gib: float = 8.0) -> list[Problem]:
         out.append(Problem("hostname", "RFC 1123: 1-63 of a-z, 0-9, '-', not at either end"))
     if not config.users:
         out.append(Problem("users", "a development user is required"))
+    if config.docker_rootless and "containers" not in config.workloads:
+        out.append(Problem("workloads", "rootless Docker needs the Containers workload"))
     for user in config.users:
         if not USERNAME.match(user.name) or user.name == "root":
             out.append(Problem("users", f"invalid user name {user.name!r}"))

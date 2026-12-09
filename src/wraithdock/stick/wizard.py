@@ -412,6 +412,7 @@ class Wizard:
         self.keys.get_buffer().set_text("\n".join(c.developer.ssh_keys))
         self.root_locked.set_active(c.root == "locked")
         self.recovery.set_active(c.recovery_key)
+        self.rootless.set_active(c.docker_rootless)
         self.remote.set_active(c.remote_unlock)
         for widget, value in (
             (self.locale, c.locale),
@@ -552,6 +553,14 @@ class Wizard:
             check.connect("toggled", self.workload_toggled)
             inner.pack_start(check, False, False, 0)
             self.picks[wid] = check
+            if wid == "containers":  # PROF-07
+                self.rootless = gtk.CheckButton(
+                    label="    Rootless Docker: a daemon per user, no docker group "
+                    "(membership in that group is root-equivalent)",
+                    active=self.config.docker_rootless,
+                )
+                self.rootless.connect("toggled", self.workload_toggled)
+                inner.pack_start(self.rootless, False, False, 0)
         self.tabs = tabs
         self.additions, self.removals = self.config.add_packages, self.config.remove_packages
         extra = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=6, margin=8)
@@ -681,6 +690,7 @@ class Wizard:
             users=(user, *self.config.users[1:]),
             root="locked" if self.root_locked.get_active() else "password",
             recovery_key=self.recovery.get_active(),
+            docker_rootless=self.rootless.get_active(),
             remote_unlock=self.remote.get_active(),
             locale=self.locale.get_text().strip(),
             keymap=self.keymap.get_text().strip(),

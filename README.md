@@ -222,11 +222,13 @@ Workloads are package manifests in the repository, chosen in the wizard like Vis
 | DOS / BASIC | PB-Compiler (`pbc`), DOSBox-X; optional DOSBox-staging, FreeDOS tools, QB64 |
 | Archives | 7-Zip, zstd, xz, lz4, brotli, lzip, zip, cabextract |
 | Office | LibreOffice with explicit VBA compatibility limitations |
-| Containers | Docker Engine, Compose, Buildx; optional rootless configuration, Podman |
+| Containers | Docker Engine, Compose, Buildx on the `@docker` subvolume, no TCP socket; optional rootless mode, Podman |
 | Virtual machines | QEMU/KVM, libvirt, virt-manager; optional VirtualBox and VMware Workstation |
 | Windows apps | Wine, winetricks; optional Proton (umu-launcher), DXVK/VKD3D-Proton |
 | Web server / Databases | nginx or Apache with PHP; SQLite, PostgreSQL, optional MariaDB, Redis — installed disabled, localhost-only when enabled |
 | AI agents | Codex, Claude Code, Google Antigravity CLI (`agy`), each selectable |
+
+Containers come in two modes. The default runs the system Docker daemon and puts the development user into the `docker` group. Anyone in that group can start a container that mounts `/` and so has root on the node, without a password. Rootless mode (`wraithdock-stick profile new --docker-rootless`, or the checkbox under Containers in the wizard) runs a daemon per user from `docker-rootless-extras`, with subordinate IDs and `DOCKER_HOST` set for every session. In that mode there is no system daemon and no `docker` group. Rootless mode has the usual limits: no ports below 1024 without extra configuration, and overlay storage and cgroup limits depend on the kernel. Neither mode opens a TCP socket.
 
 Resolve actual Arch package names at image build time and record a manifest with versions, sources and checksums where available. Provision vendor tools with documented, versioned sources; if redistribution is not permitted, stage an authenticated first-boot installer rather than shipping an unauthorized binary. The AI agents workload is not ready until the selected agents are installed and `--version` checks pass. Use user-local locations (e.g. `~/.local/bin`, user npm prefix) and persist their settings. No vendor login or token is baked into the image; interactive enrollment happens on the node. Cloud AI calls require the node's Internet access and the user's vendor account.
 

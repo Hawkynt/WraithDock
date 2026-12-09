@@ -420,8 +420,11 @@ def plan(
         )
     if t.tmp == "disk":
         steps.append(Step("on-disk /tmp", (*chroot, "systemctl", "mask", "tmp.mount")))
+    containers = "containers" in config.workloads
+    # PROF-07: rootful Docker means the docker group, which is root-equivalent (README, Containers)
+    docker = ("docker",) if containers and not config.docker_rootless else ()
     for i, user in enumerate(config.users):
-        groups = ",".join(dict.fromkeys(("wheel",) * (i == 0) + user.groups))
+        groups = ",".join(dict.fromkeys(("wheel", *docker) * (i == 0) + user.groups))
         steps.append(
             Step(
                 f"user {user.name}",
@@ -519,6 +522,8 @@ def plan(
             )
         )
     steps += source_steps(list(selection.aur))
+    if containers and config.docker_rootless:  # its user units came with the source builds
+        steps += rootless_docker(config.developer.name)
     for asset in selection.assets:
         steps.append(
             Step(
@@ -566,6 +571,40 @@ def plan(
             Step("detach loops", ("losetup", "--detach", "{loop1}", "{loop2}"), teardown=True)
         ]
     return steps
+
+
+ROOTLESS_ENV = (
+    "# Docker per user (rootless, PROF-07): the client talks to the user's own daemon\n"
+    'export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"\n'
+)
+
+
+def rootless_docker(user: str) -> list[Step]:
+    """Subordinate IDs for the developer and the user socket of docker-rootless-extras for
+    every user session; no system daemon, no docker group."""
+    return [
+        Step(
+            f"subordinate user and group IDs for {user}",
+            (
+                *CHROOT,
+                "usermod",
+                "--add-subuids",
+                "100000-165535",
+                "--add-subgids",
+                "100000-165535",
+                user,
+            ),
+        ),  # fmt: skip
+        Step(
+            "rootless Docker in every user session",
+            (*CHROOT, "systemctl", "--global", "enable", "docker.socket"),
+        ),  # fmt: skip
+        Step(
+            "DOCKER_HOST for the user daemon",
+            file="etc/profile.d/docker-rootless.sh",
+            content=ROOTLESS_ENV,
+        ),  # fmt: skip
+    ]
 
 
 def source_steps(specs: Iterable[str]) -> list[Step]:
