@@ -7,4 +7,4 @@ aur = ["umu-launcher"]
 aur_optional = []
 services = []
 services_disabled = []
-requires = []
+requires = ["vulkan"]  # Proton and DXVK; plain Wine runs without (PROF-20)

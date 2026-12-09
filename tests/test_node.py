@@ -452,3 +452,45 @@ def test_remote_unlock_carries_no_node_secret_and_forces_the_agent(node: state.S
     assert line.startswith('command="') and "--query" in line and "no-port-forwarding" in line
     unit = root / "etc/systemd/system/sysinit.target.wants" / unlock.UNIT
     assert unit.is_symlink() and "/etc/ssh/" not in unlock.SERVICE
+
+
+# -- hardware prerequisites (PRD-08 PROF-20) -----------------------------------------------------
+
+
+def fake_root(tmp_path: Path, flags: str, workloads: list[str], kvm: bool = False) -> Path:
+    (tmp_path / "proc").mkdir(parents=True)
+    (tmp_path / "proc/cpuinfo").write_text(f"processor\t: 0\nflags\t\t: fpu {flags} sse2\n")
+    lib = tmp_path / "var/lib/wraithdock"
+    lib.mkdir(parents=True)
+    (lib / "manifest.json").write_text(json.dumps({"selected_workloads": workloads}))
+    if kvm:
+        (tmp_path / "dev").mkdir()
+        (tmp_path / "dev/kvm").touch()
+    return tmp_path
+
+
+def test_a_vm_workload_without_vtx_is_reported_not_fatal(tmp_path: Path) -> None:
+    from wraithdock.node import hardware
+
+    root = fake_root(tmp_path, "lm", ["core", "vms"])
+    missing = hardware.missing(root)
+    assert len(missing) == 1 and "VT-x/AMD-V" in missing[0] and "Virtual machines" in missing[0]
+
+
+def test_vtx_present_or_no_vm_workload_reports_nothing(tmp_path: Path) -> None:
+    from wraithdock.node import hardware
+
+    assert hardware.missing(fake_root(tmp_path / "a", "vmx lm", ["core", "vms"], kvm=True)) == []
+    assert hardware.missing(fake_root(tmp_path / "b", "lm", ["core", "python"])) == []
+
+
+def test_proton_wants_a_vulkan_driver(tmp_path: Path) -> None:
+    from wraithdock.node import hardware
+
+    root = fake_root(tmp_path, "lm", ["core", "windows"])
+    assert any("Vulkan" in m for m in hardware.missing(root))
+    (root / "usr/share/vulkan/icd.d").mkdir(parents=True)
+    (root / "usr/share/vulkan/icd.d/radeon_icd.x86_64.json").write_text("{}")
+    (root / "dev/dri").mkdir(parents=True)
+    (root / "dev/dri/renderD128").touch()
+    assert hardware.missing(root) == []

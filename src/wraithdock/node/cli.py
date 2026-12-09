@@ -22,7 +22,7 @@ from pathlib import Path
 
 from wraithdock import __version__
 from wraithdock.common.records import RecordError, parse
-from wraithdock.node import discovery, sessions, state, trust, unlock, updates
+from wraithdock.node import discovery, hardware, sessions, state, trust, unlock, updates
 
 SOCKET = "/run/wraithdock-sign.sock"
 RUNTIME = Path("/run/wraithdock")
@@ -95,6 +95,7 @@ def status_text(st: state.State, for_agetty: bool = False) -> str:
         f"  pairing     {'OPEN' if trust.window_open(RUNTIME) else 'closed'}"
         "  (open with: sudo wraithdock-node pair)\n"
         + (f"  WARNING     {warning}\n" if warning else "")
+        + "".join(f"  missing     {m}\n" for m in hardware.missing(st.root))  # PROF-20
     )
 
 
