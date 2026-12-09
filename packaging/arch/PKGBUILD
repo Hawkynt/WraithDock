@@ -12,7 +12,7 @@ license=(LGPL-3.0-or-later)
 # namcap wants every split package's dependencies here as well.
 makedepends=(git python-build python-installer python-setuptools python-wheel
              python glib2 gtk3 python-gobject openssh avahi nss-mdns tmux xpra qrencode
-             arch-install-scripts cryptsetup btrfs-progs dosfstools util-linux gnupg psmisc)
+             arch-install-scripts cryptsetup btrfs-progs dosfstools util-linux gnupg psmisc devtools sudo)
 source=("wraithdock::git+file://$PWD/../.." wraithdock-ui.desktop wraithdock-tray.desktop)
 sha256sums=('SKIP' 'SKIP' 'SKIP')
 
