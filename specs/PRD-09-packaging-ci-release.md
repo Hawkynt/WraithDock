@@ -47,5 +47,5 @@ Adapt the repository template (created from `Hawkynt/RepositoryTemplate`, which 
 
 ## Open questions
 
-1. Signing tool: minisign (simple, small) vs GPG (familiar to Arch users). *Recommendation:* minisign for images, GPG for packages if they go to a pacman repo.
+1. ~~Signing tool~~ *Decided:* minisign with an Ed25519 key (`minisign.pub` in the repository root), so minisign 0.x and 2.x both verify it. Every release file gets a `.minisig`, and `SHA256SUMS` lists them. GPG is reconsidered only if packages go to a pacman repository.
 2. Stick-image test builds need root or `systemd-nspawn`/loop devices. Decide between GitHub-hosted runners with `sudo` and a self-hosted Arch runner.

@@ -71,6 +71,12 @@ All rows describe intended support. Experimental entries must not be advertised 
 - **Existing Arch host:** install the future `wraithdock-node` package, initialize identity, enable node services and configure access. No reinstallation required.
 - **Client package:** future `wraithdock-client` package enables a graphical-session user service and installs the launcher, CLI and display integration.
 
+**Verifying a download:** every release file comes with a minisign signature, and `SHA256SUMS` lists them all. The public key is [`minisign.pub`](minisign.pub), also in the pinned "Release signing key" issue:
+
+```sh
+minisign -Vm wraithdock-<version>.tar.gz -P RWS7+k8O/Dd5RxJYAg0sOYlVI+p6urrJUT7HDRGLWpH34q36uAMEXLs1
+```
+
 ### Why a writable image instead of a conventional live ISO?
 
 Use a normal, fully installed Arch root filesystem on USB, prepared with `pacstrap` by the stick wizard. A read-only live ISO plus overlay introduces unnecessary package, container-storage and update complications. `archiso` remains useful as an optional bootstrap/rescue medium. See [Arch on removable media](https://wiki.archlinux.org/title/Install_Arch_Linux_on_a_removable_medium). And it is always fully encrypted, so a stick taken away from one of our nodes does not compromise our data.
