@@ -20,6 +20,7 @@ from harness.lab import docker
 IMAGE = "wraithdock-builder"
 REPO = Path(__file__).resolve().parents[2]
 PASSPHRASE = "correct horse battery staple"  # noqa: S105 - the throwaway test stick's own
+OSC = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")  # terminal escapes, not output
 PASSWORD = "dev-password-for-tests"  # noqa: S105 - test stick only
 OVMF = "/usr/share/edk2/x64/OVMF_CODE.4m.fd"
 OVMF_VARS = "/usr/share/edk2/x64/OVMF_VARS.4m.fd"
@@ -110,8 +111,10 @@ class Machine:
     def run(self, command: str, timeout: float = 120) -> str:
         marker = secrets.token_hex(4)
         self.send(f"echo B{marker}; {command}; echo E{marker}\n")
-        m = self.expect(rf"\nB{marker}\r?\n(.*?)\r?\nE{marker}", timeout)
-        return m[1].replace("\r", "")
+        # Not anchored at a line start: systemd's shell integration prefixes OSC 3008 escapes.
+        # The echoed command cannot match, there B<marker> is followed by ';', not a newline.
+        m = self.expect(rf"B{marker}\r?\n(.*?)\r?\n[^\n]*?E{marker}", timeout)
+        return OSC.sub("", m[1]).replace("\r", "")
 
     def sudo(self, command: str) -> str:
         return self.run(f"printf '%s\\n' '{PASSWORD}' | sudo -S -p '' {command}")
@@ -124,4 +127,4 @@ class Machine:
 
     def kill(self) -> None:
         self.proc.kill()
-        self.builder.sh("pkill -f qemu-system || true")
+        self.builder.sh("pkill -f '[q]emu-system' || true")  # [q]: not this shell's own argv
