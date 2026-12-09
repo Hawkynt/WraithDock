@@ -212,6 +212,8 @@ def parser() -> argparse.ArgumentParser:
     what.add_argument("--system", dest="what", action="store_const", const="system")
     what.add_argument("--all", dest="what", action="store_const", const="all")
     sub.add_parser("first-boot", help=argparse.SUPPRESS)
+    ident = sub.add_parser("identity", help="after a 'moved or cloned' warning (IMG-21)")
+    ident.add_argument("action", choices=["confirm-move", "reinitialize"])
     wl = sub.add_parser("workloads", help="add or remove workloads on this node (PROF-15)")
     wl.add_argument("action", choices=["add", "remove", "list"])
     wl.add_argument("names", nargs="*")
@@ -301,7 +303,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 publish(st)
             print(f"node initialised for user {args.user}")
         case "status":
-            print(status_text(st), end="")
+            try:
+                print(status_text(st), end="")
+            except PermissionError:  # the state is root's: show the screen root last published
+                issue = st.root / "etc/issue.d/50-wraithdock.issue"
+                text = issue.read_text() if issue.exists() else "no status published yet\n"
+                print(text.replace("\\4  \\6", "(see: ip -brief address)"), end="")
         case "publish":
             publish(st, not args.no_details, not args.no_advertise)
         case "generation":
@@ -333,6 +340,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             return update(args.what or "all")
         case "first-boot":
             return updates.first_boot(Path.home())
+        case "identity":
+            if os.geteuid() != 0:
+                print(
+                    "identity changes need root: sudo wraithdock-node identity …", file=sys.stderr
+                )
+                return 4
+            serial = state.root_disk_serial()
+            if args.action == "confirm-move":
+                st.confirm_move(serial)
+                print(f"move confirmed: this stick is now recorded as serial {serial}")
+            else:
+                user = str(st.node().get("user", "dev"))
+                node = st.reinitialize(serial)
+                init(Path("/"), user, str(node["hostname"]))
+                subprocess.run(["systemctl", "reload-or-restart", "sshd"], check=False)
+                print(f"new identity {node['id']}; every client must bind again")
+            publish(st)
+            return 0
         case "workloads":
             if args.action == "list":
                 from wraithdock.stick import workloads

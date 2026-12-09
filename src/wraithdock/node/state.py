@@ -80,6 +80,31 @@ class State:
             )
         return ""
 
+    def confirm_move(self, current_serial: str) -> None:
+        """IMG-21 "confirm move": the same stick, a new device serial (e.g. a new enclosure)."""
+        record_path = self.path("boot-device")
+        record = json.loads(record_path.read_text()) if record_path.exists() else {}
+        write(record_path, json.dumps(record | {"schema": 1, "serial": current_serial}) + "\n")
+
+    def reinitialize(self, current_serial: str) -> dict[str, object]:
+        """IMG-21 "re-initialize identity": a clone becomes a node of its own. New UUID, CA,
+        signing key and SSH host keys; every binding, principal and renewal key is dropped, so
+        no client of the original trusts the copy or is trusted by it."""
+        hostname = str(self.node()["hostname"]) if self.path("node.json").exists() else ""
+        for name in ("node.json", "krl", "renew_keys", "boot-device"):
+            self.path(name).unlink(missing_ok=True)
+        for sub in ("ca", "bindings", "principals"):
+            for item in self.path(sub).glob("*") if self.path(sub).exists() else ():
+                if item.is_file():
+                    item.unlink()
+        ssh = self.root / "etc/ssh"
+        for key in ssh.glob("ssh_host_*key*") if ssh.exists() else ():
+            key.unlink()
+        subprocess.run(["ssh-keygen", "-A", "-f", str(self.root)], check=True)
+        node = self.ensure_identity(hostname)
+        self.confirm_move(current_serial)
+        return node
+
 
 def write(path: Path, text: str, mode: int = 0o600) -> None:
     """Atomic replace; returns without touching the file when nothing changed (NODE-07)."""

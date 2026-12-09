@@ -87,6 +87,23 @@ def test_clone_detection(node: state.State) -> None:
     assert node.boot_identity("SERIAL-A") == ""  # first boot of an image-built stick adopts it
     assert node.boot_identity("SERIAL-A") == ""
     assert "moved or cloned" in node.boot_identity("SERIAL-B")
+    node.confirm_move("SERIAL-B")
+    assert node.boot_identity("SERIAL-B") == ""
+
+
+def test_reinitialized_clone_shares_nothing_with_the_original(node: state.State) -> None:
+    ssh = node.root / "etc/ssh"
+    ssh.mkdir(parents=True, exist_ok=True)
+    (ssh / "ssh_host_ed25519_key").write_text("original")
+    node.path("bindings", "c1.json").write_text("{}")
+    before, ca = node.node(), node.path("ca", "user_ca.pub").read_text()
+    node.boot_identity("SERIAL-A")
+    after = node.reinitialize("SERIAL-C")
+    assert after["id"] != before["id"] and after["hostname"] == before["hostname"]
+    assert node.path("ca", "user_ca.pub").read_text() != ca
+    assert not list(node.path("bindings").iterdir())
+    assert (ssh / "ssh_host_ed25519_key").read_text() != "original"
+    assert node.boot_identity("SERIAL-C") == ""
 
 
 # -- discovery (NODE-04..07, AC-1, AC-2) ---------------------------------------------------------

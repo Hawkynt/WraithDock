@@ -58,20 +58,28 @@ class Builder:
 class Machine:
     """One boot of a stick image; `run()` executes a command on its serial console."""
 
-    def __init__(self, builder: Builder, image: str, ram_mib: int = 2048, serial: str = "STICK1"):
+    def __init__(
+        self,
+        builder: Builder,
+        image: str,
+        ram_mib: int = 2048,
+        serial: str = "STICK1",
+        nic: str = "virtio-net-pci",
+        cpus: int = 2,
+    ):
         self.builder = builder
         self.log = ""
         vars_copy = f"/work/vars-{secrets.token_hex(2)}.fd"
         builder.sh(f"cp {OVMF_VARS} {vars_copy}")
         accel = "-accel kvm -cpu host" if Path("/dev/kvm").exists() else "-accel tcg"
         argv = (
-            f"exec qemu-system-x86_64 -machine q35 {accel} -m {ram_mib} -smp 2 -nographic "
+            f"exec qemu-system-x86_64 -machine q35 {accel} -m {ram_mib} -smp {cpus} -nographic "
             f"-drive if=pflash,format=raw,readonly=on,file={OVMF} "
             f"-drive if=pflash,format=raw,file={vars_copy} "
             f"-drive file=/work/{image},if=none,id=stick,format=raw "
             f"-device qemu-xhci -device usb-storage,drive=stick,serial={serial},removable=on "
             "-drive file=/work/sentinel.img,if=virtio,format=raw "
-            "-nic user,model=virtio-net-pci -serial mon:stdio"
+            f"-nic user,model={nic} -serial mon:stdio"
         )
         self.proc = subprocess.Popen(
             ["docker", "exec", "-i", builder.name, "bash", "-c", argv],

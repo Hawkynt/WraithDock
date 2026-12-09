@@ -30,6 +30,10 @@ def stick(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Builder]:
         yield builder
 
 
+def zram_mib(machine: Machine) -> float:
+    return int(machine.run("cat /sys/block/zram0/disksize")) / 2**20
+
+
 def sentinel(builder: Builder) -> str:
     return hashlib.sha256((builder.work / "sentinel.img").read_bytes()).hexdigest()
 
@@ -53,7 +57,8 @@ def test_boots_unlocks_persists_and_leaves_other_disks_alone(stick: Builder) -> 
         assert first.sudo("test -s /var/lib/wraithdock/manifest.json && echo m") == "m"
         assert first.run("findmnt -no FSTYPE /") == "btrfs"
         assert "crypt" in first.run("lsblk -no TYPE | sort -u")
-        assert first.run("cat /sys/block/zram0/disksize") == str(1024 * 2**20)  # 2 GiB * 0.5
+        assert 900 <= zram_mib(first) <= 1024  # half of the RAM the kernel reports at 2 GiB
+        host_key = first.run("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub")
         assert first.run("findmnt -no FSTYPE /tmp") == "tmpfs"
         assert first.run("passwd -S root | cut -d' ' -f2") == "L"
         first.run("echo persisted > ~/mark")
@@ -62,12 +67,14 @@ def test_boots_unlocks_persists_and_leaves_other_disks_alone(stick: Builder) -> 
         first.kill()
     assert sentinel(stick) == before
 
-    second = Machine(stick, "stick.img", ram_mib=4096, serial="STICK1")
+    # Other virtual hardware: more RAM and CPUs, another network card. Same node (AC-3).
+    second = Machine(stick, "stick.img", ram_mib=16384, serial="STICK1", nic="e1000e", cpus=4)
     try:
         second.unlock_and_login("wd-e2e")
         assert second.run("cat ~/mark") == "persisted"
         assert second.sudo("cat /var/lib/wraithdock/node.json") == node
-        assert second.run("cat /sys/block/zram0/disksize") == str(2048 * 2**20)
+        assert second.run("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub") == host_key
+        assert 7000 <= zram_mib(second) <= 8192  # half the RAM, capped at 8 GiB (AC-11)
         second.poweroff()
     finally:
         second.kill()
@@ -79,3 +86,22 @@ def test_no_plaintext_identity_on_the_image(stick: Builder) -> None:
         """grep -c --binary-files=text '"hostname": "wd-e2e"' /work/stick.img || true"""
     )
     assert hits.strip() == "0"
+
+
+def test_a_copied_stick_is_told_apart_and_can_become_a_node_of_its_own(stick: Builder) -> None:
+    """AC-4 / IMG-21: a byte copy on another device blocks enrollment until it is re-initialised,
+    which gives it an identity of its own."""
+    stick.sh("cp --reflink=auto /work/stick.img /work/clone.img")
+    clone = Machine(stick, "clone.img", ram_mib=2048, serial="CLONE9")
+    try:
+        clone.unlock_and_login("wd-e2e")
+        before = clone.sudo("cat /var/lib/wraithdock/node.json")
+        assert "moved or cloned" in clone.sudo("wraithdock-node status 2>&1")
+        assert "pairing blocked" in clone.sudo("wraithdock-node pair 2>&1; echo rc=$?")
+        assert "every client must bind again" in clone.sudo("wraithdock-node identity reinitialize")
+        assert clone.sudo("cat /var/lib/wraithdock/node.json") != before
+        assert "moved or cloned" not in clone.sudo("wraithdock-node status 2>&1")
+        clone.poweroff()
+    finally:
+        clone.kill()
+        stick.sh("rm -f /work/clone.img")
