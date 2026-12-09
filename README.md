@@ -63,13 +63,19 @@ All rows describe intended support. Experimental entries must not be advertised 
 
 ## 📦 Installation
 
-**Project status: design / pre-alpha. No WraithDock packages or images are published yet.** The following describes the release installation contract, not an available installer.
+**Project status: pre-release.** Everything below is implemented and tested in CI (unit tests, a container lab with real OpenSSH, Avahi, tmux and Xpra, and sticks booted in QEMU). Nightly builds are published as dated prereleases; there is no stable release yet, and the physical hardware matrix is still being filled in. Install from a checkout until the AUR packages exist:
+
+```bash
+git clone https://github.com/Hawkynt/WraithDock.git
+cd WraithDock/packaging/arch
+makepkg -si          # pick wraithdock-stick, wraithdock-node and/or wraithdock-client
+```
 
 - **Node:** x86-64 PC, USB boot support, wired Ethernet or configured Wi-Fi, sufficient RAM for the chosen workload. UEFI first; legacy BIOS support follows. Use a quality USB 3.x SSD or high-end flash drive, preferably 128 GB or larger for the full development profile. ARM64 and arbitrary GPU hardware are not initial guarantees.
 - **Client:** Arch Linux with a graphical session, OpenSSH, a local terminal emulator and a supported launcher integration. Other Linux distributions can follow without changing the protocols.
-- **Stick:** install the future `wraithdock-stick` package on an Arch machine and run the wizard. It asks for the stick's encryption passphrase, users and passwords, root policy, hostname, locale and Wi-Fi, workloads and tuning, then writes exactly one encrypted stick (this erases that device). Profiles without secrets can be saved and reused for the next stick. No generic node image is published; every stick has its own secrets and identity. A stick never installs onto or mounts internal disks.
-- **Existing Arch host:** install the future `wraithdock-node` package, initialize identity, enable node services and configure access. No reinstallation required.
-- **Client package:** future `wraithdock-client` package enables a graphical-session user service and installs the launcher, CLI and display integration.
+- **Stick:** install the `wraithdock-stick` package on an Arch machine and run the wizard. It asks for the stick's encryption passphrase, users and passwords, root policy, hostname, locale and Wi-Fi, workloads and tuning, then writes exactly one encrypted stick (this erases that device). Profiles without secrets can be saved and reused for the next stick. No generic node image is published; every stick has its own secrets and identity. A stick never installs onto or mounts internal disks.
+- **Existing Arch host:** install the `wraithdock-node` package, initialize identity, enable node services and configure access. No reinstallation required.
+- **Client package:** the `wraithdock-client` package enables a graphical-session user service and installs the launcher, CLI and display integration.
 
 **Verifying a download:** every release file comes with a minisign signature, and `SHA256SUMS` lists them all. The public key is [`minisign.pub`](minisign.pub), also in the pinned "Release signing key" issue:
 
@@ -424,7 +430,7 @@ Only two WraithDock-specific services need to be continuously running: the node 
 
 Use Python 3 for the thin node/client integration and GTK/PyGObject UI, following the Arch system Python version; use type annotations and small typed models. This keeps the core close to Xpra's Python implementation and avoids maintaining two UI runtimes. Shell scripts are appropriate for image assembly and package provisioning, not certificate policy or complex state machines. Use standard-library SQLite for atomic persistent client records and a local Unix socket or D-Bus for GUI/CLI communication. Use subprocess argument arrays and bounded/versioned JSON for node metadata over SSH exec. No new network daemon protocol or serialized application objects; standard SSH carries control traffic. No mandatory server database, broker, container orchestrator, web frontend or duplicated SSH implementation.
 
-Repository layout (planned; keep one monorepo until proven otherwise):
+Repository layout (one monorepo):
 
 ```text
 WraithDock/
@@ -466,9 +472,11 @@ Use existing template CI conventions, but replace .NET-only build jobs with Pyth
 | [qrencode](https://fukuchi.org/works/qrencode/) | Pairing QR generation; use maintained decoding tools for scan support |
 | [QEMU](https://www.qemu.org/) / OVMF | Boot and end-to-end testing |
 
+Licences: the Xpra Relay is also under the GPL, and a stick is built from Arch packages under their own licences. [docs/licences.md](docs/licences.md) has the review, including the components that need your acceptance.
+
 ## ⚠️ Limitations
 
-- This is a pre-implementation README, not a claim that the system exists. CLI contracts, component paths and supported hardware need validation during implementation.
+- Pre-release: CLI contracts may still change before 1.0, and physical hardware has been checked on fewer machines than the hardware matrix asks for. [docs/compatibility](docs/compatibility/README.md) says what has been measured.
 - Client reboot is recoverable while the node stays alive; node power loss, USB removal, display-server crash or application crash can destroy process state. Stored files and identities are not equivalent to a RAM snapshot.
 - Xpra's native Wayland server is experimental; OpenGL/EGL and GPU passthrough/acceleration depend on backend, drivers and application. XWayland/local desktop compatibility, exact window identity reuse and offline overlay integration require a real implementation spike. Do not promise arbitrary Vulkan, DRM/KMS or GPU workloads in the first release.
 - Native GUI widget appearance comes from the remote toolkit and theme; desktop decoration, input and positioning are local where supported. Some Wayland compositors do not permit arbitrary global window placement or desktop icons.
@@ -480,28 +488,16 @@ Use existing template CI conventions, but replace .NET-only build jobs with Pyth
 
 ## 🛠️ Building
 
-### Bootstrap the repository
+### Build interface
 
-Create a repository from the existing template (private initially; choose public explicitly if desired):
-
-```bash
-gh repo create Hawkynt/WraithDock --template Hawkynt/RepositoryTemplate --private --clone
-cd WraithDock
-git switch -c feat/wraithdock-bootstrap
-```
-
-Copy this README into the root. Update `AGENTS.md`, `CONTRIBUTING.md`, package metadata, and the CI/generation workflows to remove .NET-only assumptions. Keep the template's signed generated commits, smoke/full split, merge train, file-derived versioning and LGPL license. Remove unused NuGet publishing. Do not enable the strict GUI README gate before the generated screenshots exist; this bootstrap README intentionally has no fabricated hero or screenshots and is not yet a passing GUI README check.
-
-### Planned build interface
-
-With the Python package (bootstrapped; see CONTRIBUTING.md), the standard entry points are:
+The standard entry points:
 
 ```bash
 python -m venv --system-site-packages .venv
 source .venv/bin/activate
 python -m pip install -e '.[test]'
-python -m pytest -m 'not integration and not image'
-python -m pytest -m integration
+python -m pytest -m 'not (slow or end_to_end or os_integration or external_interop or polyglot_interop or performance)'
+python -m pytest                                   # everything; the lab and QEMU tiers need Docker and KVM
 python -m build
 ```
 
@@ -513,7 +509,7 @@ sudo wraithdock-stick create --profile worker.wdstick.toml --device /dev/sdX
 sudo wraithdock-stick create --profile test.wdstick.toml --image-file dist/test-node.img
 ```
 
-Use Linux/Arch build runners or disposable Arch VMs/containers with the required privileges; never run destructive disk tests against runner host drives. Publish Arch packages, SHA-256 sums and signatures; no node image is published. Keep full image build and boot tests in the full CI tier, quick unit tests and static checks in smoke; perform a smaller integration smoke where practical. The template's shared README checker, release notes, versioning and branch-generated screenshot workflows should be reused rather than copied.
+Use Linux/Arch build runners or disposable Arch VMs/containers with the required privileges; never run destructive disk tests against runner host drives. Releases publish the Python packages, the relay source, `SHA256SUMS` and minisign signatures; no node image is published. Smoke runs the fast tier and static checks, the merge train the full battery, and `integration.yml` the container lab and the QEMU stick tests.
 
 ## 🤝 Contributing
 
@@ -532,4 +528,4 @@ If this project saves you time or money, consider supporting its development:
 
 ## 📜 License
 
-Licensed under LGPL-3.0-or-later — see [LICENSE](LICENSE). The Xpra Relay is also under the GPL, and a stick is built from Arch packages under their own licences. [docs/licences.md](docs/licences.md) has the review, including the components that need your acceptance.
+Licensed under LGPL-3.0-or-later — see [LICENSE](LICENSE).
