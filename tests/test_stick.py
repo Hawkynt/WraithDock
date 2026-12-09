@@ -698,3 +698,57 @@ def test_nginx_hands_php_to_php_fpm(tmp_path: Path) -> None:
     text = nginx.read_text()
     assert text.count("fastcgi_pass unix:/run/php-fpm/php-fpm.sock;") == 1
     assert text.index("fastcgi_pass unix:") < text.index("location / {")
+
+
+# -- desktop session (PROF-17, PROF-18, AC-9) ----------------------------------------------------
+
+TILE = replace(
+    DEV,
+    workloads=("core", "remote-gui", "desktop"),
+    desktop_session="tilewin",
+    display_manager="sddm",
+    add_packages=("wd:failbrauwser",),
+)
+
+
+def test_the_default_session_and_display_manager_are_installed_and_enabled() -> None:
+    selection = workloads.resolve(TILE, workloads.catalog())
+    assert workloads.SESSIONS["tilewin"].package in selection.aur
+    assert "wd:failbrauwser" in selection.aur and "sddm" in selection.packages
+    assert "sddm" in selection.services
+    gnome = replace(TILE, desktop_session="gnome", display_manager="gdm")
+    picked = workloads.resolve(gnome, workloads.catalog())
+    assert "gnome" in picked.packages and "gdm" in picked.services and "sddm" not in picked.packages
+
+
+def test_no_session_means_no_display_manager() -> None:
+    plain = replace(TILE, desktop_session="", display_manager="sddm")
+    assert "sddm" not in workloads.resolve(plain, workloads.catalog()).services
+
+
+def test_session_choices_are_validated() -> None:
+    assert set(model.SESSION_NAMES) == set(workloads.SESSIONS)
+    assert model.validate(TILE) == []
+    fields = {p.field for p in model.validate(replace(TILE, desktop_session="cde"))}
+    assert "desktop_session" in fields
+    fields = {p.field for p in model.validate(replace(TILE, display_manager="xdm"))}
+    assert "display_manager" in fields
+    no_workload = replace(TILE, workloads=("core",))
+    assert "desktop_session" in {p.field for p in model.validate(no_workload)}
+
+
+def test_any_file_manager_goes_with_any_session() -> None:
+    """PROF-18: no fixed pairings."""
+    for session in workloads.SESSIONS:
+        for manager in ("wd:failbrauwser", "thunar", "dolphin", "nautilus"):
+            config = replace(TILE, desktop_session=session, add_packages=(manager,))
+            selection = workloads.resolve(config, workloads.catalog())
+            assert manager in {*selection.packages, *selection.aur}
+
+
+def test_the_plan_makes_the_chosen_session_the_default() -> None:
+    steps, _ = make_plan(TILE)
+    files = {s.file: s.content for s in steps if s.file}
+    user = files["var/lib/AccountsService/users/dev"]
+    assert "Session=tilewin" in user
+    assert "Session=/usr/share/wayland-sessions/tilewin.desktop" in files["var/lib/sddm/state.conf"]

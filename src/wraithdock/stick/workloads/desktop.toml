@@ -1,10 +1,10 @@
 schema = 1
 name = "Desktop session"
-description = "A local session for PCs with a screen; pick the desktops on the packages tab."
-packages = ["sddm"]
+description = "A local session for PCs with a screen: tileWin, KDE Plasma, GNOME or Xfce; more sessions side by side on the packages tab."
+packages = []  # the session and display manager follow the wizard's choice
 optional = ["plasma-meta", "gnome", "xfce4", "xfce4-goodies"]
 aur = []
-aur_optional = ["tilewin", "tilewin-panel"]
+aur_optional = ["git+https://github.com/KsmBl/tileWin.git#subdir=packaging/aur"]
 services = []
 services_disabled = []
 requires = []

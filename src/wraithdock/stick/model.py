@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA = 1
+SESSION_NAMES = ("tilewin", "plasma", "gnome", "xfce")  # wraithdock.stick.workloads.SESSIONS
+DISPLAY_MANAGERS = ("sddm", "gdm", "lightdm")
 HOSTNAME = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 SSID = re.compile(r"^[^/\\\x00-\x1f\x7f]{1,32}$")
 USERNAME = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
@@ -87,6 +89,8 @@ class StickConfig:
     docker_rootless: bool = False  # PROF-07: Docker per user instead of a root-equivalent group
     start_services: tuple[str, ...] = ()  # PROF-19: server services the user starts at boot
     accepted_licences: tuple[str, ...] = ()  # PROF-21: what the user accepted, never preset
+    desktop_session: str = ""  # PROF-17: the default local session; "" = remote windows only
+    display_manager: str = "sddm"
     schema: int = SCHEMA
 
     @property
@@ -116,6 +120,12 @@ def validate(config: StickConfig, ram_gib: float = 8.0) -> list[Problem]:
         out.append(Problem("users", "user names must be unique"))
     if config.root not in ("locked", "password"):
         out.append(Problem("root", "root is either 'locked' or has a 'password'"))
+    if config.desktop_session and config.desktop_session not in SESSION_NAMES:
+        out.append(Problem("desktop_session", f"one of {', '.join(SESSION_NAMES)}"))
+    if config.desktop_session and "desktop" not in config.workloads:
+        out.append(Problem("desktop_session", "a default session needs the Desktop workload"))
+    if config.display_manager not in DISPLAY_MANAGERS:
+        out.append(Problem("display_manager", f"one of {', '.join(DISPLAY_MANAGERS)}"))
     if "core" not in config.workloads:
         out.append(Problem("workloads", "the core workload is always installed"))
     if t.swap not in ("none", "zram", "zram+swapfile"):

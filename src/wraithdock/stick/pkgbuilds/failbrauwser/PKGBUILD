@@ -1,0 +1,38 @@
+# Built at stick creation from upstream's source (PRD-08 PROF-16, AC-9); upstream ships no PKGBUILD.
+# The install layout follows upstream's install.sh --prefix /usr.
+pkgname=failbrauwser
+pkgver=1.3
+pkgrel=1
+pkgdesc='Native GTK 3 file manager that opens archives like folders'
+arch=('x86_64')
+url='https://github.com/KsmBl/failBrauwser'
+license=('GPL-3.0-only')
+depends=('gtk3' 'glib2' 'cairo' 'pango' 'gdk-pixbuf2' 'zlib' 'gcc-libs' 'glibc')
+makedepends=('git' 'cargo' 'dotnet-sdk' 'clang' 'lld' 'pkgconf')
+optdepends=('gvfs-smb: smb:// addresses')
+options=('!lto' '!debug')
+source=("failBrauwser::git+https://github.com/KsmBl/failBrauwser.git#tag=v$pkgver")
+sha256sums=('SKIP')
+
+build() {
+	cd failBrauwser
+	export CARGO_HOME="$srcdir/cargo" DOTNET_CLI_HOME="$srcdir/dotnet" NUGET_PACKAGES="$srcdir/nuget"
+	export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+	export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/build"
+	make all
+}
+
+package() {
+	cd failBrauwser
+	local id=org.failbrauwser.FailBrauwser
+	install -Dm755 target/release/failbrauwser "$pkgdir/usr/bin/failbrauwser"
+	install -Dm755 target/helper/fb-archive "$pkgdir/usr/lib/failbrauwser/fb-archive"
+	install -Dm755 target/module/libfailbrauwser-chooser.so \
+		"$pkgdir/usr/lib/failbrauwser/libfailbrauwser-chooser.so"
+	install -Dm644 "data/$id.desktop" "$pkgdir/usr/share/applications/$id.desktop"
+	install -Dm644 "data/icons/$id.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/$id.svg"
+	install -Dm644 data/failbrauwser.portal \
+		"$pkgdir/usr/share/xdg-desktop-portal/portals/failbrauwser.portal"
+	install -Dm644 data/org.freedesktop.impl.portal.desktop.failbrauwser.service \
+		"$pkgdir/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.failbrauwser.service"
+}

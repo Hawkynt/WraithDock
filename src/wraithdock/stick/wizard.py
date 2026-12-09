@@ -565,6 +565,22 @@ class Wizard:
                 start.connect("toggled", self.workload_toggled)
                 inner.pack_start(start, False, False, 0)
                 self.starts[service] = (wid, start)
+            if wid == "desktop":  # PROF-17: the default session and the greeter
+                row = gtk.Box(spacing=8, margin_start=28)
+                sessions = {"": "none: remote windows only"} | {
+                    k: v.name for k, v in workloads.SESSIONS.items()
+                }
+                self.session = self.combo(sessions, self.config.desktop_session)
+                self.session.connect("changed", self.workload_toggled)
+                greeters = {k: "" for k in model.DISPLAY_MANAGERS}
+                self.greeter = self.combo(greeters, self.config.display_manager)
+                self.greeter.connect("changed", self.workload_toggled)
+                row.pack_start(gtk.Label(label="Default session"), False, False, 0)
+                row.pack_start(self.session, False, False, 0)
+                row.pack_start(gtk.Label(label="Display manager"), False, False, 0)
+                row.pack_start(self.greeter, False, False, 0)
+                inner.pack_start(row, False, False, 0)
+                self.session_row = row
             if wid == "containers":  # PROF-07
                 self.rootless = gtk.CheckButton(
                     label="    Rootless Docker: a daemon per user, no docker group "
@@ -575,6 +591,7 @@ class Wizard:
                 inner.pack_start(self.rootless, False, False, 0)
         for wid, start in self.starts.values():
             start.set_sensitive(self.picks[wid].get_active())
+        self.session_row.set_sensitive(self.picks["desktop"].get_active())
         self.tabs = tabs
         self.additions, self.removals = self.config.add_packages, self.config.remove_packages
         extra = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=6, margin=8)
@@ -719,6 +736,10 @@ class Wizard:
                 if c.get_active() and self.picks[w].get_active()
             ),
             accepted_licences=self.accepted,
+            desktop_session=(self.session.get_active_id() or "")
+            if self.picks["desktop"].get_active()
+            else "",
+            display_manager=self.greeter.get_active_id() or "sddm",
             tuning=tuning,
         )
 
@@ -798,6 +819,7 @@ class Wizard:
     def workload_toggled(self, *_: object) -> None:
         for wid, start in self.starts.values():
             start.set_sensitive(self.picks[wid].get_active())
+        self.session_row.set_sensitive(self.picks["desktop"].get_active())
         self.settle_licences()
         self.refresh()
         self.show_packages()
@@ -922,6 +944,7 @@ class Wizard:
             f"workloads: {_esc(', '.join(c.workloads))}\n"
             f"packages: {self.package_count(c)}; added: {_esc(', '.join(c.add_packages) or '-')}; "
             f"removed: {_esc(', '.join(c.remove_packages) or '-')}\n"
+            f"desktop session: {_esc(c.desktop_session or '-')} ({_esc(c.display_manager)}); "
             f"started at boot: {_esc(', '.join(c.start_services) or '-')}; "
             f"licences accepted: {_esc(', '.join(c.accepted_licences) or '-')}\n"
             f"tuning: {t.preset}, swap {t.swap}, /tmp {t.tmp}, {t.scheduler}, {t.kernel}"
@@ -1055,7 +1078,9 @@ DEMO = model.StickConfig(
     keymap="de-latin1",
     timezone="Europe/Berlin",
     wifi=("home-5g",),
-    workloads=("core", "remote-gui", "python", "rust", "containers"),
+    workloads=("core", "remote-gui", "python", "rust", "containers", "desktop", "web"),
+    desktop_session="tilewin",
+    start_services=("nginx", "php-fpm"),
 )
 
 

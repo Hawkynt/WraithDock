@@ -24,6 +24,7 @@ import shutil
 import subprocess
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ BUILT = "var/cache/wd-built"  # inside the new root: the packages for `pacman -U
 RECORD = "var/lib/wraithdock/built.json"
 LOGS = "var/lib/wraithdock/build-logs"
 NAME = re.compile(r"^[A-Za-z0-9@_+][A-Za-z0-9@._+-]{0,127}$")
+SUBDIR = re.compile(r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$")
 HTTPS = re.compile(r"^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~%/+-]+$")
 
 Run = Callable[..., str]
@@ -46,6 +48,7 @@ class Source:
     name: str
     kind: str  # aur | git | dir
     location: str  # clone URL, or the PKGBUILD directory on the builder
+    subdir: str = ""  # where the PKGBUILD is inside the repository (`#subdir=`)
 
 
 def _name(name: str) -> str:
@@ -54,13 +57,28 @@ def _name(name: str) -> str:
     return name
 
 
+def bundled(name: str) -> Path:
+    """A PKGBUILD that ships with the stick tool, for upstreams that have none."""
+    return Path(str(files("wraithdock.stick") / "pkgbuilds" / _name(name)))
+
+
 def parse(spec: str) -> Source:
-    """`name` or `aur:name` (AUR), `git+https://…` (a repository with a PKGBUILD), `/abs/dir`."""
+    """`name` or `aur:name` (AUR), `git+https://…[#subdir=path]` (a repository with a PKGBUILD),
+    `/abs/dir`, or `wd:name` (a PKGBUILD bundled with the stick tool)."""
+    if spec.startswith("wd:"):
+        here = bundled(spec.removeprefix("wd:"))
+        if not (here / "PKGBUILD").is_file():
+            raise ValueError(f"no bundled PKGBUILD: {spec!r}")
+        return Source(here.name, "dir", str(here))
     if spec.startswith("git+"):
-        url = spec.removeprefix("git+")
+        url, _, fragment = spec.removeprefix("git+").partition("#")
+        subdir = fragment.removeprefix("subdir=") if fragment else ""
+        if fragment and (subdir == fragment or not SUBDIR.match(subdir) or ".." in subdir):
+            raise ValueError(f"only #subdir=relative/path follows a Git URL: {spec!r}")
         if not HTTPS.match(url):
             raise ValueError(f"only https:// Git URLs are built: {spec!r}")
-        return Source(_name(url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")), "git", url)
+        name = _name(url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git"))
+        return Source(name, "git", url, subdir)
     if spec.startswith("/"):
         path = spec.rstrip("/")
         return Source(_name(path.rsplit("/", 1)[-1]), "dir", path)
@@ -69,7 +87,7 @@ def parse(spec: str) -> Source:
 
 
 def is_source(spec: str) -> bool:
-    return spec.startswith(("aur:", "git+", "/"))
+    return spec.startswith(("aur:", "git+", "/", "wd:"))
 
 
 def split(additions: Iterable[str]) -> tuple[list[str], list[Source]]:
@@ -146,7 +164,7 @@ def build(source: Source, root: Path, cache: Path, pacman_conf: Path, run: Run =
         run(["chown", "-R", f"{user}:", str(src), str(pkgdest)])
         env = {**os.environ, "PKGDEST": str(pkgdest), "LOGDEST": str(pkgdest)}
         run(["makechrootpkg", "-c", "-r", str(chroot), "-U", user, "--", "--noconfirm"],
-            env=env, cwd=src, log=log)  # fmt: skip
+            env=env, cwd=src / source.subdir, log=log)  # fmt: skip
     packages = sorted(p for p in pkgdest.glob("*.pkg.tar.*") if not p.name.endswith(".sig"))
     if not packages:
         raise BuildError(f"{source.name}: the build produced no package; log: {log}")

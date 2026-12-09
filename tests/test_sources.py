@@ -143,3 +143,34 @@ def test_dkms_modules_must_be_built_for_every_kernel() -> None:
     two = ok + "zfs/2.2.6, 6.12.1-lts, x86_64: built\n"
     assert sources.dkms_failures(two, ["6.12.1-arch1-1", "6.12.1-lts"]) == ["zfs/2.2.6"]
     assert sources.dkms_failures("", ["6.12.1-arch1-1"]) == []
+
+
+def test_a_pkgbuild_may_live_in_a_subdirectory_or_ship_with_the_stick_tool() -> None:
+    tile = sources.parse("git+https://github.com/KsmBl/tileWin.git#subdir=packaging/aur")
+    assert tile == Source("tileWin", "git", "https://github.com/KsmBl/tileWin.git", "packaging/aur")
+    bundled = sources.parse("wd:failbrauwser")
+    assert bundled.kind == "dir" and Path(bundled.location, "PKGBUILD").is_file()
+    assert sources.is_source("wd:failbrauwser")
+    for bad in (
+        "git+https://x.org/a.git#subdir=../etc",
+        "git+https://x.org/a.git#ref=x",
+        "wd:nope",
+    ):
+        with pytest.raises(ValueError):
+            sources.parse(bad)
+
+
+def test_a_subdirectory_build_runs_there(tmp_path: Path) -> None:
+    seen: list[Path | None] = []
+
+    def run(argv: list[str], env: dict[str, str] | None = None, cwd: Path | None = None,
+            log: Path | None = None) -> str:  # fmt: skip
+        if argv[0] == "makechrootpkg":
+            seen.append(cwd)
+            assert env is not None
+            Path(env["PKGDEST"], "tilewin-1-1-x86_64.pkg.tar.zst").write_bytes(b"p")
+        return "c0ffee\n" if "rev-parse" in argv else ""
+
+    source = Source("tileWin", "git", "https://github.com/KsmBl/tileWin.git", "packaging/aur")
+    sources.build(source, tmp_path / "s", tmp_path / "c", tmp_path / "p.conf", run, user="u")
+    assert seen == [tmp_path / "c/src/tileWin/packaging/aur"]

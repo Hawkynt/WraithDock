@@ -512,6 +512,8 @@ def plan(
                 stdin="prebind",
             )
         )
+    if config.desktop_session and "desktop" in config.workloads:  # PROF-17: the default session
+        steps += default_session(config)
     if selection.services_disabled or set(selection.services) & SERVERS:
         steps.append(
             Step(
@@ -754,3 +756,33 @@ def sha256(path: Path) -> str:
         for chunk in iter(lambda: f.read(MIB), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def default_session(config: StickConfig) -> list[Step]:
+    """The display manager opens the chosen session (PROF-17, AC-9).
+
+    GDM and LightDM read the user's session from AccountsService; SDDM preselects the session it
+    remembers in its state file. The user can pick any other installed session at the greeter.
+    """
+    from wraithdock.stick.workloads import SESSIONS
+
+    session = SESSIONS[config.desktop_session]
+    name = session.file.rsplit("/", 1)[-1].removesuffix(".desktop")
+    user = config.developer.name
+    kind = "wayland" if session.file.startswith("wayland") else "x11"
+    steps = [
+        Step(
+            f"{session.name} is {user}'s default session",
+            file=f"var/lib/AccountsService/users/{user}",
+            content=f"[User]\nSession={name}\nXSession={name}\nSessionType={kind}\n",
+        )
+    ]
+    if config.display_manager == "sddm":
+        steps.append(
+            Step(
+                f"the greeter preselects {session.name}",
+                file="var/lib/sddm/state.conf",
+                content=f"[Last]\nSession=/usr/share/{session.file}\nUser={user}\n",
+            )
+        )
+    return steps

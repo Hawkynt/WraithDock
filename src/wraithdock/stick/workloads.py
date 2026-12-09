@@ -37,6 +37,25 @@ class Asset:
 
 
 @dataclass(frozen=True)
+class Session:
+    """A local desktop session (PROF-17): what installs it, and its session file."""
+
+    name: str
+    package: str
+    file: str  # under /usr/share
+
+
+TILEWIN = "git+https://github.com/KsmBl/tileWin.git#subdir=packaging/aur"  # panel included
+SESSIONS = {
+    "tilewin": Session("tileWin", TILEWIN, "wayland-sessions/tilewin.desktop"),
+    "plasma": Session("KDE Plasma", "plasma-meta", "wayland-sessions/plasma.desktop"),
+    "gnome": Session("GNOME", "gnome", "wayland-sessions/gnome.desktop"),
+    "xfce": Session("Xfce", "xfce4", "xsessions/xfce.desktop"),
+}
+GREETERS = {"sddm": ("sddm",), "gdm": ("gdm",), "lightdm": ("lightdm", "lightdm-gtk-greeter")}
+
+
+@dataclass(frozen=True)
 class Workload:
     id: str
     name: str
@@ -128,6 +147,13 @@ def resolve(config: StickConfig, workloads: Mapping[str, Workload]) -> Selection
         raise ValueError(f"not a server service of the chosen workloads: {', '.join(stray)}")
     services += [s for s in config.start_services if s not in services]  # PROF-19
     disabled = [s for s in disabled if s not in config.start_services]
+    if config.desktop_session in SESSIONS and "desktop" in config.workloads:  # PROF-17
+        session = SESSIONS[config.desktop_session]
+        target = aur if sources.is_source(session.package) else packages
+        target.setdefault(session.package, []).append("desktop")
+        for p in GREETERS.get(config.display_manager, ()):
+            packages.setdefault(p, []).append("desktop")
+        services.append(config.display_manager)
     for p in config.remove_packages:
         packages.pop(p, None)
         aur.pop(p, None)
