@@ -79,7 +79,8 @@ def test_a_kernel_update_warns_does_not_reboot_and_keeps_the_old_kernel_bootable
         assert second.run(f"vercmp \"$(pacman -Q linux | cut -d' ' -f2)\" {older}") == "1"
         # the fallback copy must hold the kernel that was running (its version is in the image)
         kept = second.sudo(
-            "strings /boot/vmlinuz-linux-previous | grep -m1 -oE '^[0-9][^ ]+-arch[^ ]+'"
+            "strings /boot/vmlinuz-linux-previous"
+            " | grep --color=never -m1 -oE '^[0-9][^ ]+-arch[^ ]+'"
         )
         assert kept == old, (kept, second.sudo("ls -l /boot /boot/loader/entries"))
         second.sudo("sed -i 's/^default .*/default wraithdock-previous.conf/' "

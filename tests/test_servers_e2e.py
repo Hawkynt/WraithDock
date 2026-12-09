@@ -72,10 +72,13 @@ def test_the_node_boots_a_vm_or_reports_missing_virtualisation(node: Machine) ->
     else:
         assert "VT-x/AMD-V" not in status, status
         accel = "kvm"
+    # the ESP is root's alone (umask 0077); the VM runs as the user with a copy of the kernel
+    node.sudo("install -m 644 -o dev /boot/vmlinuz-linux /home/dev/vm-kernel")
     boot = node.run(
         f"timeout 240 qemu-system-x86_64 -accel {accel} -m 256 -nographic -no-reboot "
-        "-kernel /boot/vmlinuz-linux -append 'console=ttyS0 panic=-1' 2>&1 | "
-        "grep -m1 -o 'Linux version [^ ]*'",
+        "-kernel /home/dev/vm-kernel -append 'console=ttyS0 panic=-1' > /home/dev/vm.log 2>&1;"
+        " grep --color=never -m1 -o 'Linux version [^ ]*' /home/dev/vm.log"
+        " || tail -5 /home/dev/vm.log",
         300,
     )
     assert boot.startswith("Linux version"), boot
