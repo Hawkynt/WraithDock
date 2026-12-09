@@ -172,9 +172,8 @@ class Machine:
         return self.run(f"printf '%s\\n' '{PASSWORD}' | sudo -S -p '' {command}")
 
     def poweroff(self) -> None:
-        self.send("sudo -S systemctl poweroff\n")
-        self.expect("assword", 30)
-        self.send(PASSWORD + "\n")
+        # piped, so it works whether or not sudo still has the password cached
+        self.send(f"printf '%s\\n' '{PASSWORD}' | sudo -S -p '' systemctl poweroff\n")
         self.proc.wait(timeout=180)
 
     def kill(self) -> None:
