@@ -1,432 +1,459 @@
-# RepositoryTemplate
+# WraithDock
 
-[![License](https://img.shields.io/github/license/Hawkynt/RepositoryTemplate)](https://github.com/Hawkynt/RepositoryTemplate/blob/main/LICENSE)
-[![Language](https://img.shields.io/github/languages/top/Hawkynt/RepositoryTemplate?color=8957D5)](https://github.com/Hawkynt/RepositoryTemplate)
+[![License](https://img.shields.io/github/license/Hawkynt/WraithDock)](https://github.com/Hawkynt/WraithDock/blob/main/LICENSE)
+[![Language](https://img.shields.io/github/languages/top/Hawkynt/WraithDock?color=8957D5)](https://github.com/Hawkynt/WraithDock)
 
-<!-- The CI badge points at self-test.yml, not ci.yml: ci.yml is guarded to no-op in this repo, which
-     has no solution to build, so a badge for it would be permanently grey. There are no Release,
-     Nightly or Downloads badges either — this repo ships from the moving `v1` tag and cuts no
-     releases, so those three would read "no releases" forever. -->
-[![CI](https://github.com/Hawkynt/RepositoryTemplate/actions/workflows/self-test.yml/badge.svg?branch=main)](https://github.com/Hawkynt/RepositoryTemplate/actions/workflows/self-test.yml)
-![Last Commit](https://img.shields.io/github/last-commit/Hawkynt/RepositoryTemplate?branch=main)
-![Activity](https://img.shields.io/github/commit-activity/m/Hawkynt/RepositoryTemplate)
+[![CI](https://github.com/Hawkynt/WraithDock/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Hawkynt/WraithDock/actions/workflows/ci.yml)
+![Last Commit](https://img.shields.io/github/last-commit/Hawkynt/WraithDock?branch=main)
+![Activity](https://img.shields.io/github/commit-activity/m/Hawkynt/WraithDock)
 
-[![Stars](https://img.shields.io/github/stars/Hawkynt/RepositoryTemplate?color=FFD700)](https://github.com/Hawkynt/RepositoryTemplate/stargazers)
-[![Forks](https://img.shields.io/github/forks/Hawkynt/RepositoryTemplate?color=008080)](https://github.com/Hawkynt/RepositoryTemplate/network/members)
-[![Issues](https://img.shields.io/github/issues/Hawkynt/RepositoryTemplate)](https://github.com/Hawkynt/RepositoryTemplate/issues)
-![Code Size](https://img.shields.io/github/languages/code-size/Hawkynt/RepositoryTemplate?color=4CAF50)
-![Repo Size](https://img.shields.io/github/repo-size/Hawkynt/RepositoryTemplate?color=FF9800)
+[![Stars](https://img.shields.io/github/stars/Hawkynt/WraithDock?color=FFD700)](https://github.com/Hawkynt/WraithDock/stargazers)
+[![Forks](https://img.shields.io/github/forks/Hawkynt/WraithDock?color=008080)](https://github.com/Hawkynt/WraithDock/network/members)
+[![Issues](https://img.shields.io/github/issues/Hawkynt/WraithDock)](https://github.com/Hawkynt/WraithDock/issues)
+![Code Size](https://img.shields.io/github/languages/code-size/Hawkynt/WraithDock?color=4CAF50)
+![Repo Size](https://img.shields.io/github/repo-size/Hawkynt/WraithDock?color=FF9800)
 
-> Clean starting point for Hawkynt's C# repositories — the standard scaffolding, the shared CI pipeline, and the reusable **`nuget-publish`** Trusted Publishing action, all in one place.
+> Your machine. Your workspace. Any hardware. WraithDock turns bootable USB drives and existing Linux machines into portable development nodes, bringing their terminals, applications and computing power into your local desktop without making their lifetime depend on your network connection.
 
-![RepositoryTemplate](docs/hero.svg)
+<!-- Bootstrap only: add the real main-window screenshot here when the client exists. Do not fabricate a product screenshot. Enable the GUI README gate once the full generated screenshot set exists. -->
 
 ## 🧭 Vision
 
-One place where the shape of a `Hawkynt/*` repository is decided, so that no repository has to decide
-it again. The scaffolding, the CI pipeline, the release machinery and the documentation conventions
-live here once and reach every consuming repo through composite actions and reusable workflows — which
-means a fix lands everywhere at once, and a repo cannot quietly drift into its own dialect.
+A computer should be a replaceable execution environment, not the boundary of a workspace. Plug a WraithDock drive into a compatible machine, boot it, bind it once, and use its computing power as naturally as the hardware under your own desk. Move between networks, suspend your laptop, or reboot your client; the applications on reachable, still-running nodes belong to the same workspace when you return. Unreachable nodes remain visible, and the interface makes stale state unmistakable instead of pretending that the last image is live.
 
-The direction is that everything a house rule asserts should also be *checked*. A convention nobody
-enforces is a convention that decays: the package README rules became `package-readme`, the repository
-README rules became `repo-readme`, and whatever is currently only written down is the next candidate.
+The node's operating system, packages, repositories, credentials, build products and development tools travel with its USB drive. WraithDock is a small integration layer over existing, maintained Linux technologies, not a new remote-display protocol, SSH implementation, operating system, package manager or container runtime. No central account, mandatory cloud service or coordinator is required. Each node is independently usable with standard SSH tools.
 
 ## ✨ Features
 
-- **Reusable CI** — `dotnet-ci.yml` and `dotnet-smoke.yml` carry the whole gate; a repo's own
-  `ci.yml` is a dozen lines calling one of them.
-- **Dated releases and nightlies** — build, changelog, release notes and a grandfather-father-son
-  prune of old nightlies, as one reusable workflow.
-- **Versions from files, never tags** — `stamp-version` composes each package's version from its own
-  manifest plus the commit count of its own folder, across eight language stacks.
-- **Trusted Publishing to nuget.org** — `nuget-publish` exchanges the job's OIDC token for a
-  short-lived key and fails when a package is accepted but never becomes available.
-- **Documentation that is checked, not merely requested** — `package-readme` generates each package's
-  API reference from assembly metadata and lints the result; `repo-readme` checks the repository
-  README against the house structure and emoji vocabulary.
-- **Generated files committed from a branch push** — signed, loop-free, and refusing to touch `main`.
+The following are **target capabilities**, not claims about an existing release. This README is the initial implementation contract.
+
+- Bootable, writable Arch Linux USB image; also installable on existing Arch hosts - full disk encrypted.
+- Automatic LAN node discovery with hardware and operating-system summaries.
+- Explicit one-time enrollment using a screen-displayed code or QR code.
+- Standard OpenSSH configuration and certificates, usable outside WraithDock.
+- Persistent known-node registry and automatically managed terminal launchers.
+- Local-looking remote GUI windows, native terminal windows and persistent TUI sessions.
+- Offline launchers and frozen, visibly disconnected windows; automatic reconnection and state reconciliation.
+- Parallel remote applications, shells, builds, containers and independent nodes.
+- Persistent Git workspaces, packages, language SDKs, AI coding tools and container volumes.
+- Explicit package and tool updates with diagnostics and recovery paths.
+- Local-only control plane, revocable trust and no mandatory public-facing service.
+
+## 🧩 Support matrix
+
+All rows describe intended support. Experimental entries must not be advertised as working until their integration tests pass.
+
+| Workload / environment | Target | Notes | Reference |
+| --- | --- | --- | --- |
+| SSH shell / terminal / TUI | Core | Local terminal emulator; tmux maintains PTYs and scrollback on the node | [tmux](https://github.com/tmux/tmux/wiki) |
+| X11 GUI | Core | Xpra seamless mode; persistent virtual display | [Xpra seamless](https://xpra-org.github.io/xpra/Usage/Seamless.html) |
+| Wayland GUI (node) | Experimental | Xpra experimental Wayland backend; compatibility verified per app | [Xpra seamless](https://xpra-org.github.io/xpra/Usage/Seamless.html) |
+| Wayland desktop (client) | Core via XWayland; native integration later | Window placement and desktop icons depend on compositor | [Wayland](https://wayland.freedesktop.org/) |
+| OpenGL / EGL | Conditional | Software rendering first; VirtualGL for tested GPU/driver combinations; native Wayland/EGL is a separate test target | [Xpra OpenGL](https://github.com/Xpra-org/xpra/blob/master/docs/Usage/OpenGL.md) |
+| Complete remote desktop | Optional fallback | Xpra desktop session for applications unsuitable for seamless mode | [Xpra desktop](https://xpra-org.github.io/xpra/Usage/Desktop.html) |
+| Python / Perl | Core | System interpreters, venv/pipx and cpanminus as appropriate | [Python](https://docs.python.org/3/) / [Perl](https://perldoc.perl.org/) |
+| C# / VB.NET / F# | Core | .NET SDK, build/test/run; Linux-compatible workloads only | [.NET](https://learn.microsoft.com/en-us/dotnet/core/install/linux) |
+| C / C++ | Core | GCC, Clang, CMake, Ninja, Make, GDB | [CMake](https://cmake.org/documentation/) |
+| Rust | Core | rustup, Cargo, rustc, clippy, rustfmt | [Rust](https://www.rust-lang.org/tools/install) |
+| Java / Kotlin | Core | OpenJDK, Kotlin, Gradle and Maven | [Kotlin](https://kotlinlang.org/docs/command-line.html) |
+| JavaScript / TypeScript | Core | Node.js, npm; optional project-specific version manager | [Node.js](https://nodejs.org/) |
+| VBA | Partial | LibreOffice macro compatibility, not full Microsoft Office VBA/COM | [VBA compatibility](https://help.libreoffice.org/latest/en-US/text/sbasic/shared/vbasupport.html) |
+| Docker / Compose | Core | Persistent engine storage, volumes and build caches; no unauthenticated daemon socket | [Docker](https://docs.docker.com/engine/) |
+| Codex / Claude Code / Antigravity CLI | Core | Vendor binaries on the drive, user-owned credentials, separate update commands | [Codex](https://github.com/openai/codex) / [Claude Code](https://code.claude.com/docs/en/overview) / [agy](https://antigravity.google/docs/cli-reference/) |
 
 ## 📦 Installation
 
-```bash
-gh repo create Hawkynt/MyNewApp --template Hawkynt/RepositoryTemplate --private --clone
-```
+**Project status: design / pre-alpha. No WraithDock packages or images are published yet.** The following describes the release installation contract, not an available installer.
 
-Nothing is vendored into the new repository: it carries no `scripts/` directory, and reaches the
-tooling through `Hawkynt/RepositoryTemplate/<action>@v1`.
+- **Node:** x86-64 PC, USB boot support, wired Ethernet or configured Wi-Fi, sufficient RAM for the chosen workload. UEFI first; legacy BIOS support follows. Use a quality USB 3.x SSD or high-end flash drive, preferably 128 GB or larger for the full development profile. ARM64 and arbitrary GPU hardware are not initial guarantees.
+- **Client:** Arch Linux with a graphical session, OpenSSH, a local terminal emulator and a supported launcher integration. Other Linux distributions can follow without changing the protocols.
+- **Image:** download a signed, compressed disk image and verify its checksum/signature. Write it to an explicitly selected removable device (this erases that device), boot and complete first-run setup. The image must never install onto or mount internal disks automatically.
+- **Existing Arch host:** install the future `wraithdock-node` package, initialize identity, enable node services and configure access. No reinstallation required.
+- **Client package:** future `wraithdock-client` package enables a graphical-session user service and installs the launcher, CLI and display integration.
+
+### Why a writable image instead of a conventional live ISO?
+
+Use a normal, fully installed Arch root filesystem on USB, prepared with `pacstrap` or equivalent image-building tooling. A read-only live ISO plus overlay introduces unnecessary package, container-storage and update complications. `archiso` remains useful as an optional bootstrap/rescue medium. See [Arch on removable media](https://wiki.archlinux.org/title/Install_Arch_Linux_on_a_removable_medium). And it is full disk encrypted, so an USB stick taken away from one of our nodes does not compromise our data.
 
 ## 🚀 Quick start
 
-Then, in the new repo:
+### Existing-technology proof of concept (available now)
 
-1. Replace `ProjectName` in `AGENTS.md`, `CONTRIBUTING.md`, and `Directory.Build.props` with the real
-   solution/app name, and adjust the `TargetFramework`.
-2. Rewrite the README body from [`repo-readme/TEMPLATE.md`](repo-readme/TEMPLATE.md), then switch
-   `repo-readme: true` on in `ci.yml` and `smoke.yml` so it stays that way. Rewrite the AGENTS "What
-   this is" section too.
-3. Point the workflows at the real solution and projects (they carry `ProjectName` placeholders and a
-   guard so they no-op until then).
-4. **For GUI applications, enumerate the primary dialogs/windows, add deterministic in-app demo
-   scenarios for each, reference their screenshots from the README/docs, and make `generate.yml`
-   regenerate the full set.** Do this while the UI is built, not as a later documentation cleanup.
-   Set `repo-readme-gui: true`, which makes the hero image and the screenshot tour required.
-5. Remove any part of the pipeline the project does not need (e.g. the NuGet publish step for a
-   binary-only app).
+On an existing Arch test node, install OpenSSH, Xpra, xterm and tmux. Enable SSH only on a trusted network, configure your key and verify the host key independently. Do not use a production machine or a disk you cannot afford to overwrite for image tests.
 
-## 🧱 What's in here
-
-| Path                                    | Purpose                                                                                                                                                                          |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LICENSE`                               | LGPL-3.0-or-later (full LGPLv3).                                                                                                                                                 |
-| `README.md`                             | This file, and a worked example of the convention below — the canonical order lives in `repo-readme/`.                                                                           |
-| `AGENTS.md`                             | Binding working agreement for agents and contributors (commits, the loop, code style).                                                                                           |
-| `CONTRIBUTING.md`                       | Build/test/CI/release guide.                                                                                                                                                     |
-| `.editorconfig`                         | Shared formatting (LF, 2-space indent, K&R braces in C#, tabs for sln/Makefile).                                                                                                 |
-| `.gitignore`                            | .NET / IDE / test / NuGet ignores.                                                                                                                                               |
-| `Directory.Build.props`                 | Central TFM, nullable, and package/authorship metadata.                                                                                                                          |
-| `.github/FUNDING.yml`                   | Sponsors + PayPal button (pairs with the README `## ❤️ Support` section).                                                                                                         |
-| `.github/workflows/`                    | `ci` · `_build` · `nightly` · `release` — thin, and they call the actions below. Plus `self-test`, which runs *here*.                                                            |
-| `.github/workflows/dotnet-ci.yml`       | **Reusable workflow.** The whole standard CI gate; a repo's own `ci.yml` is a dozen lines calling it.                                                                            |
-| `.github/workflows/nightly-publish.yml` | **Reusable workflow.** The marker, the release and the GFS prune; only the build stays per-repo.                                                                                 |
-| `scripts/`                              | `version.pl`, `update-changelog.mjs`, `prune-nightlies.mjs`, `package-readme.cs`, `repo-readme.mjs`, `commit-generated-file.sh`, `assert-generated-file.sh` — the single copy, used by the actions. |
-| `scripts/fixtures/`                     | The package-readme and repo-readme test fixtures and their golden output.                                                                                                        |
-| `nuget-publish/`                        | Composite action: Trusted Publishing push with an acceptance check.                                                                                                              |
-| `stamp-version/`                        | Composite action: stamp per-package versions from files.                                                                                                                         |
-| `release-notes/`                        | Composite action: commit-prefix changelog / release notes.                                                                                                                       |
-| `prune-nightlies/`                      | Composite action: GFS prune of old nightly releases.                                                                                                                             |
-| `package-readme/`                       | Composite action + the package README template and rules.                                                                                                                        |
-| `repo-readme/`                          | Composite action + the repository README template, the canonical section order and the emoji vocabulary.                                                                         |
-| `commit-generated-file/`                | Composite action: put a regenerated file straight onto the working branch, signed, no secret.                                                                                    |
-| `repo-hero/`                            | Composite action: render the README hero card (`docs/hero.svg`) of a repository without a UI, from the README itself.                                                            |
-| `assert-generated-file/`                | Composite action: fail a pull request when a generated file is stale. For what cannot be committed.                                                                              |
-
-**Generated repos carry no `scripts/` directory.** The scripts live here once and reach every
-repo through the composite actions, so they cannot drift out of sync.
-
-## 📝 README conventions
-
-Three facets of one convention: the README at the repository root, the README that ships inside each
-NuGet package, and the screenshots a GUI repository owes its readers. They share one emoji vocabulary,
-and a section that appears in both conventions carries the same name and emoji in both.
-
-### Repository READMEs
-
-The README at the root of every `Hawkynt/*` repo follows one structure, and the
-[`repo-readme`](repo-readme/) action enforces it. Nothing is copied into a consumer repo; the repo
-opts in on the shared workflow:
-
-```yaml
-    with:
-      repo-readme: true
-      repo-readme-gui: true     # the repo ships a user interface
+```bash
+# On the node, as its normal development user after installing packages:
+sudo pacman -Syu openssh xpra xterm tmux
+sudo systemctl enable --now sshd
+xpra seamless :100 --start-child=xterm --exit-with-client=no --exit-with-children=no
 ```
 
-The README is a funnel. The pitch and one hero image catch the reader, `## 🧭 Vision` and
-`## ✨ Features` say what the thing is, `## 📦 Installation` and `## 🚀 Quick start` get them running,
-`## 🖼️ Screenshots` and the free band go deeper, and everything a *contributor* needs closes the
-file. The checker reads the frame, the section order, the emoji vocabulary, the Support and License
-bodies — which it takes from `.github/FUNDING.yml`, so the README and the Sponsor button can no
-longer disagree — and every relative link.
-
-Relative links are *correct* here, which is the one place this convention deliberately contradicts the
-package one below: a repo README renders on github.com, where `[LICENSE](LICENSE)` survives a fork and
-an absolute blob URL does not.
-
-[`repo-readme/README.md`](repo-readme/README.md) is the single home of the canonical order and the
-emoji vocabulary, and [`repo-readme/TEMPLATE.md`](repo-readme/TEMPLATE.md) is the skeleton to copy.
-
-### Package READMEs
-
-Every NuGet package published from a `Hawkynt/*` repo follows one template, and the
-[`package-readme`](package-readme/) action enforces it. The template is **never copied into a
-consumer repo** — no `docs/` folder, no vendored script; the repo just calls the action:
-
-```yaml
-      - name: Check package READMEs
-        uses: Hawkynt/RepositoryTemplate/package-readme@v1
+```bash
+# On the Arch client, with an already configured SSH host alias named wd-test:
+sudo pacman -Syu openssh xpra
+xpra attach ssh://wd-test/100 --ssh=ssh
+# In another local terminal:
+ssh -t wd-test 'tmux new-session -A -s workspace'
 ```
 
-It also generates each package's API reference — every public and protected type and member, read
-from the built assembly's metadata and merged with its XML docs, with show-off examples taken from
-`<example>` tags in the source. It is written to the package's own **`REFERENCE.md`**, and the
-README's `## 📚 API reference` section carries one line pointing at it. Both are committed, and the
-check fails when either no longer matches the assembly, so the reference cannot quietly go stale.
+Disconnect the Xpra client and SSH terminal, then repeat the client commands. The remote processes should remain alive, provided the remote user session and Xpra server survive logout. This is a manual upstream-based smoke test, not yet tested by WraithDock CI; it does not demonstrate WraithDock's offline overlays or discovery.
 
-The reference is a file of its own because it outgrew the README: `FrameworkExtensions.Corlib`
-generates about 973 KB across 382 types, and a README that size is not a README — nuget.org truncates
-it and the paragraphs a consumer needs first are buried under four hundred types. The pointer is an
-absolute URL, because a package README renders on nuget.org where a relative link resolves nowhere.
+### Intended WraithDock workflow
 
-### GUI screenshots
+1. Boot a WraithDock USB node. Its local console shows its name, network status, SSH host fingerprint and an expiring pairing code/QR when enrollment is enabled.
+2. Open the client. Select a discovered node, inspect its advertised specs and explicitly bind it to this client using the code/QR and verified host identity.
+3. A terminal shortcut and node application catalog are created. Use them, or the managed SSH alias, to launch work.
+4. Disconnect the client or take the laptop elsewhere. Nodes keep running; disconnected windows become read-only stale views.
+5. Return to a reachable network. The client renews credentials if necessary, reconnects and reconciles each remote session. No application is restarted merely because a connection was lost.
 
-A GUI repository does **not** satisfy its documentation obligation with one startup-window picture.
-The README/docs must show the application's primary user-facing surfaces: every main top-level
-window or dialog that represents a distinct workflow or substantial state should have its own
-committed screenshot. That normally includes the main window and, where the application has them,
-settings/preferences, import/open/add flows, editors/configuration dialogs, export/save/publish
-flows, previews/results/reports, substantial wizards, and other first-class work surfaces. Trivial
-message boxes, confirmation prompts, and visually duplicate variants are not separate documentation
-surfaces.
+The intended CLI (examples are a design contract, not currently executable):
 
-The screenshots are generated product documentation, not manually staged marketing art. **The
-application itself must provide deterministic demo scenarios for them.** A documentation-only
-command-line mode, internal entry point, or equivalent mechanism should be able to open each target
-surface with plausible demo data and capture the real production UI without operator interaction.
-The exact command is project-specific; the requirements are not:
+```bash
+wraithdock discover
+wraithdock bind forge.local
+wraithdock nodes
+wraithdock terminal forge
+wraithdock run forge --gui -- firefox
+wraithdock run forge --tui -- htop
+wraithdock run forge --job -- dotnet build -c Release
+wraithdock sessions forge
+wraithdock disconnect forge
+wraithdock reconnect forge
+wraithdock stop forge <session-id>
+wraithdock unbind forge
 
-- Reuse the production controls and the real presenter/view-model/domain objects. Do not paint fake
-  rows over a form, stitch images, or keep a second screenshot-only mock UI that can drift away from
-  the application.
-- Give the screenshot something worth looking at. Use representative, believable data: multiple
-  items/rows where appropriate, meaningful names and values, different statuses, optional fields,
-  pending edits, warnings, conversions, edge cases, or other states that demonstrate what the
-  surface actually does. An empty dialog is reproducible but useless.
-- Keep every scenario deterministic and safe for CI: fixed values/seeds/timestamps, no personal data,
-  no live network/cloud dependency, and no required third-party executable when equivalent
-  pre-parsed or in-memory data can drive the production UI.
-- Make the scenarios independently addressable so CI can capture every primary surface directly.
-  Adding or materially changing a primary dialog/window means adding or refreshing its demo scenario
-  and screenshot in the same pull request.
-- Keep images in a predictable location such as `screenshots/` or `docs/screenshots/`, use
-  descriptive kebab-case filenames, and reference them from README/docs with useful alt text. Text
-  remains authoritative; screenshots complement it rather than becoming the only documentation.
-
-GitHub's own documentation follows the same broad principle: screenshots should make UI easier to
-understand, use descriptive filenames, include enough surrounding context to orient the reader, and
-carry alt text. The house rule here is intentionally stronger for application repositories: primary
-product surfaces are part of the product documentation and are therefore expected to be shown.
-
-All of these screenshots belong in `generate.yml`. A working-branch push should build the app once,
-produce every expected screenshot, sanity-check the files, and commit each changed generated image
-through `commit-generated-file@v1`. Do not leave secondary dialogs as manually refreshed images just
-because the startup window already has automation.
-
-## 🚦 When things run
-
-Each stage does the cheapest thing that is still true. **A push to `main` is forbidden** — the
-`main through the merge train` ruleset (`scripts/apply-ruleset.sh`) takes changes only from the merge
-train, which merges a pull request only once its batch passed the full battery.
-
-| Event                            | What runs                                                                                                                                                                                                                       | Cost           |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| Push to a working branch         | `smoke.yml` — the reduced battery: one OS, fast tests only. And `generate.yml` — regenerates the derived files (screenshots, tables, docs), commits them **straight back onto that branch** and dispatches `smoke.yml` again. | two small jobs |
-| Pull request opened              | Nothing new. A green `smoke.yml` on its head is its ticket to board the train; a fork's pull request runs `smoke.yml` itself.                                                                                                 | —              |
-| The merge train                  | `train.yml` — squashes up to eight eligible pull requests onto `main`, runs `ci.yml` (every OS, every category, coverage) **once on the batch**, and merges them. Yours automatically, anybody else's after you comment `/merge`. | the matrix, once per batch |
-| Merge to `main`                  | `nightly.yml` — builds and publishes the nightly. It does not re-test. And `generate.yml` again, on `main`: what changed comes back as a `generated` pull request the next train merges, so docs and images never lag behind. | one build + one small job |
-| Manual dispatch                  | `release.yml` — runs CI itself, packs, publishes, tags.                                                                                                                                                                         | everything     |
-
-The train is what turns a backlog into a stream. Pull requests that turn green while a batch runs wait
-for the next one, so batches grow exactly as fast as the full battery is slow, and the expensive tier
-runs once per batch instead of once per pull request. A red batch is re-run once, then halved until
-the culprit is alone; it gets a failed `train/full` status and a comment, and every innocent half lands
-on the way. Because the tested tree is the tree that lands, two separately green pull requests can no
-longer break `main` between them. The full rules are in `CONTRIBUTING.md`, "The merge train".
-
-The generation stage is what keeps the battery honest without making it expensive. By the time a
-pull request exists the derived files are already part of it, so the battery only has to *test*.
-
-The smoke stage is what keeps the battery from being *misused*. Without a fast answer on push, the
-way to find out whether your code compiles is to open a pull request — which runs the expensive tier
-ten times per change instead of once. So a push gets one OS and the quick tests, in minutes.
-
-**A test is in the fast tier unless it says otherwise.** It opts out with `[Category("Slow")]`, or
-with one of the categories that are slow by nature — `EndToEnd`, `OsIntegration`, `ExternalInterop`,
-`PolyglotInterop`, `Performance`. That direction matters: tagging every *fast* test would mean
-touching thousands of them and remembering each new one, and the one somebody forgets would drop out
-of the fast tier silently. Opting out **defers** a test and never skips one — the pull request runs
-everything. `CONTRIBUTING.md` has the table and the two rules that keep the tiers honest.
-
-Three properties make committing from a branch push safe, and all three are load-bearing:
-
-1. **The commit goes through the contents API, so GitHub signs it.** A commit made by `git` on a
-   runner is unsigned, and `required_signatures` is evaluated over a pull request's *commits* — a
-   squash merge does not launder it — so an unsigned commit would make the branch unmergeable later.
-   Measured with a probe, not assumed.
-2. **A `GITHUB_TOKEN` generated-file commit cannot recursively trigger another `push` workflow.**
-   There is therefore no generation loop. For a branch that already belongs to an open pull request,
-   GitHub can still emit a `pull_request/synchronize` run in `action_required` state for the bot
-   commit. A pull request boards the merge train only with a green `smoke.yml` on its *head*, so
-   `generate.yml` must `workflow_dispatch` the repo's `smoke.yml` after the generated commit; no PAT
-   or separate GitHub App secret is required.
-3. **It refuses to touch the default branch.**
-
-Nothing runs on a push to `main` except the nightly. The train already ran the full battery on
-exactly the tree that landed, and checks after landing that it did.
-
-A repo's `smoke.yml` is shorter still:
-
-```yaml
-on:
-  push:
-    branches-ignore: [main, merge-train]
-  pull_request:
-    branches: [main]
-
-jobs:
-  smoke:
-    # The pull_request event is for forks only: a branch of this repo ran it on push.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    uses: Hawkynt/RepositoryTemplate/.github/workflows/dotnet-smoke.yml@v1
-    with:
-      solution: MyThing.sln
-      dotnet-version: '10.0.x'
+# Ordinary OpenSSH remains available after enrollment:
+ssh wd-forge
 ```
 
-A repo's `ci.yml` should be a dozen lines — the full battery, dispatched by the train:
+`disconnect` is local and non-destructive; `stop` deliberately terminates the selected remote workload; `unbind` removes local integration and attempts remote revocation, with an explicit pending-revocation status if offline. Local forgetting is not equivalent to remote revocation.
 
-```yaml
-on:
-  workflow_call: {}
-  workflow_dispatch: {}
+## 🖼️ Screenshots
 
-permissions:
-  contents: read
+No production UI exists yet. The initial client must provide deterministic demo scenarios using its real UI controls and view models. Generate and commit the hero (main node manager) and the following distinct surfaces through `generate.yml` before enabling `repo-readme-gui: true`:
 
-jobs:
-  ci:
-    uses: Hawkynt/RepositoryTemplate/.github/workflows/dotnet-ci.yml@v1
-    with:
-      solution: MyThing.sln
-      dotnet-version: '10.0.x'
-      os-matrix: '["ubuntu-latest","windows-latest"]'
+| Scenario | Required content |
+| --- | --- |
+| Node manager | Bound online/offline nodes, discovered unbound node, CPU/RAM/GPU/OS, last seen and authentication state |
+| Binding | Node identity, manual pairing input, verification, expired/invalid code state |
+| Node console | Node information and a synthetic, non-secret QR and enrollment code |
+| Application catalog | Remote desktop entries, terminal/TUI launch and selected node |
+| Disconnected window | Real remote-window surface with last frame, noninteractive overlay and connection status |
+| Reconciliation / recovery | Reconnect success and server-reboot/session-ended distinction |
+| Settings | Discovery, retry policy, desktop integration, security and updates |
+
+No screenshot-only fake UI, live credentials or network dependencies in the deterministic screenshot suite. A local launcher error is tested but does not require a separate image if it is only a trivial message box.
+
+## ⚙️ Portable node image
+
+The image is a compressed raw GPT disk image, with an EFI System Partition and a writable root partition. Use a filesystem such as Btrfs for package/data snapshots and compression, or ext4 as the simpler fallback. A generic initramfs must boot on different storage controllers and hardware; include appropriate firmware, microcode and USB storage drivers. Use filesystem UUIDs, a removable-media UEFI boot path and a disk-local boot configuration, without writing host NVRAM by default. Keep the kernel/initramfs and bootloader recoverable after updates. Secure Boot and legacy BIOS are separate compatibility work. Images may be created using a tool, tha asks for the encryption password, the root password, username, password, system settings like culture, wlan ssids/passwords, etc. and allows to take those information from the currently running system.
+
+| Persistent location | Content |
+| --- | --- |
+| `/etc` and `/usr` | OS configuration, installed packages, system binaries |
+| `/home/<user>` | Repositories, settings, SDKs, agent auth and caches |
+| `/home/<user>/workspaces` | Default Git/project directory |
+| `/var/lib/wraithdock` | Node UUID, enrollment state, protected signing material, session metadata |
+| `/var/lib/docker` | Docker images, layers, named volumes and build cache |
+| `/var/lib/pacman` | Package database |
+| `/var/log` | Bounded diagnostic logs |
+
+Keep `/run` and transient sockets in tmpfs; bound logs and package caches to reduce flash wear. Do not automatically use host swap, internal disks or hibernation partitions. Grow the root filesystem to the available removable-device size on first boot, after verifying the boot disk. The image builder must operate on an explicit file or verified target device, refuse mounted/system disks, and provide dry-run diagnostics.
+
+First boot generates a fresh node UUID, hostname, `/etc/machine-id`, SSH host keys and node signing key. Never clone an initialized identity into a distributable image. The UUID and keys persist on the stick across reboots and hardware changes; a new IP/MAC address is not a new node. A copied initialized stick is a cloned identity and must be detected or explicitly reinitialized. Publish no credentials, AI tokens, SSH keys, default passwords or universal pairing secret in public images.
+
+Support two storage policies: ordinary writable media for unattended boot, and LUKS2-protected storage for sensitive repositories/credentials (requires local unlock or a separately documented trusted unlock mechanism). USB removal while running is not a supported disconnect operation. Use shutdown/eject and backups; a portable drive is still a single point of failure.
+
+### Development profiles and updates
+
+Keep package manifests in the image source; use `pacman -Syu` for full Arch upgrades, never partial upgrades. Profiles may select language packages, GUI/GPU dependencies and Docker. The full profile includes all runtimes in the support matrix and the three agent CLIs. Version-specific SDKs remain selectable per project; use native package managers or supported vendor installers rather than a custom language manager.
+
+| Profile | Contents |
+| --- | --- |
+| `base` | Arch, firmware, network, SSH, Avahi, tmux, Git, basic tools, WraithDock node |
+| `gui` | Xpra, virtual display, xterm, DBus, fonts, GTK/Qt runtime, Mesa and optional GPU tooling |
+| `dev` | Python, Perl, .NET SDK, GCC/Clang, Rust, JDK, Kotlin, Node, package/build/test tools, Git LFS |
+| `office` | LibreOffice with explicit VBA compatibility limitations |
+| `containers` | Docker Engine, Compose, Buildx; optional rootless configuration |
+| `agents` | Codex, Claude Code, Google Antigravity CLI (`agy`) |
+| `full` | All above; release image default |
+
+Resolve actual Arch package names at image build time and record a manifest with versions, sources and checksums where available. Provision vendor tools with documented, versioned sources; if redistribution is not permitted, stage an authenticated first-boot installer rather than shipping an unauthorized binary. A full profile is not ready until the three agents are installed and `--version` checks pass. Use user-local locations (e.g. `~/.local/bin`, user npm prefix) and persist their settings. No vendor login or token is baked into the image; interactive enrollment happens on the node. Cloud AI calls require the node's Internet access and the user's vendor account.
+
+| Agent | Install / update policy |
+| --- | --- |
+| `codex` | Official npm package `@openai/codex` in a user-owned prefix, or documented standalone installer; update using the selected channel |
+| `claude` | Official native installer; vendor auto-update or explicit `claude update` |
+| `agy` | Official Google Antigravity CLI installer; `agy update` |
+
+`wraithdock update forge --agents` invokes vendor-supported update commands as the development user. `--system` uses the full Arch upgrade path with explicit administrator approval; `--all` combines them. Do not silently reboot, kill sessions, or execute untrusted update hooks. Stage updates and warn if the node or display server must restart. Record failures and preserve a recovery path. Ordinary package installation, cloning and builds are performed with ordinary commands in the node's terminal; privileged access is a deliberate enrollment policy, not an unauthenticated package RPC. Docker group membership/rootful socket access is root-equivalent; prefer rootless where workable.
+
+## 🛡️ Discovery, enrollment and trust
+
+### Discovery
+
+Use Avahi / DNS-SD (`_wraithdock._tcp.local`, SSH port as service endpoint) with IPv4/IPv6 support. Publish a small versioned TXT record: node UUID, protocol/schema version, display name, OS/architecture, CPU model/core count, memory size, coarse GPU/storage capability and enrollment availability. Keep it bounded (prefer under approximately 1 KiB total), avoid personal data and allow discovery details to be disabled. Discovery is untrusted: these values are hints, not proof of identity. Confirm authoritative inventory only over authenticated SSH using `/etc/os-release`, `lscpu`, `/proc/meminfo`, `lsblk`, `lspci` and relevant GPU probes.
+
+Discover LAN nodes without subnet scanning. Allow manual host entry and DNS/VPN addresses for routed networks where multicast is unavailable. Track known nodes independently from discovery; multicast absence alone is not proof of downtime. Use authenticated reachability checks and jittered backoff, triggered early on network/resume events. Reject a host-key mismatch; never silently replace a known key because a new address advertises the same UUID.
+
+### Pairing
+
+Default to physical-presence enrollment, not trust on first use and not a universal shared secret. The node console opens a short pairing window, showing its SSH host key fingerprint, a one-time cryptographically random code and a QR encoding endpoint, node UUID, SSH host public key and high-entropy enrollment token. A manual code should have adequate entropy (e.g. 12 random base32 characters) and the client must verify the full displayed fingerprint before sending it. QR scanners can be local cameras or an imported image; no external web service is needed. A deliberately enabled unattended bootstrap option may use a unique per-stick, high-entropy secret injected at imaging time and distributed out of band together with host-key verification. Never share a global image password.
+
+Implement enrollment over a temporary restricted **OpenSSH** listener/account using a one-time password or keyboard-interactive credential and a forced enrollment command. No shell, PTY, agent/X11 forwarding, tunnels or arbitrary commands. Apply short expiry, attempt throttling, single-use atomic consumption and explicit local approval where configured. The pairing listener is closed outside enrollment windows. Use OpenSSH's existing credential entry mechanism rather than a home-grown cryptographic handshake. Do not pass codes in process arguments, log them or publish them in mDNS. The forced command accepts only bounded, validated enrollment data and invokes a narrowly scoped privileged signing helper. Verify account restrictions with adversarial tests before shipping. The actual OpenSSH/PAM integration is a design item, not implemented yet.
+
+### OpenSSH credentials
+
+Use actual OpenSSH user certificates (not TLS/X.509 certificates). Each node generates its own protected user CA. The client generates per-binding Ed25519 keys locally and sends public keys only. Store a durable enrollment/renewal key separately from the interactive login key; bind both to a client ID and authorized principal. The node returns an expiring signed user certificate using `ssh-keygen -s`, its verified host key and node metadata. Configure `TrustedUserCAKeys`, a restricted principals policy and revocation as appropriate. Never copy a node CA private key to clients.
+
+Before reconnect, a dedicated SSH renewal account/forced command accepts only the existing enrollment key, checks the binding and issues a new certificate for its registered login key and authorized principal. No shell or forwarding through that account. The node should be able to renew a certificate even after it expires; an expired interactive cert must not force another physical pairing. Use sensible bounded validity (e.g. 24 hours), clock synchronization and early renewal. Retry with explicit auth failure status if clocks or renewal fail. Do not grant the renewal key broad shell privileges. Revoking a binding removes renewal authorization and its login principal or revokes the relevant cert/key in a KRL; existing SSH sessions are not magically terminated and require a separate explicit termination action. Users deliberately granted root/admin rights can change node policy; this is a personal/trusted-node model, not hostile multi-tenant isolation.
+
+The client stores keys in user-owned protected files or a supported key store/SSH agent; keep private keys encrypted where feasible with an unlocked agent, or require unlock after reboot. Unattended reconnect after client reboot requires an available credential source; no bypass of the user's key protection. Pin each node's verified host key under a stable `HostKeyAlias`, and keep WraithDock-owned SSH config and known-hosts files separate. Include the generated SSH config in the user's ordinary `~/.ssh/config` with explicit consent; never overwrite unrelated user entries.
+
+Example generated alias (paths illustrative; generated values must be safely escaped):
+
+```ssh-config
+Host wd-forge
+    HostName forge.local
+    HostKeyAlias wraithdock-8e28d41a
+    User dock
+    IdentityFile ~/.local/share/wraithdock/keys/forge/login
+    CertificateFile ~/.local/share/wraithdock/keys/forge/login-cert.pub
+    UserKnownHostsFile ~/.local/share/wraithdock/known_hosts
+    StrictHostKeyChecking yes
+    IdentitiesOnly yes
+    BatchMode yes
+    ForwardAgent no
+    ConnectTimeout 5
+    ServerAliveInterval 5
+    ServerAliveCountMax 3
 ```
 
-A GUI repo's `generate.yml` should generate the whole documented surface set, not a single ceremonial
-image. For example:
+The interactive identity is usable with regular `ssh`, Git-over-SSH connections to the node, SFTP and Xpra (`--ssh=ssh`). For transparently renewed manual SSH connections, the background client keeps the certificate current; optional `wraithdock ssh` renews on demand. Third-party Git hosting credentials are separate, user-managed and stored on the node. No automatic SSH agent forwarding or clipboard access to secrets by default. Xpra/TUI data stay inside SSH transport; no exposed X11/Xpra/Docker listener.
 
-```yaml
-on:
-  push:
-    branches-ignore: [main, merge-train]
-  # The merge train dispatches it on main after every landing; commit-generated-file then proposes
-  # whatever changed as a `generated` pull request, which the next train merges.
-  workflow_dispatch: {}
+References: [OpenSSH sshd_config](https://man.openbsd.org/sshd_config), [ssh-keygen](https://man.openbsd.org/ssh-keygen), [DNS-SD RFC 6763](https://www.rfc-editor.org/rfc/rfc6763).
 
-permissions:
-  actions: write
-  contents: write
-  pull-requests: write
+## 💻 Desktop and session lifecycle
 
-jobs:
-  screenshots:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      # Build once, then use the application's own deterministic demo mode for every primary surface.
-      - run: dotnet build MyThing/MyThing.csproj -c Release
-      - run: |
-          ./MyThing/bin/Release/net10.0-windows/MyThing.exe --screenshot-demo=main:docs/screenshots/main-window.png
-          ./MyThing/bin/Release/net10.0-windows/MyThing.exe --screenshot-demo=settings:docs/screenshots/settings.png
-          ./MyThing/bin/Release/net10.0-windows/MyThing.exe --screenshot-demo=editor:docs/screenshots/editor.png
-      # Validate every expected image before committing any of them.
-      - name: Validate screenshots
-        shell: pwsh
-        run: |
-          @(
-            'docs/screenshots/main-window.png',
-            'docs/screenshots/settings.png',
-            'docs/screenshots/editor.png'
-          ) | ForEach-Object {
-            if (-not (Test-Path $_)) { throw "Missing generated screenshot: $_" }
-            if ((Get-Item $_).Length -lt 10000) { throw "Implausibly small screenshot: $_" }
-          }
-      # A repository without a UI renders its hero card instead of screenshots:
-      #   - uses: Hawkynt/RepositoryTemplate/repo-hero@v1
-      #   - uses: Hawkynt/RepositoryTemplate/commit-generated-file@v1
-      #     with: { file: docs/hero.svg, message: '* docs: regenerate the README hero card' }
-      # One call for the whole surface set: each changed picture becomes its own signed commit, and the
-      # gate is dispatched once for the new head. Run on main (the refresh after a landing), the same
-      # call proposes the pictures as a `generated` pull request instead.
-      - uses: Hawkynt/RepositoryTemplate/commit-generated-file@v1
-        with:
-          file: docs/screenshots/*.png
-          message: '* refresh the screenshots'
+### Node ownership
+
+A bound client is authorized to access a persistent development account on a node. Use one workspace/session collection per node account initially. Session ownership resides on the node, not in the SSH login process. Use systemd user services (with explicit lingering where required), persistent tmux sessions, Xpra displays and user services/transient units for background jobs. Launch GUI applications through the persistent display's supported start mechanism, not an SSH-bound `DISPLAY` export. Start services explicitly and supervise infrastructure separately from application jobs; never restart an app automatically after it exits unless the user specifically enabled that policy. Xpra server options must not exit on last client, last window or child exit. Configure logind and cgroups so disconnect/logout do not tear down the persistent user manager.
+
+### Desktop integration
+
+The client uses XDG directories, `xdg-user-dir DESKTOP`, `.desktop` launchers and `~/.local/share/applications`. Each bound node gets a stable terminal launcher keyed by UUID, with cached hardware/OS data, themed or desaturated icon and the node name/status. `.desktop` entries are regenerated atomically; update the icons with appropriate desktop refresh mechanisms and preserve unrelated user files. Some desktops do not implement icons on the wallpaper; use the application menu or supported shell integration there. Do not make offline launchers unclickable: clicking one must show the precise last known error and retry option without creating a remote workload. Launcher executable receives only the stable local node ID; never interpolate untrusted mDNS names as shell commands.
+
+| State | Launcher and window behavior |
+| --- | --- |
+| Discovered / unbound | Show in node manager; no trusted SSH alias or desktop launcher |
+| Online / bound | Normal icon; terminal/catalog launch enabled |
+| Connecting | Pending status; existing windows remain frozen until synchronization completes |
+| Offline / unreachable | Grey icon; click opens diagnostic with last seen and retry; frozen windows display stale timestamp and error |
+| Authentication / identity failure | Grey or warning state; specific reason, no insecure fallback, require appropriate recovery |
+| Reachable / session ended | Node icon active; old window explicitly marked ended or closed after reconciliation; never imply recovery of a dead process |
+
+Prefer native local terminals connected over SSH to named tmux sessions for shells/TUIs. A reconnecting local terminal bridge supervises the ssh process without terminating the terminal surface, blocks input when offline and reattaches to the same session. A GUI terminal rendered by Xpra is also supported. Use an opt-in embedded terminal (e.g. VTE) where a full desaturated terminal surface cannot be implemented using the configured external emulator. Remote application catalog uses authenticated `.desktop` discovery, icons and standard Exec expansion; launch through argv-aware helpers, not arbitrary shell evaluation. GUI apps retain remotely rendered widget styling; optionally synchronize GTK/Qt theme and fonts.
+
+### GUI windows and reconnection
+
+Use stock Xpra first for visible-window disappearance/reappearance. Implement WraithDock Relay as the smallest viable upstream-compatible extension or patch series to the Xpra **client**, not a new wire protocol. Establish extension boundaries against a pinned Xpra release before committing to a patch design. Xpra's ability to detach/reattach does not by itself guarantee that the same local window objects survive a broken transport.
+
+- Keep each last valid frame and local window object where supported; desaturate it and draw a local overlay with node, last live time, error and reconnect state.
+- Disable remote mouse/keyboard, clipboard writes, drops and remote resize/close effects while disconnected; permit local movement, minimization and explicit local dismissal. Do not queue or replay input. Release/reset stuck remote modifiers on reattachment where the backend permits it.
+- Reconnect independently per node/display. Hold the offline overlay until a complete current frame and window metadata are synchronized; reconcile opened, closed, renamed and resized windows before interaction resumes.
+- Key a window by authenticated node ID, server/display instance generation and an opaque backend window ID. Do not assume that XIDs or Xpra window IDs remain valid across server restarts. Add minimal upstream-compatible identity metadata only if tests prove it necessary. Never resurrect a stale window against an unrelated new process.
+- Persist desired workspace attachments, geometry, monitor/workspace hints and known node metadata to the client store. After a client reboot, recreate windows for still-running remote applications. Optional on-disk cached previews are disabled by default (sensitive contents); show grey metadata-only placeholders on restart while a node is unreachable. If explicitly enabled, protect previews and bound disk usage. Exact compositor placement is best-effort on Wayland.
+- Limit cached frame memory per node and globally; evict old pixels to metadata-only placeholders rather than exhausting the client. Clear cached data on unbind and close. Disconnect does not signal application termination.
+- Closing an online remote window sends the ordinary close request. Provide separate **Hide locally** and **Stop remotely** actions; offline stop is not silently queued. Explicit manual detach suspends automatic reattachment until `reconnect` or user choice.
+
+Connection state: `DISCOVERED -> BOUND -> CONNECTING -> SYNCHRONIZING -> ONLINE`; transport failures go to `OFFLINE -> CONNECTING` with bounded exponential backoff and jitter; authentication and host-key failures enter distinct blocked states. Detect server generation changes (Linux boot ID plus display instance identity), and mark dead sessions rather than fabricating continuity. Presence, SSH authentication and each display/session connection are independently tracked. An unavailable GUI backend must not make a working SSH shell appear offline.
+
+### Restart and power-loss semantics
+
+| Event | Expected behavior |
+| --- | --- |
+| Wi-Fi loss, route change, suspend of client | Remote workloads continue; client recovers after reachability returns |
+| Client process crash or reboot | Node workloads survive; registry/desired attachments reload, live windows reconstructed |
+| SSH connection dies | tmux, Xpra and managed jobs remain in node services |
+| Xpra server crashes | Display clients may terminate; report lost display, do not claim transparent recovery |
+| Node reboots, loses power or USB is removed | RAM/process state is lost; disk data survives only to the extent safely written; reconnect to new generation, offer explicit relaunch |
+| User closes/stops remote application | Application ends normally; do not relaunch on reconnect |
+
+No general process checkpoint/restore is promised. Optional explicit autostart of designated services after node reboot is distinct from restoring the state of arbitrary processes. A completed build, exited program, OOM kill or application crash is legitimate termination, not a reason to invent a replacement process.
+
+## 🗺️ Roadmap
+
+Each milestone ends in a demonstrable vertical slice. Keep stock implementations until a test demonstrates the need for custom code.
+
+| Milestone | Deliverable | Exit criterion |
+| --- | --- | --- |
+| M0 — Transport spike | Stock SSH, tmux and Xpra on two Arch VMs | Disconnect, reconnect, client reboot: same remote PID, GUI state and terminal session |
+| M1 — Portable node | Image builder, first boot, persistent profiles | USB image boots in QEMU and on real PC; install package, clone/build, create container volume, reboot; data and identity persist |
+| M2 — Discovery and binding | DNS-SD, pairing console, SSH certificate issuance/renewal, trust registry | Two nodes discovered; bind once; renew expired cert; reject spoofed identity and replay; manual `ssh` works |
+| M3 — Desktop integration | Client manager, terminal links, application catalog, native terminal reconnect | Online/offline icons, meaningful click error, tmux reattach, simultaneous nodes, client restart |
+| M4 — Relay | Persistent local window objects, stale-frame overlay and reconciliation | Real GUI window survives a lost link locally; changed/closed/new remote windows reconcile; no replayed input |
+| M5 — Full development image | All toolchains, container volumes and three updatable agents | Compile/run smoke projects for each supported language, container persistence, agent install/update/version checks |
+| M6 — Compatibility | Wayland backend, OpenGL/VirtualGL, desktop adapters, power/reboot handling | Publish measured compatibility matrix; mark unsupported combinations honestly |
+
+## 🧪 Testing
+
+Use unit tests for state transitions, discovery parsing, SSH config rendering, enrollment expiry/replay, certificate lifecycle, launcher generation, argv handling, and registry migrations. Use integration tests with real OpenSSH, Avahi, tmux and Xpra, isolated networks, disposable VMs and temporary credentials. Use QEMU/OVMF to exercise the exact release disk image, including a no-internal-disk-write regression test against a separate sentinel disk. Include a physical hardware test matrix for boot, Wi-Fi, GPU and compositor behavior. CI may use fake clocks and deterministic inputs, but process-lifetime tests must use real processes.
+
+Required acceptance cases:
+
+- Unbound discovery does not create trusted SSH entries, grant shell access or launch workloads; an adversary spoofing the UUID and name cannot replace a trusted host key.
+- Pairing code expires, cannot be reused, is rate-limited, and cannot grant a shell through the bootstrap account; no secret appears in logs or multicast records. Renewal accepts only a registered binding, and revocation survives reboot.
+- Two different USB nodes have independent identities; changing a node IP/hardware does not change its binding. A copied initialized identity does not silently join as a second node.
+- Launch a GUI counter, editor with unsaved text, TUI and long-running build. Disconnect for a simulated multi-hour gap, change remote windows while offline, reconnect: verify process IDs, counter state, unsaved text, tmux scrollback and build result. Freeze overlay has correct timestamp, disables input and never replays input after reconnect.
+- Crash/restart the client and reboot it while nodes remain alive. Reattach automatically, including after certificate expiry and IP changes, when credentials are available. No duplicate applications. Preserve window placement where the compositor permits.
+- Reboot the node while client is offline. Reconnect to the new generation, mark lost processes ended, preserve stored files, packages, Docker volumes and trust. Do not equate process recovery with disk recovery.
+- Node link changes online/offline and handles click with the correct error. Unbind removes managed aliases and launchers but preserves unrelated user files. Offline unbind reports pending revocation.
+- Verify full profile: Python, Perl, C#, VB.NET, F#, Rust, C, C++, Java, Kotlin, Node/TypeScript, a compatible LibreOffice macro, Docker/Compose and version probes for Codex, Claude Code and agy. Run an actual build per language, not just `--version`; avoid live vendor credentials in CI.
+- Test real screenshot generation via production UI, stable demos and the template's branch generation workflow. No fake screenshot or live connection is required to exercise deterministic UI states.
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    subgraph Client[Arch Linux client]
+        UI[Node manager / tray / launchers / CLI]
+        C[Client user service]
+        DB[(Local registry and credentials)]
+        R[Relay: extended Xpra client]
+        T[Local terminal / VTE bridge]
+        UI --> C
+        C <--> DB
+        C --> R
+        C --> T
+    end
+    subgraph Node[Portable Arch node]
+        A[Avahi / DNS-SD]
+        SSH[OpenSSH]
+        N[Node service / restricted pairing helper]
+        X[Xpra server and persistent display]
+        M[tmux and systemd user jobs]
+        D[(Writable USB root and home)]
+        SSH --> N
+        SSH --> X
+        SSH --> M
+        N --> D
+        X --> D
+        M --> D
+    end
+    A -. discovery hints .-> C
+    C <-->|SSH exec / certificate renewal| SSH
+    R <-->|Xpra over SSH| SSH
+    T <-->|SSH PTY| SSH
+    I[Image builder] -. provisions .-> Node
 ```
 
-Anything exotic — a filesystem driver, a GTK autopilot, an AOT publish — stays a job in the repo's
-own `ci.yml` beside the call. "Most of it", not all of it.
+Only two WraithDock-specific services need to be continuously running: the node service and the graphical-session client service. Relay is a local client extension instantiated per attached display, not a network relay. The image builder runs only when creating media. CLI/GUI are frontends over the client service, not separate registries. A restricted enrollment/signing helper is invoked on demand and is not a general privileged RPC daemon.
 
-## 🔢 Versioning model
+| Component | Responsibility | Reuse |
+| --- | --- | --- |
+| Image | Provision writable Arch disk image, first-run units, manifests and reproducible release metadata | pacstrap, mkinitcpio, bootloader, filesystem tools |
+| Node | Inventory, DNS-SD, enrollment, certificate issuance and session metadata | Avahi, OpenSSH, ssh-keygen, systemd |
+| Client | Known-node state, monitoring, GUI/CLI, certificate renewal, desktop shortcuts and launch supervision | GTK/PyGObject, OpenSSH, systemd user manager, XDG desktop entries |
+| Relay | Frozen window buffers, blocked input, synchronization and local window mapping | Pinned Xpra client and its existing wire protocol |
+| Terminal bridge | Maintain local terminal surface while reconnecting to a named server-side session | SSH, tmux, VTE or external emulator |
 
-Two independent numbers, and they answer different questions:
+Use Python 3 for the thin node/client integration and GTK/PyGObject UI, following the Arch system Python version; use type annotations and small typed models. This keeps the core close to Xpra's Python implementation and avoids maintaining two UI runtimes. Shell scripts are appropriate for image assembly and package provisioning, not certificate policy or complex state machines. Use standard-library SQLite for atomic persistent client records and a local Unix socket or D-Bus for GUI/CLI communication. Use subprocess argument arrays and bounded/versioned JSON for node metadata over SSH exec. No new network daemon protocol or serialized application objects; standard SSH carries control traffic. No mandatory server database, broker, container orchestrator, web frontend or duplicated SSH implementation.
 
-- **Repo marker** — releases tag `vYYYYMMDD`, nightlies `nightly-YYYYMMDD`. Never derived from a git
-  tag's contents; it is just the date the release was cut.
-- **Package version** — `MAJOR.MINOR.PATCH` from the package's own manifest, plus a build number that
-  is **the commit count of that manifest's parent folder**. Two NuGet packages in sibling folders
-  therefore get different build numbers reflecting only their own churn, and a package whose folder
-  did not change composes the identical version again — so `--skip-duplicate` re-uses what is already
-  published instead of republishing everything.
+Repository layout (planned; keep one monorepo until proven otherwise):
 
-`scripts/version.pl` reads the base from whichever manifest a repo actually has:
-
-| Stack      | File                                 | Field                            | Composed      |
-| ---------- | ------------------------------------ | -------------------------------- | ------------- |
-| .NET       | `*.csproj` / `Directory.Build.props` | `<Version>`                      | `X.Y.Z.BUILD` |
-| Node       | `package.json`                       | `"version"`                      | `X.Y.Z+BUILD` |
-| PHP        | `composer.json`                      | `"version"`                      | `X.Y.Z+BUILD` |
-| Rust       | `Cargo.toml`                         | `[package] version`              | `X.Y.Z+BUILD` |
-| Perl       | `*.pm`                               | `$VERSION`                       | `X.Y.Z.BUILD` |
-| C/C++      | `CMakeLists.txt`                     | `project(… VERSION …)`           | `X.Y.Z.BUILD` |
-| QuickBASIC | `*.SUB` / `*.BAS`                    | `%…_VERSION_MAJOR/_MINOR/_PATCH` | `X.Y.Z.BUILD` |
-| any        | root `VERSION`                       | the file's contents              | `X.Y.Z.BUILD` |
-
-Node, PHP and Rust are SemVer, which rejects a fourth numeric component, so their build number lands
-in build metadata (`+BUILD`). A repo with no manifest of its own just needs a root `VERSION` file.
-`.NET` projects may inherit their base from the nearest ancestor `Directory.Build.props`; the build
-number then follows the *declaring* file's folder.
-
-## 🧰 Composite actions
-
-Eight of them, each doing one thing and each called by tag, never copied: `nuget-publish`,
-`stamp-version`, `release-notes`, `prune-nightlies`, `package-readme`, `repo-readme`,
-`commit-generated-file` and `assert-generated-file`.
-
-Only `package-readme` and `repo-readme` carry a README of their own, because both own a convention
-that has to be written down somewhere. The other six document themselves through the `description`
-of every input in their `action.yml`, and `nuget-publish` is spelled out below because it is the one
-with a policy to configure on the far side.
-
-### `nuget-publish`
-
-Publishes packages to nuget.org over
-[Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing): it exchanges
-the job's GitHub OIDC token for a short-lived API key, pushes every `.nupkg` and `.snupkg` in a
-directory, then polls the flat-container index and **fails if a package was accepted but never became
-available** (the silent-rejection case). When no Trusted Publishing policy is configured it falls
-back to a stored API key.
-
-```yaml
-jobs:
-  publish-nuget:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write          # required for Trusted Publishing
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { name: nuget-packages, path: dist-nuget }
-      - uses: actions/setup-dotnet@v4
-        with: { dotnet-version: '10.0.x' }
-
-      - uses: Hawkynt/RepositoryTemplate/nuget-publish@v1
-        with:
-          packages-path: dist-nuget
-          user: ${{ secrets.NUGET_USER }}
-          nuget-token: ${{ secrets.NUGET_TOKEN }}   # optional fallback
+```text
+WraithDock/
+  src/wraithdock/
+    common/             # Typed records, schema and shared helpers
+    node/               # Discovery, inventory, enrollment, session operations
+    client/             # Registry, supervisor, GTK UI, launchers, CLI
+    relay/              # Xpra adapter and minimal upstream-compatible patches
+  image/
+    build/              # Disk image assembly, validation and first boot
+    profiles/           # Arch packages and vendor tool manifests
+    rootfs/             # Systemd units and static node configuration
+  packaging/arch/       # PKGBUILD(s) for node and client
+  tests/                # Unit, integration, QEMU, compatibility and demo tests
+  docs/screenshots/     # Generated production UI screenshots
+  .github/workflows/    # Thin smoke, CI, generation, nightly, release, merge train
+  pyproject.toml
+  VERSION
+  README.md
 ```
 
-Trusted Publishing needs a policy on nuget.org (your username ▸ Trusted Publishing) naming the
-repository and the workflow file that calls the action.
+Use existing template CI conventions, but replace .NET-only build jobs with Python, Linux integration and image jobs. Keep C#/VB/F# SDKs inside the node image, not as dependencies of WraithDock itself. Put per-project scripts under the owning component; do not vendor the template's shared release/documentation scripts. Upstream generic Relay fixes where practical, and isolate version-specific patches behind a small adapter. Review Xpra's GPL licensing and vendor-tool redistribution conditions before packaging: the WraithDock original integration code follows the template's LGPL license; patched Xpra components retain their applicable upstream license, notices and corresponding source obligations.
 
-| Input             | Required | Default                               | Description                                               |
-| ----------------- | -------- | ------------------------------------- | --------------------------------------------------------- |
-| `packages-path`   | yes      | —                                     | Directory holding the `.nupkg`/`.snupkg` files to push.   |
-| `user`            | no       | `""`                                  | nuget.org account name for Trusted Publishing.            |
-| `nuget-token`     | no       | `""`                                  | Fallback API key, used only when no policy is configured. |
-| `source`          | no       | `https://api.nuget.org/v3/index.json` | Push source.                                              |
-| `timeout-seconds` | no       | `900`                                 | How long to wait for availability before failing.         |
+## 🔌 Dependencies
+
+| Dependency | Role |
+| --- | --- |
+| [Arch Linux](https://archlinux.org/) / [arch-install-scripts](https://gitlab.archlinux.org/archlinux/arch-install-scripts) | Node OS and image build tooling |
+| [OpenSSH](https://www.openssh.com/) | SSH transport, host identity, login certificates, restricted enrollment and renewal |
+| [Avahi](https://avahi.org/) | mDNS/DNS-SD service advertisement and discovery |
+| [systemd](https://systemd.io/) | Node and client service lifecycles; independent user jobs |
+| [Xpra](https://github.com/Xpra-org/xpra) | Persistent remote GUI sessions, window forwarding, codecs and clipboard |
+| [tmux](https://github.com/tmux/tmux) | Persistent terminal PTYs, session state and scrollback |
+| [PyGObject](https://pygobject.gnome.org/) / [GTK](https://www.gtk.org/) / [VTE](https://gitlab.gnome.org/GNOME/vte) | Thin native UI and optional persistent terminal surface |
+| [freedesktop desktop entry specification](https://specifications.freedesktop.org/desktop-entry-spec/latest/) | Desktop/app launchers |
+| [Mesa](https://mesa3d.org/) / [VirtualGL](https://virtualgl.org/) | Software and conditional GPU-backed rendering |
+| [Docker](https://docs.docker.com/engine/) | Containers and build environment |
+| [qrencode](https://fukuchi.org/works/qrencode/) | Pairing QR generation; use maintained decoding tools for scan support |
+| [QEMU](https://www.qemu.org/) / OVMF | Boot and end-to-end testing |
+
+## ⚠️ Limitations
+
+- This is a pre-implementation README, not a claim that the system exists. CLI contracts, component paths and supported hardware need validation during implementation.
+- Client reboot is recoverable while the node stays alive; node power loss, USB removal, display-server crash or application crash can destroy process state. Stored files and identities are not equivalent to a RAM snapshot.
+- Xpra's native Wayland server is experimental; OpenGL/EGL and GPU passthrough/acceleration depend on backend, drivers and application. XWayland/local desktop compatibility, exact window identity reuse and offline overlay integration require a real implementation spike. Do not promise arbitrary Vulkan, DRM/KMS or GPU workloads in the first release.
+- Native GUI widget appearance comes from the remote toolkit and theme; desktop decoration, input and positioning are local where supported. Some Wayland compositors do not permit arbitrary global window placement or desktop icons.
+- Full Microsoft Office VBA/COM, WinForms, WPF and other Windows-only APIs are not provided by a Linux .NET or LibreOffice install. An optional properly licensed Windows VM is a separate project scope.
+- mDNS is usually limited to the local link. Across networks, configured DNS, manual addresses or a VPN are required; WraithDock does not promise NAT traversal, Internet reachability or discovery through isolated Wi-Fi clients.
+- Automatic reconnection requires available SSH keys, valid/renewable credentials, suitable clock state and reachable node. An encrypted stick needs unlocking; an encrypted client key may need user interaction after reboot. Neither is silently bypassed.
+- The full profile is large, write-intensive and hardware dependent. USB SSDs are recommended. Rolling Arch upgrades and third-party agent release channels require continued compatibility testing.
+- AI coding tools are vendor software and depend on subscriptions, availability, Internet and licensing; WraithDock cannot guarantee offline inference or redistribute proprietary binaries without permission.
+
+## 🛠️ Building
+
+### Bootstrap the repository
+
+Create a repository from the existing template (private initially; choose public explicitly if desired):
+
+```bash
+gh repo create Hawkynt/WraithDock --template Hawkynt/RepositoryTemplate --private --clone
+cd WraithDock
+git switch -c feat/wraithdock-bootstrap
+```
+
+Copy this README into the root. Update `AGENTS.md`, `CONTRIBUTING.md`, package metadata, and the CI/generation workflows to remove .NET-only assumptions. Keep the template's signed generated commits, smoke/full split, merge train, file-derived versioning and LGPL license. Remove unused NuGet publishing. Do not enable the strict GUI README gate before the generated screenshots exist; this bootstrap README intentionally has no fabricated hero or screenshots and is not yet a passing GUI README check.
+
+### Planned build interface
+
+Once the Python package and image builder exist, standard entry points should look like:
+
+```bash
+python -m venv --system-site-packages .venv
+source .venv/bin/activate
+python -m pip install -e '.[test]'
+python -m pytest -m 'not integration and not image'
+python -m pytest -m integration
+python -m build
+```
+
+The planned image CLI builds a disk-image file by default, not a physical disk:
+
+```bash
+sudo ./image/build/build-image --profile full --output dist/wraithdock-node.img
+```
+
+Use Linux/Arch build runners or disposable Arch VMs/containers with the required privileges; never run destructive disk tests against runner host drives. Publish a compressed disk image, package manifests, SHA-256 sums, signatures and Arch packages. Keep full image build and boot tests in the full CI tier, quick unit tests and static checks in smoke; perform a smaller integration smoke where practical. The template's shared README checker, release notes, versioning and branch-generated screenshot workflows should be reused rather than copied.
+
+## 🤝 Contributing
+
+Keep changes small, replaceable and testable. Prefer existing upstream functionality; justify any new daemon, protocol, privileged helper or dependency. Do not vendor a full remote desktop stack or implement cryptography. Separate a demonstrated upstream limitation from an architectural assumption; add a failing integration test before extending Xpra. Follow the repository template's contribution, working-branch and merge-train rules.
+
+## 🆘 Getting Help
+
+Open an [issue](https://github.com/Hawkynt/WraithDock/issues) with the node/client OS, WraithDock version, Xpra and SSH versions, display backend, compositor, GPU/driver where relevant, connection lifecycle and sanitized logs. Never attach credentials, pairing QR codes, private keys or cached window contents.
 
 ## ❤️ Support
 
