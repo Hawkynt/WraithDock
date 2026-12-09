@@ -70,8 +70,14 @@ def test_a_kernel_update_warns_does_not_reboot_and_keeps_the_old_kernel_bootable
         assert second.run("cat /proc/sys/kernel/random/boot_id") == boot_id  # PROF-11
         assert second.run("uname -r") == old
         assert second.run(f"vercmp \"$(pacman -Q linux | cut -d' ' -f2)\" {older}") == "1"
+        # the fallback copy must hold the kernel that was running (its version is in the image)
+        kept = second.sudo(
+            "strings /boot/vmlinuz-linux-previous | grep -m1 -oE '^[0-9][^ ]+-arch[^ ]+'"
+        )
+        assert kept == old, (kept, second.sudo("ls -l /boot /boot/loader/entries"))
         second.sudo("sed -i 's/^default .*/default wraithdock-previous.conf/' "
                     "/boot/loader/loader.conf")  # fmt: skip
+        loader = second.sudo("cat /boot/loader/loader.conf; findmnt -no SOURCE,FSTYPE /boot")
         second.poweroff()
     finally:
         second.kill()
@@ -80,7 +86,13 @@ def test_a_kernel_update_warns_does_not_reboot_and_keeps_the_old_kernel_bootable
     try:
         # the default entry now holds the new kernel, so the old one can only come from the
         # previous-kernel entry
-        assert third.run("uname -r") == old
+        now = third.run("uname -r")
+        assert now == old, (
+            now,
+            loader,
+            third.run("cat /proc/cmdline"),
+            third.sudo("bootctl status --no-pager 2>&1 | grep -iE 'entry|loader'"),
+        )
         third.poweroff()
     finally:
         third.kill()
