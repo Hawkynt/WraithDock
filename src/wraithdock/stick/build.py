@@ -228,9 +228,18 @@ def created() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+MIRRORLIST = "Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch\n"
+
+
 def pacman_conf(archive_date: str) -> str:
-    """With an archive date, every repository reads from that snapshot (IMG-17)."""
+    """With an archive date, every repository reads from that snapshot (IMG-17). The builder's
+    NoExtract/NoUpgrade lines (container images trim docs and locales) never reach the stick."""
     base = Path("/etc/pacman.conf").read_text() if Path("/etc/pacman.conf").exists() else ""
+    base = "".join(
+        line
+        for line in base.splitlines(keepends=True)
+        if not line.startswith(("NoExtract", "NoUpgrade"))
+    )
     if not archive_date:
         return base
     server = f"Server = https://archive.archlinux.org/repos/{archive_date}/$repo/os/$arch"
@@ -357,6 +366,8 @@ def plan(
             "install the system (pacstrap)",
             ("pacstrap", "-K", "-C", f"{MNT}/../wd-pacman.conf", MNT, *dict.fromkeys(packages)),
         ),
+        Step("pacman for the stick's own updates", file="etc/pacman.conf", content=pacman_conf("")),
+        Step("a mirror that resolves", file="etc/pacman.d/mirrorlist", content=MIRRORLIST),
         Step("filesystem table by UUID", file="etc/fstab", content=fstab(config, ids)),
         *[
             Step(f"write /{name}", file=name, content=content)

@@ -178,3 +178,24 @@ def test_renewal_after_half_the_validity() -> None:
     assert not ssh.renewal_due(expiry)
     soon = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() + 3 * 3600))
     assert ssh.renewal_due(soon) and ssh.renewal_due("")
+
+
+def test_launchers_follow_apps_and_state(tmp_path: Path) -> None:
+    from wraithdock.client import service
+
+    node = registry.Node(id="n1", name="hawk", client_id="c", state="online")
+    apps = [
+        {"id": "org.gnome.gedit.desktop", "name": "Text Editor"},
+        {"id": "x;rm -rf ~", "name": "Evil\nExec=boom"},
+    ]
+    assert service.write_launchers(node, apps, tmp_path) == 2
+    texts = {p.name: p.read_text() for p in tmp_path.iterdir()}
+    assert "wraithdock-hawk-org.gnome.gedit.desktop" in texts and len(texts) == 2
+    evil = texts["wraithdock-hawk-xrm-rf.desktop"].splitlines()
+    assert [line for line in evil if line.startswith("Exec=")] == [
+        "Exec=wraithdock run hawk --gui --app xrm-rf"
+    ]
+    node.state = "offline"
+    service.write_launchers(node, apps[:1], tmp_path)
+    (only,) = tmp_path.iterdir()
+    assert "(offline)" in only.read_text() and "network-offline" in only.read_text()

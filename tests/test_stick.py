@@ -219,6 +219,24 @@ def test_plan_encrypts_by_uuid_and_feeds_secrets_on_stdin() -> None:
     assert "autodetect" not in next(s for s in steps if s.file == "etc/mkinitcpio.conf").content
 
 
+def test_stick_gets_its_own_pacman_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    host = tmp_path / "pacman.conf"
+    host.write_text(
+        "[options]\nNoExtract = usr/share/man/*\n[core]\nInclude = /etc/pacman.d/mirrorlist\n"
+    )
+    real = Path
+    monkeypatch.setattr(build, "Path", lambda p: host if p == "/etc/pacman.conf" else real(p))
+    steps, _ = make_plan()
+    files = {s.file: s.content for s in steps if s.file}
+    assert "NoExtract" not in files["etc/pacman.conf"] and "[core]" in files["etc/pacman.conf"]
+    assert files["etc/pacman.d/mirrorlist"].startswith("Server = https://")
+    names = [s.what for s in steps]
+    assert names.index("install the system (pacstrap)") < names.index("clean the package cache")
+    assert next(i for i, s in enumerate(steps) if s.file == "etc/pacman.conf") > names.index(
+        "install the system (pacstrap)"
+    )
+
+
 def test_plan_renders_tuning() -> None:
     config = model.with_preset(DEV, "memory-hungry")
     steps, _ = make_plan(config)

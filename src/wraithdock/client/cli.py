@@ -64,6 +64,7 @@ def parser() -> argparse.ArgumentParser:
     c = sub.add_parser("config", help="write ssh_config; --include adds it to ~/.ssh/config")
     c.add_argument("--include", action="store_true")
     sub.add_parser("probe", help="probe every node once (the client service does this in a loop)")
+    sub.add_parser("serve", help="the client user service: probes, launchers, local socket")
     return p
 
 
@@ -233,15 +234,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if node.bound:
                     worst = max(worst, probe(reg, node))
             return worst
-        elif cmd in ("terminal", "ssh"):
+        elif cmd == "serve":
+            from wraithdock.client import service
+
+            service.Service().serve()
+        elif cmd == "terminal":
+            from wraithdock.client import service
+
+            return service.terminal(args.node)
+        elif cmd == "ssh":
             node = reg.get(args.node)
             if (code := probe(reg, node)) and code != ssh.EXIT_OK:
                 print(f"{node.alias}: {node.state} {node.last_error}", file=sys.stderr)
                 return code
-            remote = ["tmux", "new-session", "-A", "-s", "wd"] if cmd == "terminal" else args.argv
-            return ssh.run_interactive(
-                ssh_argv_tty(node, remote, cmd == "terminal" or not args.argv)
-            )
+            return ssh.run_interactive(ssh_argv_tty(node, args.argv, not args.argv))
         elif cmd == "run":
             node = reg.get(args.node)
             reply = ssh.rpc(
