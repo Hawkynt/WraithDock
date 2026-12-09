@@ -35,6 +35,15 @@ class Host:
     def size_mib(self, packages: Sequence[str]) -> float:
         return workloads.installed_mib(packages)
 
+    def search_repo(self, term: str) -> list[workloads.Found]:
+        return workloads.search_repo(term)
+
+    def search_aur(self, term: str) -> list[workloads.Found]:
+        try:
+            return workloads.search_aur(term)
+        except OSError:
+            return []
+
     def this_machine(self) -> dict[str, str]:
         """Locale, keymap and timezone of the running system (page 1, "this machine")."""
         found = {"locale": "", "keymap": "", "timezone": ""}
@@ -148,6 +157,17 @@ class DemoHost(Host):
 
     def known_hostnames(self) -> set[str]:
         return {"wd-forge"}
+
+    def search_repo(self, term: str) -> list[workloads.Found]:
+        return [
+            workloads.Found("ripgrep", "extra", "14.1.1-1", "A search tool that combines the "
+                            "usability of ag with the raw speed of grep"),
+            workloads.Found("ripgrep-all", "extra", "0.10.6-1",
+                            "rga: ripgrep, but also search in PDFs, E-Books, Office documents"),
+        ]  # fmt: skip
+
+    def search_aur(self, term: str) -> list[workloads.Found]:
+        return [workloads.Found("ripgrep-git", "aur", "14.1.1.r12-1", "ripgrep from Git")]
 
 
 def iwd(state: Path = Path("/var/lib/iwd")) -> dict[str, str]:
@@ -386,6 +406,7 @@ class Wizard:
             )
 
     def populate(self, c: model.StickConfig) -> None:
+        self.additions, self.removals = c.add_packages, c.remove_packages
         self.hostname.set_text(c.hostname)
         self.user.set_text(c.developer.name)
         self.keys.get_buffer().set_text("\n".join(c.developer.ssh_keys))
@@ -396,8 +417,6 @@ class Wizard:
             (self.locale, c.locale),
             (self.keymap, c.keymap),
             (self.timezone, c.timezone),
-            (self.add_packages, " ".join(c.add_packages)),
-            (self.remove_packages, " ".join(c.remove_packages)),
         ):
             widget.set_text(value)
         for entry in list(self.wifi_rows):
@@ -530,17 +549,42 @@ class Wizard:
             check = gtk.CheckButton(active=wid in self.config.workloads)
             check.add(gtk.Label(label=f"{w.name} — {w.description}", xalign=0, wrap=True))
             check.set_sensitive(wid != "core")
-            check.connect("toggled", lambda *_: self.refresh())
+            check.connect("toggled", self.workload_toggled)
             inner.pack_start(check, False, False, 0)
             self.picks[wid] = check
-        extra = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=8, margin=12)
+        self.tabs = tabs
+        self.additions, self.removals = self.config.add_packages, self.config.remove_packages
+        extra = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=6, margin=8)
         tabs.append_page(extra, gtk.Label(label="Individual packages"))
-        g = self.grid(extra)
-        self.add_packages = self.field(g, 0, "Add", self.entry(" ".join(self.config.add_packages)))
-        self.remove_packages = self.field(
-            g, 1, "Remove", self.entry(" ".join(self.config.remove_packages))
-        )
-        self.package_view = self.note(extra, "")
+        row = gtk.Box(spacing=6)
+        self.search = gtk.SearchEntry(placeholder_text="search the Arch repositories and the AUR")
+        self.search.connect("activate", lambda *_: self.run_search())
+        find = gtk.Button(label="Search")
+        find.connect("clicked", lambda *_: self.run_search())
+        row.pack_start(self.search, True, True, 0)
+        row.pack_start(find, False, False, 0)
+        extra.pack_start(row, False, False, 0)
+        self.results = gtk.ListBox(selection_mode=gtk.SelectionMode.NONE)
+        found = gtk.ScrolledWindow(hscrollbar_policy=gtk.PolicyType.NEVER)
+        found.set_min_content_height(96)
+        found.set_max_content_height(96)
+        found.add(self.results)
+        extra.pack_start(found, False, False, 0)
+        row = gtk.Box(spacing=6)
+        self.source = gtk.Entry(placeholder_text="git+https://… or /path/to/a/PKGBUILD-directory")
+        self.source.connect("activate", lambda *_: self.add_spec(self.source.get_text()))
+        take = gtk.Button(label="Add")
+        take.connect("clicked", lambda *_: self.add_spec(self.source.get_text()))
+        row.pack_start(self.source, True, True, 0)
+        row.pack_start(take, False, False, 0)
+        extra.pack_start(row, False, False, 0)
+        self.package_note = self.note(extra, "")
+        self.package_list = gtk.ListBox(selection_mode=gtk.SelectionMode.NONE)
+        listed = gtk.ScrolledWindow(hscrollbar_policy=gtk.PolicyType.NEVER, vexpand=True)
+        listed.set_min_content_height(170)
+        listed.set_max_content_height(170)
+        listed.add(self.package_list)
+        extra.pack_start(listed, True, True, 0)
         self.size_note = self.note(box, "")
 
     def page_tuning(self) -> None:
@@ -643,8 +687,8 @@ class Wizard:
             timezone=self.timezone.get_text().strip(),
             wifi=tuple(n.get_text().strip() for n, _, _ in self.wifi_rows if n.get_text().strip()),
             workloads=tuple(w for w, c in self.picks.items() if c.get_active()),
-            add_packages=tuple(self.add_packages.get_text().split()),
-            remove_packages=tuple(self.remove_packages.get_text().split()),
+            add_packages=self.additions,
+            remove_packages=self.removals,
             tuning=tuning,
         )
 
@@ -700,11 +744,7 @@ class Wizard:
     def size_estimate(self) -> None:
         config = self.read()
         selection = workloads.resolve(config, self.catalog)
-        self.package_view.set_text(
-            "Selected by the workloads: "
-            + ", ".join(sorted(selection.packages)[:60])
-            + (" …" if len(selection.packages) > 60 else "")
-        )
+        self.show_packages()
         capacity = self.device.size if self.device else 0
         self.size_note.set_text("estimating the installed size…")
 
@@ -716,6 +756,87 @@ class Wizard:
 
         threading.Thread(target=work, daemon=True).start()
 
+    def workload_toggled(self, *_: object) -> None:
+        self.refresh()
+        self.show_packages()
+
+    def show_packages(self) -> None:
+        """PROF-23: every package with the workloads that chose it; uncheck to remove."""
+        if not hasattr(self, "package_list"):
+            return
+        gtk = self.Gtk
+        for child in self.package_list.get_children():
+            self.package_list.remove(child)
+        try:
+            listed = workloads.rows(self.read(), self.catalog)
+        except ValueError as e:
+            self.package_note.set_text(str(e))
+            return
+        for r in listed:
+            built = "  (built from source)" if r.built else ""
+            check = gtk.CheckButton(label=f"{r.name}  —  {r.origin}{built}", active=r.checked)
+            if r.required:
+                check.set_sensitive(False)
+                check.set_tooltip_text("required by Core, which every stick has")
+            check.connect("toggled", self.toggled, r.name)
+            self.package_list.add(check)
+        added, removed = len(self.additions), len(self.removals)
+        self.package_note.set_text(
+            f"{sum(r.checked for r in listed)} packages; {added} added, {removed} removed "
+            "against the workloads"
+        )
+        self.package_list.show_all()
+
+    def toggled(self, check: Any, name: str) -> None:
+        try:
+            config = workloads.toggle(self.read(), name, check.get_active())
+        except ValueError as e:
+            self.package_note.set_text(str(e))
+            return
+        self.additions, self.removals = config.add_packages, config.remove_packages
+        self.GLib.idle_add(self.show_packages)
+
+    def add_spec(self, spec: str) -> None:
+        try:
+            config = workloads.add(self.read(), spec)
+        except ValueError as e:
+            self.package_note.set_text(str(e))
+            return
+        self.additions, self.removals = config.add_packages, config.remove_packages
+        self.source.set_text("")
+        self.show_packages()
+
+    def run_search(self) -> None:
+        term = self.search.get_text().strip()
+        for child in self.results.get_children():
+            self.results.remove(child)
+        if not term:
+            return
+        self.show_found(self.host.search_repo(term)[:40])
+
+        def aur() -> None:
+            found = self.host.search_aur(term)[:40]
+            self.GLib.idle_add(self.show_found, found)
+
+        threading.Thread(target=aur, daemon=True).start()
+
+    def show_found(self, found: list[workloads.Found]) -> bool:
+        gtk = self.Gtk
+        for f in found:
+            row = gtk.Box(spacing=8, margin_start=4, margin_end=4)
+            text = gtk.Label(xalign=0, wrap=True, hexpand=True)
+            text.set_markup(
+                f"<b>{_esc(f.name)}</b> {_esc(f.version)} <small>[{_esc(f.repo)}]</small>\n"
+                f"<small>{_esc(f.description[:160])}</small>"
+            )
+            take = gtk.Button(label="Add", valign=gtk.Align.CENTER)
+            take.connect("clicked", lambda _b, spec=f.spec: self.add_spec(spec))
+            row.pack_start(text, True, True, 0)
+            row.pack_start(take, False, False, 0)
+            self.results.add(row)
+        self.results.show_all()
+        return False
+
     def summarise(self) -> None:
         c = self.read()
         d = self.device
@@ -725,8 +846,17 @@ class Wizard:
             f"user {_esc(c.developer.name)} (password ••••••), root {c.root}, "
             f"passphrase ••••••\n{_esc(c.locale)}, keymap {_esc(c.keymap)}, {_esc(c.timezone)}\n"
             f"workloads: {_esc(', '.join(c.workloads))}\n"
+            f"packages: {self.package_count(c)}; added: {_esc(', '.join(c.add_packages) or '-')}; "
+            f"removed: {_esc(', '.join(c.remove_packages) or '-')}\n"
             f"tuning: {t.preset}, swap {t.swap}, /tmp {t.tmp}, {t.scheduler}, {t.kernel}"
         )
+
+    def package_count(self, c: model.StickConfig) -> int:
+        try:
+            selection = workloads.resolve(c, self.catalog)
+        except ValueError:
+            return 0
+        return len(selection.packages) + len(selection.aur)
 
     def save_profile(self, path: Path | None = None) -> Path:
         gtk = self.Gtk
@@ -854,8 +984,9 @@ DEMO = model.StickConfig(
 
 
 def screenshot(page: str, output: Path) -> None:
-    if page not in PAGES:
-        raise ValueError(f"unknown page {page!r}; one of {', '.join(PAGES)}")
+    """A wizard page; `packages` is the workloads page on its Individual packages tab."""
+    if page not in (*PAGES, "packages"):
+        raise ValueError(f"unknown page {page!r}; one of {', '.join(PAGES)}, packages")
     os.environ["LANGUAGE"] = "C"
     w = Wizard(DemoHost(), DEMO)
     w.a.show_all()
@@ -864,6 +995,14 @@ def screenshot(page: str, output: Path) -> None:
     w.passphrase2.set_text("correct horse battery staple orbit lantern")
     w.user_password.set_text("demo-password")
     w.import_wifi(ask=False)
+    if page == "packages":  # PROF-23..25: an addition of each kind and one removal
+        for spec in ("htop", "aur:yay-bin", "git+https://github.com/Hawkynt/failBrauwser.git"):
+            w.add_spec(spec)
+        w.additions, w.removals = w.additions, ("sccache",)
+        w.search.set_text("ripgrep")
+        w.run_search()
+        w.tabs.set_current_page(1)
+        page = "workloads"
     w.a.set_current_page(PAGES.index(page))
     gtk = w.Gtk
     deadline = time.monotonic() + 1.5

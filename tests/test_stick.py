@@ -427,3 +427,67 @@ def test_additions_from_aur_git_and_directories_are_built(tmp_path: Path) -> Non
     sel = workloads.resolve(config, workloads.catalog())
     assert "htop" in sel.packages
     assert {"aur:yay-bin", "git+https://example.org/a/tool.git", "/srv/p/mine"} <= set(sel.aur)
+
+
+# -- the Individual packages tab (PROF-23..25) ---------------------------------------------------
+
+RUST = replace(DEV, workloads=("core", "rust"))
+
+
+def test_every_package_shows_which_workloads_chose_it() -> None:
+    rows = {r.name: r for r in workloads.rows(RUST, workloads.catalog())}
+    core_pkg = workloads.catalog()["core"].packages[0]
+    rust_pkg = workloads.catalog()["rust"].packages[0]
+    assert rows[core_pkg].required and "Core" in rows[core_pkg].origin
+    assert not rows[rust_pkg].required and rows[rust_pkg].checked
+    assert "Rust" in rows[rust_pkg].origin
+
+
+def test_unchecking_removes_checking_restores_and_additions_go_away_again() -> None:
+    rust_pkg = workloads.catalog()["rust"].packages[0]
+    c = workloads.toggle(RUST, rust_pkg, False)
+    assert c.remove_packages == (rust_pkg,)
+    assert not {r.name: r for r in workloads.rows(c, workloads.catalog())}[rust_pkg].checked
+    assert workloads.toggle(c, rust_pkg, True).remove_packages == ()
+    c = workloads.add(RUST, "htop")
+    assert c.add_packages == ("htop",)
+    assert workloads.toggle(c, "htop", False).add_packages == ()
+
+
+def test_a_required_package_cannot_be_unchecked() -> None:
+    core_pkg = workloads.catalog()["core"].packages[0]
+    with pytest.raises(ValueError, match="Core"):
+        workloads.toggle(RUST, core_pkg, False)
+
+
+def test_additions_are_validated_and_stored_as_written() -> None:
+    """PROF-25: the profile keeps workloads plus additions and removals, not a flat list."""
+    c = workloads.add(RUST, "aur:yay-bin")
+    c = workloads.add(c, "git+https://example.org/a/tool.git")
+    c = workloads.add(c, "aur:yay-bin")  # once only
+    assert c.add_packages == ("aur:yay-bin", "git+https://example.org/a/tool.git")
+    assert c.workloads == RUST.workloads
+    for bad in ("git+ssh://x/y", "-rf", "a b", ""):
+        with pytest.raises(ValueError):
+            workloads.add(RUST, bad)
+
+
+def test_repository_search_reads_pacman_ss() -> None:
+    out = (
+        "extra/ripgrep 14.1.1-1 [installed]\n"
+        "    A search tool that combines the usability of ag with the raw speed of grep\n"
+        "extra/ripgrep-all 0.10.6-1\n    rga: ripgrep, but also search in PDFs\n"
+    )
+    found = workloads.search_repo("ripgrep", lambda argv: out)
+    assert [(f.name, f.repo) for f in found] == [("ripgrep", "extra"), ("ripgrep-all", "extra")]
+    assert found[0].spec == "ripgrep" and "raw speed" in found[0].description
+
+
+def test_aur_search_reads_the_rpc_answer_and_marks_the_spec() -> None:
+    answer = json.dumps({"version": 5, "type": "search", "resultcount": 2, "results": [
+        {"Name": "yay-bin", "Version": "12.4.2-1", "Description": "AUR helper"},
+        {"Name": "../evil", "Version": "1", "Description": "x"},
+    ]}).encode()  # fmt: skip
+    found = workloads.parse_aur(answer)
+    assert [(f.name, f.repo, f.spec) for f in found] == [("yay-bin", "aur", "aur:yay-bin")]
+    assert workloads.parse_aur(b"not json") == []

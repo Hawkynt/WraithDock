@@ -8,11 +8,12 @@ additions and removals into one package set, remembering which workloads asked f
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import tomllib
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib.resources import files
 from typing import Any
 
@@ -142,3 +143,119 @@ def installed_mib(names: Iterable[str], run: Pacman = pacman) -> float:
 
 def required_bytes(estimate_mib: float) -> int:
     return int((estimate_mib + BASE_MIB) * HEADROOM * 2**20)
+
+
+# -- the Individual packages tab (PROF-23..25) ---------------------------------------------------
+
+REPO_NAME = re.compile(r"^[a-z0-9@_+][a-z0-9@._+-]{0,127}$")
+
+
+@dataclass(frozen=True)
+class Row:
+    """One package on the tab: why it is there, and whether the user may uncheck it."""
+
+    name: str
+    origin: str
+    checked: bool
+    required: bool
+    built: bool  # from the AUR, Git or a PKGBUILD directory (PROF-16)
+
+
+def rows(config: StickConfig, catalog: Mapping[str, Workload]) -> list[Row]:
+    """Every package the workloads and additions bring, removed ones included (unchecked)."""
+    names = {w: catalog[w].name for w in catalog}
+    whole = resolve(replace(config, remove_packages=()), catalog)
+    removed = set(config.remove_packages)
+
+    def origin(ws: tuple[str, ...]) -> str:
+        return ", ".join(names.get(w, w) for w in ws)
+
+    out = [
+        Row(p, origin(ws), p not in removed, "core" in ws, built)
+        for built, group in ((False, whole.packages), (True, whole.aur))
+        for p, ws in group.items()
+    ]
+    changed = set(config.add_packages) | removed  # the user's own changes first, Core last
+
+    def order(r: Row) -> tuple[int, str]:
+        return (0 if r.name in changed else 2 if r.required else 1), r.name
+
+    return sorted(out, key=order)
+
+
+def toggle(config: StickConfig, name: str, on: bool) -> StickConfig:
+    added, removed = list(config.add_packages), list(config.remove_packages)
+    if on:
+        if name in removed:
+            removed.remove(name)
+        elif name not in added:
+            added.append(name)
+    elif name in added:
+        added.remove(name)
+    else:
+        core = catalog().get("core")
+        if core and name in core.packages:
+            raise ValueError(f"{name} is required by Core, which every stick has")
+        removed.append(name)
+    return replace(config, add_packages=tuple(added), remove_packages=tuple(removed))
+
+
+def add(config: StickConfig, spec: str) -> StickConfig:
+    """A package by name, `aur:name`, `git+https://…` or a PKGBUILD directory (PROF-24)."""
+    spec = spec.strip()
+    if sources.is_source(spec):
+        sources.parse(spec)  # raises on anything unclear
+    elif not REPO_NAME.match(spec):
+        raise ValueError(f"not a package name: {spec!r}")
+    return toggle(config, spec, True)
+
+
+@dataclass(frozen=True)
+class Found:
+    name: str
+    repo: str
+    version: str
+    description: str
+
+    @property
+    def spec(self) -> str:
+        return f"aur:{self.name}" if self.repo == "aur" else self.name
+
+
+def search_repo(term: str, run: Pacman = pacman) -> list[Found]:
+    """`pacman -Ss` over the builder's sync database, by name and description."""
+    out, lines = [], run(["-Ss", "--", term]).splitlines()
+    for head, text in zip(lines[::2], lines[1::2], strict=False):
+        m = re.match(r"^(\S+)/(\S+) (\S+)", head)
+        if m and REPO_NAME.match(m[2]):
+            out.append(Found(m[2], m[1], m[3], text.strip()))
+    return out
+
+
+AUR_RPC = "https://aur.archlinux.org/rpc/v5/search/{}?by=name-desc"
+
+
+def parse_aur(answer: bytes) -> list[Found]:
+    try:
+        data = json.loads(answer)
+    except ValueError:
+        return []
+    found = data.get("results") if isinstance(data, dict) else None
+    out = []
+    for item in found if isinstance(found, list) else []:
+        name = item.get("Name") if isinstance(item, dict) else None
+        if isinstance(name, str) and REPO_NAME.match(name) and ".." not in name:
+            out.append(
+                Found(name, "aur", str(item.get("Version", "")), str(item.get("Description", "")))
+            )
+    return out
+
+
+def search_aur(term: str, limit: int = 2 * 1024 * 1024) -> list[Found]:  # pragma: no cover
+    """The AUR's own search API; network, so the wizard calls it off the GTK thread."""
+    import urllib.parse
+    import urllib.request
+
+    url = AUR_RPC.format(urllib.parse.quote(term, safe=""))
+    with urllib.request.urlopen(url, timeout=10) as answer:  # noqa: S310 - a fixed https URL
+        return parse_aur(answer.read(limit))

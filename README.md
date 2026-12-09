@@ -171,6 +171,12 @@ drive's serial typed before it erases anything:
 | --- | --- |
 | ![Workloads and individual packages, with the installed size checked against the stick](docs/screenshots/wizard-workloads.png) | ![Tuning presets and the swap, /tmp, CPU scheduler and kernel choices](docs/screenshots/wizard-tuning.png) |
 
+Individual packages: every package with the workloads that chose it, unchecked to remove, plus
+additions from the Arch repositories, the AUR, a Git URL or a PKGBUILD directory, which are built
+on this machine in a clean chroot:
+
+![The Individual packages tab: a search over the repositories and the AUR, the Git or PKGBUILD entry, and the package list with the user's additions and removal first, each with the workload that chose it](docs/screenshots/wizard-packages.png)
+
 | Locale and network | Summary |
 | --- | --- |
 | ![Locale, keymap and timezone, and Wi-Fi networks with their keys imported from this machine](docs/screenshots/wizard-locale.png) | ![The summary before creation: everything chosen, secrets masked, and the serial confirmation](docs/screenshots/wizard-summary.png) |
