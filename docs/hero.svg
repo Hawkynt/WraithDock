@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-label="RepositoryTemplate: Clean starting point for Hawkynt's C# repositories — the standard scaffolding, the shared CI pipeline, and the reusable nuget-publish Trusted Publishing action, all in one place.">
-<title>RepositoryTemplate</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-label="WraithDock: Your machine. Your workspace. Any hardware. WraithDock turns bootable USB drives and existing Linux machines into portable development nodes, bringing their terminals, applications and computing power into your local desktop without making their lifetime depend on your network connection.">
+<title>WraithDock</title>
 <style>
   .bg{fill:#ffffff}.edge{stroke:#d0d7de}.title{fill:#1f2328}.pitch{fill:#59636e}.chip{fill:#f6f8fa;stroke:#d0d7de}.chiptext{fill:#1f2328}.lang{fill:#59636e}
   @media (prefers-color-scheme: dark){.bg{fill:#0d1117}.edge{stroke:#30363d}.title{fill:#f0f6fc}.pitch{fill:#9198a1}.chip{fill:#151b23;stroke:#3d444d}.chiptext{fill:#f0f6fc}.lang{fill:#9198a1}}
@@ -10,16 +10,16 @@
 <rect x="0" y="0" width="1200" height="8" fill="#178600" clip-path="url(#card)"/>
 <circle cx="1093" cy="78" r="8" fill="#178600"/>
 <text class="lang" x="1111" y="86" font-size="22">C#</text>
-<text class="title" x="64" y="112" font-size="64" font-weight="700">RepositoryTemplate</text>
-<text class="pitch" x="64" y="176" font-size="26">Clean starting point for Hawkynt's C# repositories — the standard</text>
-<text class="pitch" x="64" y="214" font-size="26">scaffolding, the shared CI pipeline, and the reusable nuget-publish</text>
-<text class="pitch" x="64" y="252" font-size="26">Trusted Publishing action, all in one place.</text>
-<rect class="chip" x="64" y="292" width="154" height="44" rx="22" stroke-width="1"/>
-<text class="chiptext" x="141" y="321" font-size="20" text-anchor="middle">Reusable CI</text>
-<rect class="chip" x="232" y="292" width="185" height="44" rx="22" stroke-width="1"/>
-<text class="chiptext" x="324.5" y="321" font-size="20" text-anchor="middle">Dated releases</text>
-<rect class="chip" x="431" y="292" width="236" height="44" rx="22" stroke-width="1"/>
-<text class="chiptext" x="549" y="321" font-size="20" text-anchor="middle">Versions from files</text>
-<rect class="chip" x="681" y="292" width="226" height="44" rx="22" stroke-width="1"/>
-<text class="chiptext" x="794" y="321" font-size="20" text-anchor="middle">Trusted Publishing</text>
+<text class="title" x="64" y="112" font-size="64" font-weight="700">WraithDock</text>
+<text class="pitch" x="64" y="176" font-size="26">Your machine. Your workspace. Any hardware. WraithDock turns bootable USB</text>
+<text class="pitch" x="64" y="214" font-size="26">drives and existing Linux machines into portable development nodes,</text>
+<text class="pitch" x="64" y="252" font-size="26">bringing their terminals, applications and computing power into your…</text>
+<rect class="chip" x="64" y="292" width="123" height="44" rx="22" stroke-width="1"/>
+<text class="chiptext" x="125.5" y="321" font-size="20" text-anchor="middle">Bootable</text>
+<rect class="chip" x="201" y="292" width="226" height="44" rx="22" stroke-width="1"/>
+<text class="chiptext" x="314" y="321" font-size="20" text-anchor="middle">Automatic LAN node</text>
+<rect class="chip" x="441" y="292" width="216" height="44" rx="22" stroke-width="1"/>
+<text class="chiptext" x="549" y="321" font-size="20" text-anchor="middle">Explicit one-time</text>
+<rect class="chip" x="671" y="292" width="205" height="44" rx="22" stroke-width="1"/>
+<text class="chiptext" x="773.5" y="321" font-size="20" text-anchor="middle">Standard OpenSSH</text>
 </svg>
