@@ -121,8 +121,10 @@ def scan(host: str, port: int, attempts: int = 3, pause: float = 1.0) -> str:
     A few tries: opening the pairing window reloads sshd, which stops listening for a moment."""
     why = ""
     for attempt in range(attempts):
+        # -T 15: with nss-mdns's mdns_minimal on a network without IPv6 the name alone takes
+        # 5 s (it waits out the AAAA query), so 5 s would leave the key exchange no time at all
         done = subprocess.run(
-            ["ssh-keyscan", "-T", "5", "-p", str(port), "-t", "ed25519", host],
+            ["ssh-keyscan", "-T", "15", "-p", str(port), "-t", "ed25519", host],
             capture_output=True,
             text=True,
             check=False,
