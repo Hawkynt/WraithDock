@@ -67,6 +67,7 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--yes", action="store_true", help="skip the wipe confirmation")
     c.add_argument("--passphrase-fd", type=int)
     c.add_argument("--password-fd", action="append", default=[], metavar="USER=FD")
+    c.add_argument("--wifi-fd", action="append", default=[], metavar="SSID=FD")
     c.add_argument("--generate-passphrase", action="store_true", help="diceware, shown once")
     c.add_argument("--serial-console", action="store_true", help="kernel console on ttyS0")
     c.add_argument(
@@ -101,6 +102,12 @@ def gather(config: model.StickConfig, args: argparse.Namespace) -> secrets.Secre
     for item in args.password_fd:
         user, _, fd = item.partition("=")
         s.passwords[user] = secrets.from_fd(int(fd))
+    for item in args.wifi_fd:
+        ssid, _, fd = item.rpartition("=")
+        s.wifi[ssid] = secrets.from_fd(int(fd))
+    for ssid in config.wifi:
+        if ssid not in s.wifi and not args.dry_run:
+            s.wifi[ssid] = secrets.prompt(f"Wi-Fi key for {ssid}", check=False)
     wanted = [u.name for u in config.users] + (["root"] if config.root == "password" else [])
     for user in wanted:
         if user not in s.passwords and not args.dry_run:

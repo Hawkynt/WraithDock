@@ -29,7 +29,7 @@ Moving the pin means changing `ARCHIVE_DATE`, re-running `integration.yml` and u
 | Link drop (20 s) | unchanged | kept ticking (17 → 49) | kept | unbroken | 0 | 6.9 s |
 | Client kill | unchanged | kept ticking (50 → 64) | kept | unbroken | 0 | 7.6 s |
 | Client reboot | unchanged | kept ticking (65 → 81) | kept | unbroken | 0 | 7.7 s |
-| Long gap (30 min) | asserted the same way; measured by the daily `integration.yml` run | | | | | |
+| Long gap (30 min) | unchanged | kept ticking (9 → 1821) | kept | unbroken | 0 | 7.0 s |
 
 A build job started over SSH finished during every outage, and its output was there afterwards
 (AC-2). **Gate 1 holds:** remote PID, counter, unsaved text and tmux scrollback survive

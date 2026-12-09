@@ -104,7 +104,10 @@ def test_txt_record_privacy_and_size(node: state.State) -> None:
     full = discovery.txt(node.node(), False, True, facts)
     assert full["name"] == "wd-forge" and full["enroll"] == "0"
     assert set(discovery.txt(node.node(), True, False, facts)) == {"v", "id", "enroll"}
-    for leak in ({"cpu": "aa:bb:cc:dd:ee:ff"}, {"cpu": "serial S33E"}, {"cpu": "x" * 300}):
+    xeon = {"cpu": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"}  # an "@" is not an address
+    assert discovery.txt(node.node(), False, True, facts | xeon)["cpu"] == xeon["cpu"]
+    leaks = ({"cpu": "aa:bb:cc:dd:ee:ff"}, {"cpu": "serial S33E"}, {"cpu": "dev@laptop"})
+    for leak in (*leaks, {"cpu": "x" * 300}):
         with pytest.raises(ValueError):
             discovery.txt(node.node(), False, True, facts | leak)
     assert discovery.coarse_gib(15 * 2**30) == "8G"

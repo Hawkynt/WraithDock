@@ -18,7 +18,7 @@ from wraithdock.node.state import write
 SERVICE = "_wraithdock._tcp"
 SERVICE_FILE = "etc/avahi/services/wraithdock.service"
 MAX_STRING, MAX_TOTAL = 255, 1024
-PRIVATE = re.compile(r"([0-9a-f]{2}[:-]){5}[0-9a-f]{2}|serial|/home/|@", re.I)
+PRIVATE = re.compile(r"([0-9a-f]{2}[:-]){5}[0-9a-f]{2}|serial|/home/|\S@\S", re.I)
 
 
 def coarse_gib(n_bytes: int) -> str:

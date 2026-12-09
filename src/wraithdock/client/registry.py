@@ -57,7 +57,8 @@ class Node:
 
     @property
     def alias(self) -> str:
-        return f"wd-{self.name}"
+        """`wd-<name>`, without doubling the prefix of a node already named wd-…"""
+        return self.name if self.name.startswith("wd-") else f"wd-{self.name}"
 
     @property
     def bound(self) -> bool:

@@ -60,14 +60,14 @@ def bound(lab: Lab) -> Lab:
 def ssh_alias(lab: Lab, *remote: str, check: bool = True) -> str:
     conf = "/home/dev/.config/wraithdock/ssh_config"
     return lab.user(
-        lab.client, "ssh", "-F", conf, "-o", "BatchMode=yes", "wd-wd-node", *remote, check=check
+        lab.client, "ssh", "-F", conf, "-o", "BatchMode=yes", "wd-node", *remote, check=check
     )
 
 
 def test_bound_client_uses_plain_ssh_and_rpc(bound: Lab) -> None:
     """TRUST AC-6, checklist 3.16: the generated alias works for ssh, sftp and git."""
     assert ssh_alias(bound, "echo", "ok") == "ok"
-    sftp = "echo ls | sftp -q -F ~/.config/wraithdock/ssh_config -b - wd-wd-node >/dev/null"
+    sftp = "echo ls | sftp -q -F ~/.config/wraithdock/ssh_config -b - wd-node >/dev/null"
     assert bound.user(bound.client, "sh", "-c", f"{sftp} && echo sftp") == "sftp"
     assert client(bound, "probe", check=False) == ""
     assert '"online"' in client(bound, "--json", "nodes")

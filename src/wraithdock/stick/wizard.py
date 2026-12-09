@@ -53,6 +53,42 @@ class Host:
             found["timezone"] = str(zone.readlink()).split("zoneinfo/", 1)[-1]
         return {k: v for k, v in found.items() if v}
 
+    def wifi(self) -> dict[str, str]:
+        """SSID -> key of this machine's WPA-PSK networks, read only when the user asks for
+        them (IMG-15); NetworkManager may ask for authorisation to reveal the keys."""
+        if not shutil.which("nmcli"):
+            return {}
+
+        def nmcli(*args: str) -> list[list[str]]:
+            done = subprocess.run(
+                ["nmcli", "-t", *args], capture_output=True, text=True, check=False
+            )
+            return [terse(line) for line in done.stdout.splitlines() if line]
+
+        found: dict[str, str] = {}
+        for name, kind in (r[:2] for r in nmcli("-f", "NAME,TYPE", "connection", "show")):
+            if kind != "802-11-wireless":
+                continue
+            fields = "802-11-wireless.ssid,802-11-wireless-security.psk"
+            values = nmcli("-s", "-f", fields, "connection", "show", "id", name)
+            got = {r[0]: ":".join(r[1:]) for r in values if r}
+            ssid, key = (
+                got.get("802-11-wireless.ssid", ""),
+                got.get("802-11-wireless-security.psk", ""),
+            )
+            if ssid and key:
+                found[ssid] = key
+        return iwd() | found
+
+    def known_hostnames(self) -> set[str]:
+        """Hostnames of nodes this client already knows (IMG-28 warning)."""
+        from wraithdock.client import registry
+
+        try:
+            return {n.name for n in registry.Registry().nodes()}
+        except Exception:  # noqa: BLE001 - no registry yet means nothing known
+            return set()
+
     def prebind_request(self, out: Path) -> None:
         from wraithdock.client import cli, registry
 
@@ -107,6 +143,49 @@ class DemoHost(Host):
     def this_machine(self) -> dict[str, str]:
         return {"locale": "de_DE.UTF-8", "keymap": "de-latin1", "timezone": "Europe/Berlin"}
 
+    def wifi(self) -> dict[str, str]:
+        return {"home-5g": "demo-key-one", "office guest": "demo-key-two"}
+
+    def known_hostnames(self) -> set[str]:
+        return {"wd-forge"}
+
+
+def iwd(state: Path = Path("/var/lib/iwd")) -> dict[str, str]:
+    """iwd's PSK networks, where readable: `<ssid>.psk`, or `=<hex>.psk` for SSIDs that are
+    not plain alphanumerics, holding `Passphrase=` under [Security]."""
+    found: dict[str, str] = {}
+    try:
+        files = sorted(state.glob("*.psk"))
+    except OSError:
+        return found
+    for file in files:
+        stem = file.stem
+        try:
+            ssid = bytes.fromhex(stem[1:]).decode() if stem.startswith("=") else stem
+            lines = file.read_text().splitlines()
+        except (OSError, ValueError):
+            continue
+        for line in lines:
+            if line.startswith("Passphrase="):
+                found[ssid] = line.split("=", 1)[1]
+    return found
+
+
+def terse(line: str) -> list[str]:
+    """One line of `nmcli -t`: fields split at unescaped colons, `\\:` and `\\\\` unescaped."""
+    fields, current, escaped = [], "", False
+    for ch in line:
+        if escaped:
+            current, escaped = current + ch, False
+        elif ch == "\\":
+            escaped = True
+        elif ch == ":":
+            fields.append(current)
+            current = ""
+        else:
+            current += ch
+    return [*fields, current]
+
 
 PAGES = (
     "profile",
@@ -133,6 +212,11 @@ class Wizard:
 
         self.Gtk, self.GLib, self.host = Gtk, GLib, host
         self.config = config or model.StickConfig("", (model.User("dev", ("wheel",)),))
+        if not self.config.hostname:
+            from wraithdock.stick.cli import suggest_hostname
+
+            self.config = replace(self.config, hostname=suggest_hostname())
+        self.known_hostnames = host.known_hostnames()
         self.catalog = workloads.catalog()
         self.device: devices.Device | None = None
         self.a = Gtk.Assistant(title="Create a WraithDock stick")
@@ -299,11 +383,14 @@ class Wizard:
             (self.locale, c.locale),
             (self.keymap, c.keymap),
             (self.timezone, c.timezone),
-            (self.wifi, ", ".join(c.wifi)),
             (self.add_packages, " ".join(c.add_packages)),
             (self.remove_packages, " ".join(c.remove_packages)),
         ):
             widget.set_text(value)
+        for entry in list(self.wifi_rows):
+            self.drop_wifi(entry)
+        for ssid in c.wifi:
+            self.add_wifi(ssid, "")
         for wid, check in self.picks.items():
             check.set_active(wid in c.workloads)
         self.preset.set_active_id(c.tuning.preset)
@@ -345,12 +432,74 @@ class Wizard:
         self.locale = self.field(g, 0, "Locale", self.entry(self.config.locale))
         self.keymap = self.field(g, 1, "Keymap", self.entry(self.config.keymap))
         self.timezone = self.field(g, 2, "Timezone", self.entry(self.config.timezone))
-        self.wifi = self.field(g, 3, "Wi-Fi networks", self.entry(", ".join(self.config.wifi)))
+        gtk = self.Gtk
+        box.pack_start(gtk.Label(label="Wi-Fi networks", xalign=0), False, False, 0)
+        self.wifi_box = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=6)
+        box.pack_start(self.wifi_box, False, False, 0)
+        self.wifi_rows: list[tuple[Any, Any, Any]] = []
+        buttons = gtk.Box(spacing=6)
+        add = gtk.Button(label="Add network")
+        add.connect("clicked", lambda *_: self.add_wifi("", ""))
+        imported = gtk.Button(label="Import from this machine")
+        imported.connect("clicked", lambda *_: self.import_wifi())
+        buttons.pack_start(add, False, False, 0)
+        buttons.pack_start(imported, False, False, 0)
+        box.pack_start(buttons, False, False, 0)
+        self.problem_locale = self.note(box, "")
         self.note(
             box,
-            "Wi-Fi keys are asked for on the node's first boot; they are never stored "
-            "in a profile.",
+            "Keys go onto the encrypted stick as NetworkManager connections; they are never "
+            "stored in a profile.",
         )
+        for ssid in self.config.wifi:
+            self.add_wifi(ssid, "")
+
+    def add_wifi(self, ssid: str, key: str) -> None:
+        gtk = self.Gtk
+        row = gtk.Box(spacing=6)
+        name = self.entry(ssid, hint="SSID")
+        secret = self.entry(key, secret=True, hint="WPA key")
+        drop = gtk.Button.new_from_icon_name("list-remove-symbolic", gtk.IconSize.BUTTON)
+        for widget, grow in ((name, True), (secret, True), (drop, False)):
+            row.pack_start(widget, grow, grow, 0)
+        entry = (name, secret, row)
+        drop.connect("clicked", lambda *_: self.drop_wifi(entry))
+        self.wifi_rows.append(entry)
+        self.wifi_box.pack_start(row, False, False, 0)
+        row.show_all()
+        self.refresh()
+
+    def drop_wifi(self, entry: tuple[Any, Any, Any]) -> None:
+        self.wifi_rows.remove(entry)
+        entry[2].destroy()
+        self.refresh()
+
+    def import_wifi(self, ask: bool = True) -> None:
+        """Lists this machine's networks; each one is taken only when ticked (IMG-15)."""
+        found = self.host.wifi()
+        if ask and found:
+            gtk = self.Gtk
+            dialog = gtk.Dialog(title="Import Wi-Fi networks", transient_for=self.a, modal=True)
+            dialog.add_buttons("Cancel", gtk.ResponseType.CANCEL, "Import", gtk.ResponseType.OK)
+            area = dialog.get_content_area()
+            area.set_spacing(6)
+            area.add(gtk.Label(label="Copy these networks and their keys to the stick?"))
+            ticks = {ssid: gtk.CheckButton(label=ssid) for ssid in found}
+            for tick in ticks.values():
+                area.add(tick)
+            dialog.show_all()
+            answer = dialog.run()
+            chosen = [ssid for ssid, tick in ticks.items() if tick.get_active()]
+            dialog.destroy()
+            if answer != gtk.ResponseType.OK:
+                return
+            found = {ssid: found[ssid] for ssid in chosen}
+        known = {name.get_text().strip(): secret for name, secret, _ in self.wifi_rows}
+        for ssid, key in found.items():
+            if ssid in known:
+                known[ssid].set_text(key)
+            else:
+                self.add_wifi(ssid, key)
 
     def page_workloads(self) -> None:
         gtk = self.Gtk
@@ -477,7 +626,7 @@ class Wizard:
             locale=self.locale.get_text().strip(),
             keymap=self.keymap.get_text().strip(),
             timezone=self.timezone.get_text().strip(),
-            wifi=tuple(w.strip() for w in self.wifi.get_text().split(",") if w.strip()),
+            wifi=tuple(n.get_text().strip() for n, _, _ in self.wifi_rows if n.get_text().strip()),
             workloads=tuple(w for w, c in self.picks.items() if c.get_active()),
             add_packages=tuple(self.add_packages.get_text().split()),
             remove_packages=tuple(self.remove_packages.get_text().split()),
@@ -497,7 +646,9 @@ class Wizard:
         row = self.device_list.get_selected_row()
         self.device = self.found[row.get_index()] if row else None
         self.a.set_page_complete(self.pages["target"], self.device is not None)
-        self.problem_identity.set_text("\n".join(about("hostname")))
+        taken = config.hostname in self.known_hostnames
+        warning = [f"a known node is already called {config.hostname}"] if taken else []
+        self.problem_identity.set_text("\n".join(about("hostname") + warning))
         self.a.set_page_complete(self.pages["identity"], not about("hostname"))
         phrase = secrets.Secret(self.passphrase.get_text())
         ok, verdict = secrets.strength(phrase)
@@ -509,6 +660,12 @@ class Wizard:
         self.a.set_page_complete(self.pages["security"], ok and same and root_ok)
         users_ok = not about("users") and bool(self.user_password.get_text())
         self.a.set_page_complete(self.pages["users"], users_ok)
+        keyless = [
+            n.get_text() for n, k, _ in self.wifi_rows if n.get_text().strip() and not k.get_text()
+        ]
+        wifi = about("wifi") + [f"{ssid!r} needs its key" for ssid in keyless]
+        self.problem_locale.set_text("\n".join(wifi))
+        self.a.set_page_complete(self.pages["locale"], not wifi)
         self.problem_tuning.set_text("\n".join(about("tuning")))
         self.a.set_page_complete(self.pages["tuning"], not about("tuning"))
         serial = self.device.serial if self.device else None
@@ -603,9 +760,13 @@ class Wizard:
         ]
         if config.root == "password":
             argv += ["--password-fd", f"root={pipe(self.root_password.get_text())}"]
+        for name, key, _ in self.wifi_rows:
+            if name.get_text().strip():
+                argv += ["--wifi-fd", f"{name.get_text().strip()}={pipe(key.get_text())}"]
         if request.exists():
             argv += ["--prebind", str(request)]
-        for e in (self.passphrase, self.passphrase2, self.user_password, self.root_password):
+        keys = [key for _, key, _ in self.wifi_rows]
+        for e in (self.passphrase, self.passphrase2, self.user_password, self.root_password, *keys):
             self.GLib.idle_add(e.set_text, "")
         steps = 40.0
         seen = [0]
@@ -675,6 +836,7 @@ def screenshot(page: str, output: Path) -> None:
     w.passphrase.set_text("correct horse battery staple orbit lantern")
     w.passphrase2.set_text("correct horse battery staple orbit lantern")
     w.user_password.set_text("demo-password")
+    w.import_wifi(ask=False)
     w.a.set_current_page(PAGES.index(page))
     gtk = w.Gtk
     deadline = time.monotonic() + 1.5

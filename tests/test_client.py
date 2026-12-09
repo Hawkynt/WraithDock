@@ -258,3 +258,8 @@ def test_settings_round_trip_and_switch_launchers_off(
     assert service.write_launchers(node, [], tmp_path / "apps") == 0
     (tmp_path / "cfg/wraithdock/settings.json").write_text('{"v": 1, "retry_cap": "x"}')
     assert settings.load().retry_cap == 60  # a wrong type falls back, never crashes
+
+
+def test_alias_does_not_double_the_prefix() -> None:
+    assert registry.Node(id="1", name="wd-hawk-test").alias == "wd-hawk-test"
+    assert registry.Node(id="2", name="forge").alias == "wd-forge"

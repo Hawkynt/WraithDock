@@ -434,6 +434,15 @@ def plan(
     steps.append(Step("passwords (yescrypt via chpasswd)", (*chroot, "chpasswd"), stdin="chpasswd"))
     if config.root == "locked":
         steps.append(Step("lock root", (*chroot, "passwd", "--lock", "root")))
+    for n, ssid in enumerate(config.wifi):  # IMG-15: the key arrives on stdin, never in the plan
+        path = f"{MNT}/etc/NetworkManager/system-connections/wraithdock-wifi-{n}.nmconnection"
+        steps.append(
+            Step(
+                f"Wi-Fi {ssid}",
+                ("install", "-D", "-m", "600", "/dev/stdin", path),
+                stdin=f"wifi:{ssid}",
+            )
+        )
     steps += [
         Step("SSH host keys", (*chroot, "ssh-keygen", "-A")),
         Step("node software", (*SELF, "install-self", MNT)),
@@ -585,7 +594,20 @@ def feeds(config: StickConfig, secrets: Secrets) -> dict[str, Callable[[], bytes
             raise RuntimeError("no FDE passphrase given")
         return secrets.passphrase.reveal()
 
-    return {"passphrase": passphrase, "chpasswd": chpasswd}
+    def wifi(ssid: str) -> Callable[[], bytes]:
+        def keyfile() -> bytes:
+            key = secrets.wifi[ssid].reveal()
+            head = (
+                f"[connection]\nid={ssid}\ntype=wifi\n\n[wifi]\nmode=infrastructure\n"
+                f"ssid={ssid}\n\n[wifi-security]\nkey-mgmt=wpa-psk\npsk="
+            )
+            tail = "\n\n[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n"
+            return head.encode() + key + tail.encode()
+
+        return keyfile
+
+    feeds = {"passphrase": passphrase, "chpasswd": chpasswd}
+    return feeds | {f"wifi:{ssid}": wifi(ssid) for ssid in config.wifi}
 
 
 def fill(text: str, values: Mapping[str, str]) -> str:

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from wraithdock.stick import assets, build, cli, devices, model, secrets, workloads
+from wraithdock.stick import assets, build, cli, devices, model, secrets, wizard, workloads
 
 DEV = model.StickConfig(hostname="wd-forge", users=(model.User("dev"),))
 
@@ -322,8 +322,6 @@ def test_unpack_rejects_traversal_and_finds_entry(tmp_path: Path) -> None:
 
 
 def test_wizard_demo_host_offers_only_the_removable_drives() -> None:
-    from wraithdock.stick import wizard
-
     found = wizard.DemoHost().devices()
     usable = [d.path for d in found if not d.refusals]
     assert usable == ["/dev/sda", "/dev/sdb"]  # the NVMe system disk stays refused
@@ -340,3 +338,32 @@ def test_plan_prebinds_after_the_node_identity_exists() -> None:
     assert pre > next(i for i, n in enumerate(names) if "wraithdock-node init" in n)
     assert steps[pre].stdin == "prebind" and steps[pre].argv[-1] == "/home/u/r.json"
     assert "pre-bind the creating client (TRUST-20)" not in [s.what for s in make_plan()[0]]
+
+
+def test_wifi_keys_reach_networkmanager_only_through_stdin() -> None:
+    config = replace(DEV, wifi=("home 5G",))
+    selection = workloads.resolve(config, workloads.catalog())
+    steps = build.plan(config, selection, build.Target("x.img", 2**34, image=True), build.Ids())
+    (step,) = [s for s in steps if s.what == "Wi-Fi home 5G"]
+    assert step.stdin == "wifi:home 5G" and "hunter2" not in " ".join(step.argv)
+    s = secrets.Secrets(wifi={"home 5G": secrets.Secret("hunter2-wifi")})
+    keyfile = build.feeds(config, s)["wifi:home 5G"]().decode()
+    assert "ssid=home 5G" in keyfile and "psk=hunter2-wifi" in keyfile
+    assert model.validate(replace(DEV, wifi=("a/b",)))[0].field == "wifi"
+
+
+def test_nmcli_terse_lines_split_at_unescaped_colons_only() -> None:
+    assert wizard.terse("cafe\\:net:802-11-wireless") == ["cafe:net", "802-11-wireless"]
+    assert wizard.terse("802-11-wireless-security.psk:a\\\\b:c") == [
+        "802-11-wireless-security.psk",
+        "a\\b",
+        "c",
+    ]
+
+
+def test_iwd_networks_are_read_with_their_encoded_names(tmp_path: Path) -> None:
+    (tmp_path / "home.psk").write_text("[Security]\nPassphrase=one two\n")
+    (tmp_path / f"={'café net'.encode().hex()}.psk").write_text("[Security]\nPassphrase=x\n")
+    (tmp_path / "open.open").write_text("")
+    assert wizard.iwd(tmp_path) == {"home": "one two", "café net": "x"}
+    assert wizard.iwd(tmp_path / "missing") == {}

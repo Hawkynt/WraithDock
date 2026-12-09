@@ -153,7 +153,9 @@ drive's serial typed before it erases anything:
 | --- | --- |
 | ![Workloads and individual packages, with the installed size checked against the stick](docs/screenshots/wizard-workloads.png) | ![Tuning presets and the swap, /tmp, CPU scheduler and kernel choices](docs/screenshots/wizard-tuning.png) |
 
-![The summary before creation: everything chosen, secrets masked, and the serial confirmation](docs/screenshots/wizard-summary.png)
+| Locale and network | Summary |
+| --- | --- |
+| ![Locale, keymap and timezone, and Wi-Fi networks with their keys imported from this machine](docs/screenshots/wizard-locale.png) | ![The summary before creation: everything chosen, secrets masked, and the serial confirmation](docs/screenshots/wizard-summary.png) |
 
 Still to come, with the Relay (PRD-07) and the node console: the disconnected window, the
 reconciliation after a reconnect, and the node console with a synthetic QR code.

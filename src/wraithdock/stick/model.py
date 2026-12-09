@@ -13,6 +13,7 @@ from typing import Any
 
 SCHEMA = 1
 HOSTNAME = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
+SSID = re.compile(r"^[^/\\\x00-\x1f\x7f]{1,32}$")
 USERNAME = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 SCHEDULERS = {
     "eevdf": "kernel default (EEVDF): recommended, no extra service",
@@ -139,6 +140,9 @@ def validate(config: StickConfig, ram_gib: float = 8.0) -> list[Problem]:
         out.append(Problem("packages", "a package cannot be both added and removed"))
     if config.archive_date and not re.fullmatch(r"\d{4}/\d{2}/\d{2}", config.archive_date):
         out.append(Problem("archive_date", "YYYY/MM/DD"))
+    for ssid in config.wifi:
+        if not SSID.match(ssid) or len(ssid.encode()) > 32:
+            out.append(Problem("wifi", f"{ssid!r}: 1-32 bytes of printable text, no '/' or '\\'"))
     return out
 
 
