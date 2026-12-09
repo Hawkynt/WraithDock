@@ -302,3 +302,33 @@ def test_update_and_workloads_run_on_the_node_in_an_interactive_sudo() -> None:
     for hostile in ("rust;reboot", "$(id)", "-rf", "a b"):
         with pytest.raises(ValueError):
             cli.workloads_command("add", [hostile])
+
+
+def test_offline_unbind_removes_only_ours_and_reports_the_pending_revocation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """README acceptance: unbind drops the alias and launchers, keeps unrelated user files, and
+    an offline unbind says that the revocation is pending (TRUST-17, DESK-11)."""
+    from wraithdock.client import service
+
+    reg = registry.Registry()
+    node = bound()
+    reg.save(node)
+    reg.keys(node.id).mkdir(parents=True, exist_ok=True)
+    apps = tmp_path / "apps"
+    service.write_launchers(registry.Node(**{**vars(node), "state": "online"}), [], apps)
+    (apps / "wraithdock-node-0b1c-mine.desktop").write_text("[Desktop Entry]\nName=mine\n")
+    (apps / "unrelated.desktop").write_text("[Desktop Entry]\nName=other\n")
+    registry.write_config(reg, ssh.runtime_dir())
+    assert "forge" in (registry.config_home() / "ssh_config").read_text()
+    remove = service.remove_launchers
+    monkeypatch.setattr(service, "remove_launchers", lambda n: remove(n, apps))
+    monkeypatch.setattr(ssh, "revoke_self", lambda _reg, _node: False)  # the node is offline
+    assert cli.main(["unbind", "forge"]) == 0
+    assert "revocation pending" in capsys.readouterr().out
+    assert sorted(p.name for p in apps.glob("*.desktop")) == [
+        "unrelated.desktop", "wraithdock-node-0b1c-mine.desktop"
+    ]  # fmt: skip
+    assert not (reg.base / "keys" / node.id).exists()
+    assert reg.get(node.id).pending_revocation == 1
+    assert "forge" not in (registry.config_home() / "ssh_config").read_text()
