@@ -40,5 +40,5 @@ When the transport to a node drops, the node's GUI windows stay on screen as fro
 
 ## Open questions
 
-1. Depends on PRD-01 OQ-1: either keep the Xpra client process alive and swap its transport, or run a supervisor process that owns the GTK windows while Xpra client instances come and go. Decide at the end of M0 and record the decision here.
+1. **Decided** ([spike report](../docs/spikes/m0-transport.md)): keep the Xpra client process alive and swap its transport. *Was:* Depends on PRD-01 OQ-1: either keep the Xpra client process alive and swap its transport, or run a supervisor process that owns the GTK windows while Xpra client instances come and go. Decide at the end of M0 and record the decision here.
 2. Upstream route: propose a "keep windows on disconnect" mode to Xpra, if the maintainers are open to it.

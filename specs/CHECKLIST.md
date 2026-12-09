@@ -29,9 +29,9 @@ Each step has a GitHub issue (linked after its number) and is one or a few PRs t
 - [x] **1.3** [#13](https://github.com/Hawkynt/WraithDock/issues/13) Write the fixture apps: GUI counter/editor with state query and input log, and a TUI pattern printer. [TEST-03, SPK-04]
 - [x] **1.4** [#14](https://github.com/Hawkynt/WraithDock/issues/14) Node guest: Xpra and tmux as lingering user units with no-exit options. Confirm that SSH logout keeps them alive. [SPK-02, SPK-03]
 - [x] **1.5** [#15](https://github.com/Hawkynt/WraithDock/issues/15) Script the scenarios (link drop, client kill, client reboot, 30 min gap) and the measurements. [SPK-05, SPK-06]
-- [ ] **1.6** [#16](https://github.com/Hawkynt/WraithDock/issues/16) Pin the Xpra version. Read and document the client window lifecycle on transport loss. [SPK-07]
-- [ ] **1.7** [#17](https://github.com/Hawkynt/WraithDock/issues/17) *Parallel:* repeat under XWayland on GNOME or KDE. [SPK-08]
-- [ ] **1.8** [#18](https://github.com/Hawkynt/WraithDock/issues/18) Write `docs/spikes/m0-transport.md` with a go/no-go for each Relay feature. Resolve PRD-01 OQ-1, PRD-06 OQ-1 (GTK3/4) and PRD-07 OQ-1. [SPK-09]
+- [x] **1.6** [#16](https://github.com/Hawkynt/WraithDock/issues/16) Pin the Xpra version. Read and document the client window lifecycle on transport loss. [SPK-07]
+- [x] **1.7** [#17](https://github.com/Hawkynt/WraithDock/issues/17) *Parallel:* repeat under XWayland on GNOME or KDE. [SPK-08] *Moved into 7.1 (XTEST cannot drive a headless compositor; 7.1 has real Wayland sessions).*
+- [x] **1.8** [#18](https://github.com/Hawkynt/WraithDock/issues/18) Write `docs/spikes/m0-transport.md` with a go/no-go for each Relay feature. Resolve PRD-01 OQ-1, PRD-06 OQ-1 (GTK3/4) and PRD-07 OQ-1. [SPK-09]
 - [x] **1.9** [#19](https://github.com/Hawkynt/WraithDock/issues/19) Run the scenarios as the first `integration` job in `ci.yml`. [SPK AC-4]
 
 **Gate 1 (M0):** remote PID, counter value, unsaved text and tmux scrollback survive disconnect, client kill and client reboot, in CI.
@@ -142,7 +142,7 @@ Each step has a GitHub issue (linked after its number) and is one or a few PRs t
 
 ## Phase 7 — M6 compatibility  *(PRD-11)*
 
-- [ ] **7.1** [#86](https://github.com/Hawkynt/WraithDock/issues/86) Client desktop runs: GNOME, KDE (Wayland + X11), Sway, an X11 WM. [CMP-01]
+- [ ] **7.1** [#86](https://github.com/Hawkynt/WraithDock/issues/86) Client desktop runs: GNOME, KDE (Wayland + X11), Sway, an X11 WM; includes the M0 scenarios under XWayland (from 1.7). [CMP-01, SPK-08]
 - [ ] **7.2** [#87](https://github.com/Hawkynt/WraithDock/issues/87) OpenGL: llvmpipe baseline, VirtualGL on NVIDIA and AMD/Intel. [CMP-02]
 - [ ] **7.3** [#88](https://github.com/Hawkynt/WraithDock/issues/88) *Parallel:* Xpra Wayland backend trials. [CMP-03]
 - [ ] **7.4** [#89](https://github.com/Hawkynt/WraithDock/issues/89) Desktop-session fallback for a seamless-incompatible app. [CMP-04]

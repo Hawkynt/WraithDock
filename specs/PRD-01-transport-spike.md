@@ -37,5 +37,5 @@ Discovery, pairing, image building, any WraithDock UI.
 
 ## Open questions
 
-1. Xpra 6.x client: does `xpra attach` keep window models across a reconnect in one process, or must Relay keep the client process alive and swap the transport? (This answer decides the PRD-07 design.)
-2. Which Xpra encoding/compression defaults to use on low-bandwidth Wi-Fi? Measure; do not guess.
+1. **Decided** ([spike report](../docs/spikes/m0-transport.md)): no. The 6.4.4 client quits on connection loss, destroys all windows, and `--reconnect` re-execs a new process; Relay keeps one client process and swaps its transport. *Was:* Xpra 6.x client: does `xpra attach` keep window models across a reconnect in one process, or must Relay keep the client process alive and swap the transport? (This answer decides the PRD-07 design.)
+2. *Moved to checklist 8.10 (needs real radios; netem in the lab for a first cut).* Which Xpra encoding/compression defaults to use on low-bandwidth Wi-Fi? Measure; do not guess.
