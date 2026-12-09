@@ -27,7 +27,7 @@ The node's operating system, packages, repositories, credentials, build products
 
 The following are **target capabilities**, not claims about an existing release. This README is the initial implementation contract.
 
-- Bootable, writable Arch Linux USB image; also installable on existing Arch hosts - full disk encrypted.
+- One stick per node, created by the `wraithdock-stick` wizard: its own LUKS2 full-disk-encryption passphrase, users, root policy, pre-set hostname, Visual Studio-style workloads and performance tuning. Plug it into any PC and power it on. Also installable on existing Arch hosts.
 - Automatic LAN node discovery with hardware and operating-system summaries.
 - Explicit one-time enrollment using a screen-displayed code or QR code.
 - Standard OpenSSH configuration and certificates, usable outside WraithDock.
@@ -35,7 +35,7 @@ The following are **target capabilities**, not claims about an existing release.
 - Local-looking remote GUI windows, native terminal windows and persistent TUI sessions.
 - Offline launchers and frozen, visibly disconnected windows; automatic reconnection and state reconciliation.
 - Parallel remote applications, shells, builds, containers and independent nodes.
-- Persistent Git workspaces, packages, language SDKs, AI coding tools and container volumes.
+- Persistent Git workspaces, packages, language SDKs, media and filesystem tooling, AI coding tools and container volumes.
 - Explicit package and tool updates with diagnostics and recovery paths.
 - Local-only control plane, revocable trust and no mandatory public-facing service.
 
@@ -67,13 +67,13 @@ All rows describe intended support. Experimental entries must not be advertised 
 
 - **Node:** x86-64 PC, USB boot support, wired Ethernet or configured Wi-Fi, sufficient RAM for the chosen workload. UEFI first; legacy BIOS support follows. Use a quality USB 3.x SSD or high-end flash drive, preferably 128 GB or larger for the full development profile. ARM64 and arbitrary GPU hardware are not initial guarantees.
 - **Client:** Arch Linux with a graphical session, OpenSSH, a local terminal emulator and a supported launcher integration. Other Linux distributions can follow without changing the protocols.
-- **Image:** download a signed, compressed disk image and verify its checksum/signature. Write it to an explicitly selected removable device (this erases that device), boot and complete first-run setup. The image must never install onto or mount internal disks automatically.
+- **Stick:** install the future `wraithdock-stick` package on an Arch machine and run the wizard. It asks for the stick's encryption passphrase, users and passwords, root policy, hostname, locale and Wi-Fi, workloads and tuning, then writes exactly one encrypted stick (this erases that device). Profiles without secrets can be saved and reused for the next stick. No generic node image is published; every stick has its own secrets and identity. A stick never installs onto or mounts internal disks.
 - **Existing Arch host:** install the future `wraithdock-node` package, initialize identity, enable node services and configure access. No reinstallation required.
 - **Client package:** future `wraithdock-client` package enables a graphical-session user service and installs the launcher, CLI and display integration.
 
 ### Why a writable image instead of a conventional live ISO?
 
-Use a normal, fully installed Arch root filesystem on USB, prepared with `pacstrap` or equivalent image-building tooling. A read-only live ISO plus overlay introduces unnecessary package, container-storage and update complications. `archiso` remains useful as an optional bootstrap/rescue medium. See [Arch on removable media](https://wiki.archlinux.org/title/Install_Arch_Linux_on_a_removable_medium). And it is full disk encrypted, so an USB stick taken away from one of our nodes does not compromise our data.
+Use a normal, fully installed Arch root filesystem on USB, prepared with `pacstrap` by the stick wizard. A read-only live ISO plus overlay introduces unnecessary package, container-storage and update complications. `archiso` remains useful as an optional bootstrap/rescue medium. See [Arch on removable media](https://wiki.archlinux.org/title/Install_Arch_Linux_on_a_removable_medium). And it is always fully encrypted, so a stick taken away from one of our nodes does not compromise our data.
 
 ## 🚀 Quick start
 
@@ -146,7 +146,7 @@ No screenshot-only fake UI, live credentials or network dependencies in the dete
 
 ## ⚙️ Portable node image
 
-The image is a compressed raw GPT disk image, with an EFI System Partition and a writable root partition. Use a filesystem such as Btrfs for package/data snapshots and compression, or ext4 as the simpler fallback. A generic initramfs must boot on different storage controllers and hardware; include appropriate firmware, microcode and USB storage drivers. Use filesystem UUIDs, a removable-media UEFI boot path and a disk-local boot configuration, without writing host NVRAM by default. Keep the kernel/initramfs and bootloader recoverable after updates. Secure Boot and legacy BIOS are separate compatibility work. Images may be created using a tool, tha asks for the encryption password, the root password, username, password, system settings like culture, wlan ssids/passwords, etc. and allows to take those information from the currently running system.
+Each stick is a GPT disk with an EFI System Partition and one LUKS2-encrypted root partition holding Btrfs (snapshots, compression, subvolumes). Only the bootloader, kernel and initramfs are plaintext. A generic initramfs must boot on different storage controllers and hardware; include appropriate firmware, microcode and USB storage drivers. Use filesystem UUIDs, a removable-media UEFI boot path and a disk-local boot configuration, without writing host NVRAM by default. Keep the kernel/initramfs and bootloader recoverable after updates. Secure Boot and legacy BIOS are separate compatibility work. The `wraithdock-stick` wizard creates each stick: it asks for the encryption passphrase, the root password (or a locked root), users and passwords, the hostname, locale and keyboard, Wi-Fi networks and passwords, workloads and tuning, and can take locale and Wi-Fi from the currently running system. A tuning page sets swap (none, zram, zram + an encrypted swapfile), zram size and compression, `/tmp` (tmpfs or disk), the CPU scheduler (EEVDF or a `sched_ext` scheduler), CPU governor, I/O scheduler and kernel flavour, each with a description and presets for typical workers; sizes are rules resolved on the current hardware at boot. See [specs/PRD-02](specs/PRD-02-node-image.md).
 
 | Persistent location | Content |
 | --- | --- |
@@ -158,27 +158,31 @@ The image is a compressed raw GPT disk image, with an EFI System Partition and a
 | `/var/lib/pacman` | Package database |
 | `/var/log` | Bounded diagnostic logs |
 
-Keep `/run` and transient sockets in tmpfs; bound logs and package caches to reduce flash wear. Do not automatically use host swap, internal disks or hibernation partitions. Grow the root filesystem to the available removable-device size on first boot, after verifying the boot disk. The image builder must operate on an explicit file or verified target device, refuse mounted/system disks, and provide dry-run diagnostics.
+Keep `/run` and transient sockets in tmpfs; bound logs and package caches to reduce flash wear. Never use host swap, internal disks or hibernation partitions. The stick is partitioned to its full size at creation. The wizard operates only on the explicitly selected, re-verified removable device (or an image file for tests), refuses mounted/system disks, and provides dry-run diagnostics.
 
-First boot generates a fresh node UUID, hostname, `/etc/machine-id`, SSH host keys and node signing key. Never clone an initialized identity into a distributable image. The UUID and keys persist on the stick across reboots and hardware changes; a new IP/MAC address is not a new node. A copied initialized stick is a cloned identity and must be detected or explicitly reinitialized. Publish no credentials, AI tokens, SSH keys, default passwords or universal pairing secret in public images.
+Stick creation generates a fresh node UUID, `/etc/machine-id`, SSH host keys, node user CA and node signing key, written only into the encrypted root; the creating client may pre-bind itself to the new node. Images are never distributed. The UUID and keys persist on the stick across reboots and hardware changes; a new IP/MAC address is not a new node. A copied initialized stick is a cloned identity and must be detected or explicitly reinitialized. No stick contains default passwords, AI tokens or a universal pairing secret.
 
-Support two storage policies: ordinary writable media for unattended boot, and LUKS2-protected storage for sensitive repositories/credentials (requires local unlock or a separately documented trusted unlock mechanism). USB removal while running is not a supported disconnect operation. Use shutdown/eject and backups; a portable drive is still a single point of failure.
+Every stick is LUKS2-encrypted with its own passphrase. It is unlocked at the node's console, from a bound client over SSH in the initramfs (for headless PCs), or optionally by a TPM2 keyslot enrolled for a specific PC. USB removal while running is not a supported disconnect operation. Use shutdown/eject and backups; a portable drive is still a single point of failure.
 
-### Development profiles and updates
+### Workloads and updates
 
-Keep package manifests in the image source; use `pacman -Syu` for full Arch upgrades, never partial upgrades. Profiles may select language packages, GUI/GPU dependencies and Docker. The full profile includes all runtimes in the support matrix and the three agent CLIs. Version-specific SDKs remain selectable per project; use native package managers or supported vendor installers rather than a custom language manager.
+Workloads are package manifests in the repository, chosen in the wizard like Visual Studio workloads, with recommended and optional components and size estimates; components without an Arch package (AUR, Git, DKMS) are built at creation time. Use `pacman -Syu` for full Arch upgrades, never partial upgrades. Selecting every workload installs all runtimes in the support matrix and the three agent CLIs. Version-specific SDKs remain selectable per project; use native package managers or supported vendor installers rather than a custom language manager.
 
-| Profile | Contents |
+| Workload | Contents |
 | --- | --- |
-| `base` | Arch, firmware, network, SSH, Avahi, tmux, Git, basic tools, WraithDock node |
-| `gui` | Xpra, virtual display, xterm, DBus, fonts, GTK/Qt runtime, Mesa and optional GPU tooling |
-| `dev` | Python, Perl, .NET SDK, GCC/Clang, Rust, JDK, Kotlin, Node, package/build/test tools, Git LFS |
-| `office` | LibreOffice with explicit VBA compatibility limitations |
-| `containers` | Docker Engine, Compose, Buildx; optional rootless configuration |
-| `agents` | Codex, Claude Code, Google Antigravity CLI (`agy`) |
-| `full` | All above; release image default |
+| Core | Arch, firmware, network, SSH, Avahi, tmux, Git, basic tools, WraithDock node (always) |
+| Remote GUI apps | Xpra, virtual display, xterm, DBus, fonts, GTK/Qt runtime, Mesa, optional GPU tooling; file managers such as failBrauwser, Thunar, Dolphin, Nautilus |
+| Desktop session | Optional local session for PCs with a screen: tileWin, KDE Plasma, GNOME or Xfce |
+| Languages | Python, Node/TypeScript, Rust, C/C++, .NET (side-by-side SDKs), Java/Kotlin, Perl — each its own workload |
+| Filesystems | Tools and drivers for ext4, XFS, Btrfs, exFAT, NTFS, F2FS, UDF, SquashFS; optional ZFS, bcachefs, HFS+, APFS |
+| Image / Documents | ImageMagick, libvips, exiftool, PNG/JPEG optimisers, JXL/AVIF/HEIF/WebP; Ghostscript, poppler, qpdf, pandoc, optional TeX Live |
+| Video / Audio | FFmpeg and codecs, mkvtoolnix, mediainfo, GStreamer, VA-API drivers; SoX, FLAC, LAME, Opus, Vorbis, WavPack |
+| Archives | 7-Zip, zstd, xz, lz4, brotli, lzip, zip, cabextract |
+| Office | LibreOffice with explicit VBA compatibility limitations |
+| Containers | Docker Engine, Compose, Buildx; optional rootless configuration |
+| AI agents | Codex, Claude Code, Google Antigravity CLI (`agy`), each selectable |
 
-Resolve actual Arch package names at image build time and record a manifest with versions, sources and checksums where available. Provision vendor tools with documented, versioned sources; if redistribution is not permitted, stage an authenticated first-boot installer rather than shipping an unauthorized binary. A full profile is not ready until the three agents are installed and `--version` checks pass. Use user-local locations (e.g. `~/.local/bin`, user npm prefix) and persist their settings. No vendor login or token is baked into the image; interactive enrollment happens on the node. Cloud AI calls require the node's Internet access and the user's vendor account.
+Resolve actual Arch package names at image build time and record a manifest with versions, sources and checksums where available. Provision vendor tools with documented, versioned sources; if redistribution is not permitted, stage an authenticated first-boot installer rather than shipping an unauthorized binary. The AI agents workload is not ready until the selected agents are installed and `--version` checks pass. Use user-local locations (e.g. `~/.local/bin`, user npm prefix) and persist their settings. No vendor login or token is baked into the image; interactive enrollment happens on the node. Cloud AI calls require the node's Internet access and the user's vendor account.
 
 | Agent | Install / update policy |
 | --- | --- |
@@ -288,16 +292,16 @@ Each milestone ends in a demonstrable vertical slice. Keep stock implementations
 | Milestone | Deliverable | Exit criterion |
 | --- | --- | --- |
 | M0 — Transport spike | Stock SSH, tmux and Xpra on two Arch VMs | Disconnect, reconnect, client reboot: same remote PID, GUI state and terminal session |
-| M1 — Portable node | Image builder, first boot, persistent profiles | USB image boots in QEMU and on real PC; install package, clone/build, create container volume, reboot; data and identity persist |
+| M1 — Portable node | Stick wizard: encryption, users, hostname, tuning, Core workload | Wizard-created encrypted stick boots in QEMU and on real PC; install package, clone/build, create container volume, reboot; data and identity persist |
 | M2 — Discovery and binding | DNS-SD, pairing console, SSH certificate issuance/renewal, trust registry | Two nodes discovered; bind once; renew expired cert; reject spoofed identity and replay; manual `ssh` works |
 | M3 — Desktop integration | Client manager, terminal links, application catalog, native terminal reconnect | Online/offline icons, meaningful click error, tmux reattach, simultaneous nodes, client restart |
 | M4 — Relay | Persistent local window objects, stale-frame overlay and reconciliation | Real GUI window survives a lost link locally; changed/closed/new remote windows reconcile; no replayed input |
-| M5 — Full development image | All toolchains, container volumes and three updatable agents | Compile/run smoke projects for each supported language, container persistence, agent install/update/version checks |
+| M5 — Workload catalog | All toolchains, media/filesystem tools, desktop sessions, container volumes and three updatable agents | Compile/run smoke projects for each supported language, media conversions, container persistence, agent install/update/version checks |
 | M6 — Compatibility | Wayland backend, OpenGL/VirtualGL, desktop adapters, power/reboot handling | Publish measured compatibility matrix; mark unsupported combinations honestly |
 
 ## 🧪 Testing
 
-Use unit tests for state transitions, discovery parsing, SSH config rendering, enrollment expiry/replay, certificate lifecycle, launcher generation, argv handling, and registry migrations. Use integration tests with real OpenSSH, Avahi, tmux and Xpra, isolated networks, disposable VMs and temporary credentials. Use QEMU/OVMF to exercise the exact release disk image, including a no-internal-disk-write regression test against a separate sentinel disk. Include a physical hardware test matrix for boot, Wi-Fi, GPU and compositor behavior. CI may use fake clocks and deterministic inputs, but process-lifetime tests must use real processes.
+Use unit tests for state transitions, discovery parsing, SSH config rendering, enrollment expiry/replay, certificate lifecycle, launcher generation, argv handling, and registry migrations. Use integration tests with real OpenSSH, Avahi, tmux and Xpra, isolated networks, disposable VMs and temporary credentials. Use QEMU/OVMF to boot a stick image created by the release `wraithdock-stick`, including LUKS unlock and a no-internal-disk-write regression test against a separate sentinel disk. Include a physical hardware test matrix for boot, Wi-Fi, GPU and compositor behavior. CI may use fake clocks and deterministic inputs, but process-lifetime tests must use real processes.
 
 Required acceptance cases:
 
@@ -308,7 +312,7 @@ Required acceptance cases:
 - Crash/restart the client and reboot it while nodes remain alive. Reattach automatically, including after certificate expiry and IP changes, when credentials are available. No duplicate applications. Preserve window placement where the compositor permits.
 - Reboot the node while client is offline. Reconnect to the new generation, mark lost processes ended, preserve stored files, packages, Docker volumes and trust. Do not equate process recovery with disk recovery.
 - Node link changes online/offline and handles click with the correct error. Unbind removes managed aliases and launchers but preserves unrelated user files. Offline unbind reports pending revocation.
-- Verify full profile: Python, Perl, C#, VB.NET, F#, Rust, C, C++, Java, Kotlin, Node/TypeScript, a compatible LibreOffice macro, Docker/Compose and version probes for Codex, Claude Code and agy. Run an actual build per language, not just `--version`; avoid live vendor credentials in CI.
+- Verify a stick with every workload: Python, Perl, C#, VB.NET, F#, Rust, C, C++, Java, Kotlin, Node/TypeScript, a compatible LibreOffice macro, Docker/Compose and version probes for Codex, Claude Code and agy. Run an actual build per language, not just `--version`; avoid live vendor credentials in CI.
 - Test real screenshot generation via production UI, stable demos and the template's branch generation workflow. No fake screenshot or live connection is required to exercise deterministic UI states.
 
 ## 🏗️ Architecture
@@ -344,14 +348,14 @@ flowchart LR
     C <-->|SSH exec / certificate renewal| SSH
     R <-->|Xpra over SSH| SSH
     T <-->|SSH PTY| SSH
-    I[Image builder] -. provisions .-> Node
+    I[Stick wizard] -. creates .-> Node
 ```
 
-Only two WraithDock-specific services need to be continuously running: the node service and the graphical-session client service. Relay is a local client extension instantiated per attached display, not a network relay. The image builder runs only when creating media. CLI/GUI are frontends over the client service, not separate registries. A restricted enrollment/signing helper is invoked on demand and is not a general privileged RPC daemon.
+Only two WraithDock-specific services need to be continuously running: the node service and the graphical-session client service. Relay is a local client extension instantiated per attached display, not a network relay. The stick wizard runs only when creating a stick. CLI/GUI are frontends over the client service, not separate registries. A restricted enrollment/signing helper is invoked on demand and is not a general privileged RPC daemon.
 
 | Component | Responsibility | Reuse |
 | --- | --- | --- |
-| Image | Provision writable Arch disk image, first-run units, manifests and reproducible release metadata | pacstrap, mkinitcpio, bootloader, filesystem tools |
+| Stick | Wizard and CLI that create one encrypted node stick: workloads, users, identity, tuning, manifests | pacstrap, mkinitcpio, cryptsetup, systemd-boot, btrfs-progs, makechrootpkg |
 | Node | Inventory, DNS-SD, enrollment, certificate issuance and session metadata | Avahi, OpenSSH, ssh-keygen, systemd |
 | Client | Known-node state, monitoring, GUI/CLI, certificate renewal, desktop shortcuts and launch supervision | GTK/PyGObject, OpenSSH, systemd user manager, XDG desktop entries |
 | Relay | Frozen window buffers, blocked input, synchronization and local window mapping | Pinned Xpra client and its existing wire protocol |
@@ -368,9 +372,10 @@ WraithDock/
     node/               # Discovery, inventory, enrollment, session operations
     client/             # Registry, supervisor, GTK UI, launchers, CLI
     relay/              # Xpra adapter and minimal upstream-compatible patches
+    stick/              # Stick wizard: configuration model, GTK pages, creation pipeline
   image/
-    build/              # Disk image assembly, validation and first boot
-    profiles/           # Arch packages and vendor tool manifests
+    build/              # Stick assembly helpers and validation
+    workloads/          # Workload manifests: Arch packages, AUR/Git builds, vendor tools
     rootfs/             # Systemd units and static node configuration
   packaging/arch/       # PKGBUILD(s) for node and client
   tests/                # Unit, integration, QEMU, compatibility and demo tests
@@ -409,7 +414,7 @@ Use existing template CI conventions, but replace .NET-only build jobs with Pyth
 - Full Microsoft Office VBA/COM, WinForms, WPF and other Windows-only APIs are not provided by a Linux .NET or LibreOffice install. An optional properly licensed Windows VM is a separate project scope.
 - mDNS is usually limited to the local link. Across networks, configured DNS, manual addresses or a VPN are required; WraithDock does not promise NAT traversal, Internet reachability or discovery through isolated Wi-Fi clients.
 - Automatic reconnection requires available SSH keys, valid/renewable credentials, suitable clock state and reachable node. An encrypted stick needs unlocking; an encrypted client key may need user interaction after reboot. Neither is silently bypassed.
-- The full profile is large, write-intensive and hardware dependent. USB SSDs are recommended. Rolling Arch upgrades and third-party agent release channels require continued compatibility testing.
+- A stick with every workload is large, write-intensive and hardware dependent. USB SSDs are recommended. Rolling Arch upgrades and third-party agent release channels require continued compatibility testing.
 - AI coding tools are vendor software and depend on subscriptions, availability, Internet and licensing; WraithDock cannot guarantee offline inference or redistribute proprietary binaries without permission.
 
 ## 🛠️ Building
@@ -428,7 +433,7 @@ Copy this README into the root. Update `AGENTS.md`, `CONTRIBUTING.md`, package m
 
 ### Planned build interface
 
-Once the Python package and image builder exist, standard entry points should look like:
+With the Python package (bootstrapped; see CONTRIBUTING.md), the standard entry points are:
 
 ```bash
 python -m venv --system-site-packages .venv
@@ -439,13 +444,15 @@ python -m pytest -m integration
 python -m build
 ```
 
-The planned image CLI builds a disk-image file by default, not a physical disk:
+The stick tool writes one selected stick; an image file target exists for VM tests:
 
 ```bash
-sudo ./image/build/build-image --profile full --output dist/wraithdock-node.img
+wraithdock-stick                                             # the wizard
+sudo wraithdock-stick create --profile worker.wdstick.toml --device /dev/sdX
+sudo wraithdock-stick create --profile test.wdstick.toml --image-file dist/test-node.img
 ```
 
-Use Linux/Arch build runners or disposable Arch VMs/containers with the required privileges; never run destructive disk tests against runner host drives. Publish a compressed disk image, package manifests, SHA-256 sums, signatures and Arch packages. Keep full image build and boot tests in the full CI tier, quick unit tests and static checks in smoke; perform a smaller integration smoke where practical. The template's shared README checker, release notes, versioning and branch-generated screenshot workflows should be reused rather than copied.
+Use Linux/Arch build runners or disposable Arch VMs/containers with the required privileges; never run destructive disk tests against runner host drives. Publish Arch packages, SHA-256 sums and signatures; no node image is published. Keep full image build and boot tests in the full CI tier, quick unit tests and static checks in smoke; perform a smaller integration smoke where practical. The template's shared README checker, release notes, versioning and branch-generated screenshot workflows should be reused rather than copied.
 
 ## 🤝 Contributing
 

@@ -8,15 +8,15 @@ Each step is one or a few PRs through the merge train (AGENTS.md). Commits use t
 
 ## Phase 0 — Repository bootstrap  *(PRD-09)*
 
-- [ ] **0.1** Set up a working branch `feat/bootstrap` and keep `main` merge-train-only from now on.
-- [ ] **0.2** Rewrite `AGENTS.md` and `CONTRIBUTING.md` for Python/pytest/ruff/mypy, keeping the commit and sourcing rules. [REL-01, REL-02]
+- [x] **0.1** Set up a working branch `feat/bootstrap` and keep `main` merge-train-only from now on.
+- [x] **0.2** Rewrite `AGENTS.md` and `CONTRIBUTING.md` for Python/pytest/ruff/mypy, keeping the commit and sourcing rules. [REL-01, REL-02]
   *Done when:* no remaining `dotnet`, `.sln`, `NUnit` or `ProjectName` in either file.
-- [ ] **0.3** Remove `Directory.Build.props`, C# fixtures, NuGet publishing, `merge-train/__pycache__/`, and template-internal actions/scripts not consumed locally. [REL-03]
-- [ ] **0.4** Add `pyproject.toml`, `VERSION` (`0.1.0`), `src/wraithdock/{common,node,client,relay}/__init__.py`, `tests/test_smoke.py` (imports the package), and stub entry points `wraithdock` / `wraithdock-node` that print the version. [REL-04]
-- [ ] **0.5** Rewrite `smoke.yml` and `ci.yml` jobs for Python: ruff, mypy, pytest fast tier, shellcheck. Keep the `wake-train` jobs. Point `nightly.yml` at a Python build. [REL-06]
+- [x] **0.3** Remove `Directory.Build.props`, C# fixtures, NuGet publishing, `merge-train/__pycache__/`, and template-internal actions/scripts not consumed locally. [REL-03]
+- [x] **0.4** Add `pyproject.toml`, `VERSION` (`0.1.0`), `src/wraithdock/{common,node,client,relay}/__init__.py`, `tests/test_smoke.py` (imports the package), and stub entry points `wraithdock` / `wraithdock-node` that print the version. [REL-04]
+- [x] **0.5** Rewrite `smoke.yml` and `ci.yml` jobs for Python: ruff, mypy, pytest fast tier, shellcheck. Keep the `wake-train` jobs. Point `nightly.yml` at a Python build. [REL-06]
 - [ ] **0.6** Run smoke on the branch, open a PR and land it through the merge train. [REL-05 AC-2 precondition]
 - [ ] **0.7** Apply the ruleset (`scripts/apply-ruleset.sh`). [REL-05]
-- [ ] **0.8** Fix the README typo "tha asks" → "that asks" (*Portable node image*), and decide PRD-00 OQ-1 (encryption default). Record the decision in PRD-00/PRD-02.
+- [x] **0.8** Fix the README typo "tha asks" → "that asks" (*Portable node image*), and decide PRD-00 OQ-1 (encryption default). *Decided: LUKS2 mandatory, one wizard-created stick per node.*
 
 **Gate 0:** a trivial PR goes from push → smoke green → train → `main` with no manual merge, and the nightly runs green.
 
@@ -38,25 +38,27 @@ Each step is one or a few PRs through the merge train (AGENTS.md). Commits use t
 
 ---
 
-## Phase 2 — M1 portable node  *(PRD-02, PRD-03 identity part, PRD-08 base profile)*
+## Phase 2 — M1 portable node: the stick wizard  *(PRD-02, PRD-03 identity part, PRD-08 Core workload)*
 
-- [ ] **2.1** Profile manifest format plus the `base` and `gui` manifests. The build fails on unresolved packages. [PROF-01..04]
-- [ ] **2.2** `image/build/build-image`: argument parsing, `--dry-run`, file target, safety checks on devices. Tests for refusal paths (mounted, fixed, root disk). [IMG-11..13, AC-5]
-- [ ] **2.3** Partitioning (GPT, ESP, root), Btrfs subvolumes, `pacstrap`, fstab by UUID. [IMG-01, 02, 05, 06]
-- [ ] **2.4** systemd-boot on the removable path, a generic initramfs, microcode, and a fallback entry with a pacman hook. [IMG-03, 04, 10]
-- [ ] **2.5** LUKS2 option with `sd-encrypt`. Secrets only via TTY or fd. [IMG-07, 14]
-- [ ] **2.6** Flash-wear settings and the internal-disk lockout (udev/automount masking, no host swap). [IMG-08, 09]
-- [ ] **2.7** First-boot units: identity generation, `machine-id`, host keys, CA, grow-partition/LUKS/fs on the verified boot disk. [IMG-18, 19]
-- [ ] **2.8** Boot-device fingerprint and clone detection. [IMG-21]
-- [ ] **2.9** Personalization prompts plus import from the running system (locale, keymap, tz, Wi-Fi from NM/iwd). [IMG-15]
-- [ ] **2.10** Build manifest and secret-free build log. [IMG-16]
-- [ ] **2.11** QEMU/OVMF runner with a sentinel disk and serial-console first boot. [TEST-04]
-- [ ] **2.12** Image tests: sentinel unchanged, persistence across reboot, UUID stable across virtual hardware changes, clone detected, LUKS prompt. [IMG AC-1..4, 6]
-- [ ] **2.13** `wraithdock-node init` for existing Arch hosts, with an idempotency test. [NODE-01, 02, AC-6]
-- [ ] **2.14** Decide PRD-02 OQ-1 (generic image + encryption) and OQ-2 (bootloader). Update the PRD.
-- [ ] **2.15** *Manual:* boot on ≥ 3 physical PCs and record them in the hardware matrix. [IMG AC-7, TEST-07]
+- [ ] **2.1** Stick configuration model (`wraithdock.stick`): typed, versioned, validated; profile load/save without secrets. Unit tests for validation and the no-secrets guarantee. [IMG-23, 24, 42, AC-7]
+- [ ] **2.2** Workload manifest format and the Core + Remote GUI apps manifests; size estimation; resolution fails on unknown packages. [PROF-01..04, 13, IMG-29]
+- [ ] **2.3** Device discovery and the safety layer: removable-only listing, serial re-check before wipe, refusal paths, `--dry-run` plan. [IMG-11..13, AC-5]
+- [ ] **2.4** Secret handling: wizard fields, TTY prompts and fd input only; passphrase policy and diceware generator; optional recovery key. [IMG-14, 25]
+- [ ] **2.5** Creation pipeline on a loop-backed `--image-file`: GPT, ESP, LUKS2 (argon2id), Btrfs subvolumes, `pacstrap`, fstab/crypttab by UUID. [IMG-01, 02, 05..07]
+- [ ] **2.6** Boot: systemd-boot on the removable path, generic initramfs with `sd-encrypt` and keymap, microcode, fallback entry + pacman hook, hostname shown at the unlock prompt. [IMG-03, 04, 10, 33]
+- [ ] **2.7** Identity at creation: UUID, `machine-id`, host keys, CA, signing key written only into the encrypted root; boot-device serial recorded; clone detection. [IMG-18, 21]
+- [ ] **2.8** Users and root policy, hostname, locale/keymap/timezone, Wi-Fi import from NetworkManager/iwd. [IMG-15, 26..28]
+- [ ] **2.9** Tuning: swap (none / zram / zram + swapfile on `@swap`), zram, `/tmp`, CPU scheduler (EEVDF / sched_ext), governor, I/O scheduler, kernel flavour; presets with descriptions; rules resolved at boot. [IMG-35..42]
+- [ ] **2.10** Flash-wear settings and the internal-disk lockout. [IMG-08, 09]
+- [ ] **2.11** Manifest on the stick and secret-free creation record. [IMG-16]
+- [ ] **2.12** QEMU/OVMF runner: sentinel disk, LUKS unlock over serial, RAM as parameter. [TEST-04]
+- [ ] **2.13** `end_to_end` tests: sentinel unchanged, persistence across reboot, UUID stable across virtual hardware, clone detected, no plaintext signature, tuning resolved at 2 and 16 GiB. [IMG AC-1..4, 6, 8, 11..13]
+- [ ] **2.14** GTK wizard pages over the same model, with a `--screenshot-demo` scenario per page. [IMG-23, DESK-17]
+- [ ] **2.15** Device-target creation on a real stick (`--device`), then eject. *Manual:* create sticks and boot them on ≥ 3 physical PCs; record them in the hardware matrix. [IMG-11, AC-10, TEST-07]
+- [ ] **2.16** `wraithdock-node init` for existing Arch hosts, idempotent. [NODE-01, 02, AC-6]
+- [ ] **2.17** *Parallel, SHOULD:* initramfs remote unlock; *MAY:* TPM2 "remember machines". [IMG-31, 32, AC-9]
 
-**Gate 2 (M1):** a USB image boots in QEMU and on real hardware. Package install, clone, build and a Docker volume survive reboot, and identity persists.
+**Gate 2 (M1):** a wizard-created, encrypted stick boots in QEMU and on real hardware with its own passphrase, hostname and users. Package install, clone, build and a Docker volume survive reboot, and identity persists.
 
 ---
 
@@ -76,6 +78,7 @@ Each step is one or a few PRs through the merge train (AGENTS.md). Commits use t
 - [ ] **3.12** Client: connection state machine (pure, table-driven, fully unit-tested). [CLI-09..12]
 - [ ] **3.13** Client: `bind` (code + QR image via zbar, fingerprint confirmation first), renewal scheduler, clock-skew state. [CLI-15, TRUST-06, 14]
 - [ ] **3.14** Client: `unbind` with remote self-revocation and pending-revocation retry. [TRUST-17, 18]
+- [ ] **3.14a** Pre-binding at stick creation: client keys, certificate signed by the new CA inside the build, registry entry with pinned host key; normal pairing still works for further clients. [TRUST-20..22, AC-8]
 - [ ] **3.15** Adversarial integration suite: forbidden PTY/shell/forwarding/sftp, code reuse/expiry/throttle, spoofed host key, renewal for a foreign key, replay, revocation across reboot, leak scan. [TRUST AC-1..7, TEST-06]
 - [ ] **3.16** Plain `ssh`, `sftp`, `git` and `xpra attach` work through the generated alias. [TRUST AC-6]
 
@@ -117,18 +120,20 @@ Each step is one or a few PRs through the merge train (AGENTS.md). Commits use t
 
 ---
 
-## Phase 6 — M5 full development image  *(PRD-08)*
+## Phase 6 — M5 workload catalog  *(PRD-08)*
 
-- [ ] **6.1** `dev`, `office`, `containers`, `agents`, `full` manifests. [PROF-01, 05..08]
-- [ ] **6.2** Docker on `@docker`, no TCP socket, rootless option, docs on group risk. [PROF-07]
-- [ ] **6.3** Agent first-boot installer as the development user; no credentials. [PROF-08]
-- [ ] **6.4** Language smoke projects in `tests/profiles/` and a `profiles` CI job. [PROF AC-1]
-- [ ] **6.5** Agent version probes in CI. [PROF AC-2]
-- [ ] **6.6** `wraithdock update --agents/--system/--all` with warnings, no auto-reboot, journal logging, pre-update snapshot. [PROF-09..12, AC-3, AC-4]
-- [ ] **6.7** Image size check against the release asset limit; resolve PRD-08 OQ-2.
-- [ ] **6.8** Confirm agent redistribution terms; resolve PRD-08 OQ-1.
+- [ ] **6.1** Language workload manifests: Python, Node/TypeScript, Rust, C/C++, .NET (side-by-side SDK channels), Java/Kotlin, Perl. [PROF-05, 14]
+- [ ] **6.2** Containers workload: Docker on `@docker`, no TCP socket, rootless option, docs on group risk. [PROF-07]
+- [ ] **6.3** Media and tooling workloads: Filesystems, Image, Documents, Video, Audio, Archives. [catalog, AC-8]
+- [ ] **6.4** Build-from-source components: AUR/Git builds in a clean chroot with a cache, DKMS against the chosen kernel (ZFS), visible failures. [PROF-16]
+- [ ] **6.5** Desktop session workload: tileWin + tilewin-panel, KDE Plasma, GNOME, Xfce, display manager; file managers (failBrauwser, Thunar, Dolphin, Nautilus) as free choices. [PROF-17, 18, AC-9]
+- [ ] **6.6** Office and Editors workloads. [PROF-06]
+- [ ] **6.7** AI agents workload: first-boot installer as the development user; no credentials. Confirm redistribution terms (PRD-08 OQ-1). [PROF-08]
+- [ ] **6.8** Smoke projects in `tests/workloads/` and an `end_to_end` CI job; agent version probes. [PROF AC-1, AC-2, AC-6]
+- [ ] **6.9** `wraithdock update --agents/--system/--all` with warnings, no auto-reboot, journal logging, pre-update snapshot. [PROF-09..12, AC-3, AC-4]
+- [ ] **6.10** `wraithdock-node workloads add/remove` on a running node. [PROF-15, AC-7]
 
-**Gate 6 (M5):** every supported language builds and runs on the image, container data persists, and all three agents install, update and report versions.
+**Gate 6 (M5):** every supported language builds and runs on a stick with all workloads, the media/filesystem tools work, container data persists, a desktop session boots locally, and all three agents install, update and report versions.
 
 ---
 
@@ -152,8 +157,8 @@ Each step is one or a few PRs through the merge train (AGENTS.md). Commits use t
 - [ ] **8.3** License review: Xpra patches + sources, agent CLIs, firmware, manifest licenses. [REL-15]
 - [ ] **8.4** Choose the signing tool and publish the public key. [REL-13]
 - [ ] **8.5** Release workflow dry run producing all artifacts; verify signatures from a clean machine. [REL-12, AC-4]
-- [ ] **8.6** Image secret scan on the release candidate. [IMG-22, REL AC-5]
-- [ ] **8.7** Full hardware matrix pass on the release candidate image. [TEST-07]
+- [ ] **8.6** Secret scan of the release packages and of a test-profile stick image created by the release candidate. [IMG-22, REL AC-5]
+- [ ] **8.7** Full hardware matrix pass with sticks created by the release candidate. [TEST-07]
 - [ ] **8.8** Generate all screenshots through `generate.yml`; insert the hero; enable `repo-readme: true` and `repo-readme-gui: true`. [REL-10]
 - [ ] **8.9** Update the README: project status, real install instructions, support matrix from measurements; remove "design / pre-alpha" wording.
 - [ ] **8.10** Measure the PRD-00 success metrics (reconnect p95, survival rate, false-online count) and record the results in the release notes.

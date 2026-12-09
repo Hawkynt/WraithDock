@@ -8,7 +8,7 @@ A developer's workspace is tied to whichever machine they sit at. Spare or borro
 
 ## Product
 
-WraithDock turns a bootable, encrypted USB drive (or an existing Arch host) into a **node** that carries its own OS, toolchains, repositories and credentials. A **client** on the user's Arch desktop discovers nodes, binds each one once using a code shown on the node's own screen, and shows the node's terminals and GUI windows as local windows. Remote workloads outlive the connection. While a node is unreachable, its windows stay visible as frozen, clearly stale views, and they reconnect when the network returns.
+WraithDock turns an encrypted USB stick (or an existing Arch host) into a **node** that carries its own OS, toolchains, repositories and credentials. One stick is one node: the `wraithdock-stick` wizard creates each stick individually, with its own disk-encryption passphrase, users, hostname, workloads and tuning, so it can be plugged into any PC and powered on. A **client** on the user's Arch desktop discovers nodes, binds each one once using a code shown on the node's own screen, and shows the node's terminals and GUI windows as local windows. Remote workloads outlive the connection. While a node is unreachable, its windows stay visible as frozen, clearly stale views, and they reconnect when the network returns.
 
 WraithDock is integration glue over OpenSSH, Avahi, systemd, tmux and Xpra. It adds no new network protocol, cryptography, cloud service or account.
 
@@ -19,12 +19,13 @@ WraithDock is integration glue over OpenSSH, Avahi, systemd, tmux and Xpra. It a
 | **Roaming developer** | Laptop as thin front end; heavy builds and containers on a desk tower; work survives Wi-Fi changes and suspend. |
 | **Homelab owner** | Repurposes old PCs as build/AI-agent nodes without reinstalling them; all trust stays local. |
 | **Hardware hopper** | Carries one USB SSD; boots it on whatever PC is available; same identity, files and tools everywhere. |
-| **Security-conscious user** | A lost stick exposes no data (LUKS2); no default passwords; every credential is revocable. |
+| **Security-conscious user** | A lost stick exposes no data (mandatory LUKS2, one passphrase per stick); no default passwords; every credential is revocable. |
+| **Worker fleet owner** | Creates several specialised sticks (a Rust build worker, a .NET worker, an AI-agent box) from saved profiles, each tuned for its job. |
 
 ## Goals for 1.0
 
-1. Node from image or existing Arch host in under 30 minutes, without editing config files by hand.
-2. Bind a node in under 2 minutes using only the node's screen and the client UI.
+1. A new node stick, configured in the wizard and created, in under 30 minutes, without editing config files by hand. An existing Arch host becomes a node with one package and one command.
+2. Bind a node in under 2 minutes using only the node's screen and the client UI, or with no extra steps when the creating client pre-bound it.
 3. Shell, TUI and X11 GUI apps from several nodes run side by side on one desktop.
 4. Client network loss, suspend or reboot never kills a remote workload. Reconnection needs no user action when credentials are available.
 5. Stale state is always visible. Nothing implies a live window or process that is not live.
@@ -45,8 +46,8 @@ WraithDock is integration glue over OpenSSH, Avahi, systemd, tmux and Xpra. It a
 
 - Milestones M0–M5 are complete and every MUST requirement in PRD-01…PRD-10 has passing acceptance tests.
 - PRD-11 has published a *measured* compatibility matrix. Experimental rows may fail, but they must be labeled honestly.
-- A signed node image (`full` profile), `wraithdock-node` and `wraithdock-client` Arch packages, SHA-256 sums and a package manifest are attached to a GitHub release.
-- The README's acceptance cases (README "Testing") pass on the release artifacts, including the QEMU image test and the physical hardware matrix.
+- Signed `wraithdock-node`, `wraithdock-client` and `wraithdock-stick` Arch packages and SHA-256 sums are attached to a GitHub release. No node image is published: every stick is created locally with its own secrets and identity.
+- The README's acceptance cases (README "Testing") pass on the release artifacts, including a QEMU boot of a stick image created by the released `wraithdock-stick`, and the physical hardware matrix.
 - The README has real, generated screenshots, and `repo-readme-gui: true` passes.
 
 ## Success metrics
@@ -73,6 +74,6 @@ WraithDock is integration glue over OpenSSH, Avahi, systemd, tmux and Xpra. It a
 
 ## Open questions
 
-1. **Encryption default** (README contradicts itself). "Features" promises full disk encryption, while "Portable node image" offers unencrypted and LUKS2 policies. *Proposal:* LUKS2 is the default in the personalized builder. The unencrypted policy is an explicit opt-in for unattended boot. PRD-02 OQ-1 covers the public generic image.
-2. Should the public generic image be a 1.0 deliverable, or is the local personalized builder enough? See PRD-02 OQ-1.
+1. ~~Encryption default.~~ *Decided:* LUKS2 is mandatory on every stick; there is no unencrypted mode (PRD-02 IMG-07).
+2. ~~Public generic image.~~ *Decided:* none. Each stick is created by the `wraithdock-stick` wizard with its own passphrase, users, hostname, workloads and tuning (PRD-02).
 3. Project name and trademark search before 1.0 publicity.

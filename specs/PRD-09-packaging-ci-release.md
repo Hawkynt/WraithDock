@@ -20,18 +20,18 @@ Adapt the repository template (created from `Hawkynt/RepositoryTemplate`, which 
 
 | ID | Requirement |
 | --- | --- |
-| REL-06 | **MUST** have `smoke.yml`, on each push to a working branch, run: ruff, mypy (strict for `common`, `client`, `node`), pytest `-m "not integration and not image and not hardware"`, shellcheck for `image/` scripts, and the README checker. |
-| REL-07 | **MUST** have `ci.yml` (full battery, run by the train) add: integration tests in an Arch container/VM with real OpenSSH, Avahi, tmux and Xpra (PRD-10), a package build (`makepkg` in a clean chroot), an image build plus QEMU/OVMF boot test, and the secret scan. |
+| REL-06 | **MUST** have `smoke.yml` call the shared `Hawkynt/RepositoryTemplate/.github/workflows/polyglot-ci.yml@v1` with `tier: fast` on each push to a working branch: ruff, ruff format, strict mypy, the pytest fast tier (house markers), and later shellcheck for `image/` scripts and the README checker. |
+| REL-07 | **MUST** have `ci.yml` (full battery, run by the train) call `polyglot-ci.yml` with `tier: full`, and add jobs for: `os_integration` tests in an Arch container/VM with real OpenSSH, Avahi, tmux and Xpra (PRD-10), a package build (`makepkg` in a clean chroot), an `end_to_end` stick-image build with `wraithdock-stick --image-file` plus a QEMU/OVMF boot, and the secret scan. |
 | REL-08 | **MUST** keep CI from writing to runner host disks. Image tests use loop files or VM disks only. |
-| REL-09 | **MUST** have the nightly publish a dated prerelease containing the Arch packages and, once M1 is done, a `base` image. GFS pruning comes from the template. |
+| REL-09 | **MUST** have the nightly publish a dated prerelease containing the Python distribution and, once they exist, the Arch packages. No node image. GFS pruning comes from the template. |
 | REL-10 | **MUST** have `generate.yml` build the README screenshots from DESK-17 demos and commit them through the template's signed generated-commit action. Enable `repo-readme: true` once the README conforms, and `repo-readme-gui: true` once all screenshots exist. |
 
 ## Requirements — packaging and release artifacts
 
 | ID | Requirement |
 | --- | --- |
-| REL-11 | **MUST** provide `packaging/arch/PKGBUILD` with split packages `wraithdock-node` (units, sshd/PAM drop-ins, helper) and `wraithdock-client` (user unit, CLI, UI, launcher assets). Checked by `namcap`. |
-| REL-12 | **MUST** make the release workflow (manual dispatch only) attach: the compressed node image(s), Arch packages, `SHA256SUMS`, signatures, the image package manifest, and source + patches for any modified Xpra component. |
+| REL-11 | **MUST** provide `packaging/arch/PKGBUILD` with split packages `wraithdock-node` (units, sshd/PAM drop-ins, helper), `wraithdock-client` (user unit, CLI, UI, launcher assets) and `wraithdock-stick` (wizard, workload manifests, rootfs units; depends on `arch-install-scripts`, `cryptsetup`, `btrfs-progs`). Checked by `namcap`. |
+| REL-12 | **MUST** make the release workflow (manual dispatch only) attach: the Arch packages, `SHA256SUMS`, signatures, and source + patches for any modified Xpra component. No node image is published (PRD-02). |
 | REL-13 | **MUST** sign the artifacts (minisign or GPG, decided in this PRD). Document the public key in the README and in a pinned issue. |
 | REL-14 | **MUST** generate release notes from commits with the template's `release-notes` action. |
 | REL-15 | **MUST** complete a license review before the first image release: Xpra GPL obligations, vendor agent CLIs, firmware blobs, and the Arch package licenses listed in the manifest. |
@@ -43,9 +43,9 @@ Adapt the repository template (created from `Hawkynt/RepositoryTemplate`, which 
 - **AC-2** A PR runs smoke, boards the merge train and lands on `main` without manual merging.
 - **AC-3** A nightly prerelease exists with installable packages. `pacman -U` succeeds in a clean Arch container.
 - **AC-4** A release dry run (on a fork or a `release-test` tag) produces every REL-12 artifact, and the signatures verify.
-- **AC-5** The image secret scan (gitleaks/trufflehog-style plus custom checks for SSH keys and `machine-id`) passes on the release image.
+- **AC-5** The secret scan (gitleaks/trufflehog-style plus custom checks for SSH keys, password hashes and `machine-id`) passes on the release packages and on the ESP of a test-profile stick image.
 
 ## Open questions
 
 1. Signing tool: minisign (simple, small) vs GPG (familiar to Arch users). *Recommendation:* minisign for images, GPG for packages if they go to a pacman repo.
-2. Image builds need root or `systemd-nspawn`/loop devices. Decide between GitHub-hosted runners with `sudo` and a self-hosted Arch runner.
+2. Stick-image test builds need root or `systemd-nspawn`/loop devices. Decide between GitHub-hosted runners with `sudo` and a self-hosted Arch runner.

@@ -11,7 +11,7 @@ The node side of WraithDock: a small system service plus SSH forced-command entr
 | Unit | Kind | Role |
 | --- | --- | --- |
 | `wraithdock-node.service` | system service | Identity check, DNS-SD record upkeep, pairing window lifecycle, console status |
-| `wraithdock-node` CLI | binary | `init`, `status`, `pair`, `bindings`, `revoke`, `reinit-identity`; also SSH forced-command dispatcher |
+| `wraithdock-node` CLI | binary | `init`, `status`, `pair`, `bindings`, `revoke`, `reinit-identity`, `tune` (PRD-02 IMG-35…42), `workloads` (PRD-08 PROF-15), `machines` (IMG-31); also SSH forced-command dispatcher |
 | `wraithdock-display@.service` | user service | One persistent Xpra seamless display per index |
 | `wraithdock-tmux.service` | user service | tmux server for the development user |
 | `wraithdock-job@.service` / transient units | user | Background jobs (`systemd-run --user`) |

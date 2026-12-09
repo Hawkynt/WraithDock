@@ -14,12 +14,12 @@
 <text class="pitch" x="64" y="176" font-size="26">Your machine. Your workspace. Any hardware. WraithDock turns bootable USB</text>
 <text class="pitch" x="64" y="214" font-size="26">drives and existing Linux machines into portable development nodes,</text>
 <text class="pitch" x="64" y="252" font-size="26">bringing their terminals, applications and computing power into your…</text>
-<rect class="chip" x="64" y="292" width="123" height="44" rx="22" stroke-width="1"/>
-<text class="chiptext" x="125.5" y="321" font-size="20" text-anchor="middle">Bootable</text>
-<rect class="chip" x="201" y="292" width="226" height="44" rx="22" stroke-width="1"/>
-<text class="chiptext" x="314" y="321" font-size="20" text-anchor="middle">Automatic LAN node</text>
-<rect class="chip" x="441" y="292" width="216" height="44" rx="22" stroke-width="1"/>
-<text class="chiptext" x="549" y="321" font-size="20" text-anchor="middle">Explicit one-time</text>
-<rect class="chip" x="671" y="292" width="205" height="44" rx="22" stroke-width="1"/>
-<text class="chiptext" x="773.5" y="321" font-size="20" text-anchor="middle">Standard OpenSSH</text>
+<rect class="chip" x="64" y="292" width="226" height="44" rx="22" stroke-width="1"/>
+<text class="chiptext" x="177" y="321" font-size="20" text-anchor="middle">One stick per node</text>
+<rect class="chip" x="304" y="292" width="226" height="44" rx="22" stroke-width="1"/>
+<text class="chiptext" x="417" y="321" font-size="20" text-anchor="middle">Automatic LAN node</text>
+<rect class="chip" x="544" y="292" width="216" height="44" rx="22" stroke-width="1"/>
+<text class="chiptext" x="652" y="321" font-size="20" text-anchor="middle">Explicit one-time</text>
+<rect class="chip" x="774" y="292" width="205" height="44" rx="22" stroke-width="1"/>
+<text class="chiptext" x="876.5" y="321" font-size="20" text-anchor="middle">Standard OpenSSH</text>
 </svg>
