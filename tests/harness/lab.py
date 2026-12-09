@@ -19,7 +19,7 @@ from pathlib import Path
 from fixtures.counter import CounterState
 
 IMAGE = "wraithdock-lab"
-CONTEXT = Path(__file__).resolve().parent.parent
+CONTEXT = Path(__file__).resolve().parents[2]
 USER = ["-u", "dev", "-e", "XDG_RUNTIME_DIR=/run/user/1000"]
 DISPLAY = "100"
 
@@ -66,7 +66,7 @@ class Lab:
         return self
 
     def start(self) -> None:
-        containerfile = str(CONTEXT / "harness/Containerfile")
+        containerfile = str(CONTEXT / "tests/harness/Containerfile")
         docker("build", "-q", "-t", IMAGE, "-f", containerfile, str(CONTEXT))
         docker("network", "create", "--internal", "--subnet", f"{self.subnet}.0/24", self.net)
         for name, host, last in ((self.node, self.node_host, 10), (self.client, "wd-client", 20)):
@@ -76,6 +76,7 @@ class Lab:
         for name in (self.node, self.client):
             self.booted(name)
         self.user(self.node, "systemctl", "--user", "enable", "--now", "wd-xpra", "wd-tmux")
+        docker("exec", self.node, "wraithdock-node", "init", "--user", "dev")
         keygen = "mkdir -p ~/.ssh && ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519"
         key = self.user(self.client, "sh", "-c", f"{keygen} && cat ~/.ssh/id_ed25519.pub")
         authorize = "mkdir -p ~/.ssh && cat > ~/.ssh/authorized_keys"
