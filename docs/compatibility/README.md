@@ -17,7 +17,7 @@ there is a row here, and an Experimental or Broken row here is labelled that way
 | --- | --- | --- | --- | --- |
 | SSH shell / terminal / TUI | Untested | | | |
 | X11 GUI | Untested | | | |
-| Wayland GUI (node) | Experimental | | | |
+| Wayland GUI (node) | Experimental | Xpra 6.4.4 (Arch) | 2026-12-09 | `xpra start --backend=wayland` exists, but Arch's `xpra` package ships no `xpra/wayland/compositor` module (`pacman -Fl xpra`), so the backend cannot start from it. `test_wayland_trial.py` records each trial in `wayland-trial.json` |
 | Wayland desktop (client) | Untested | | | |
 | OpenGL / EGL | Untested | | | |
 | Complete remote desktop | Untested | | | |
