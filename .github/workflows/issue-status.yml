@@ -13,11 +13,13 @@ name: Issue status
 # setting. A merge or close made with GITHUB_TOKEN (the merge train) fires no workflow event, so the
 # hourly sweep removes status labels that closed issues still carry.
 #
-# pull_request_target, never pull_request: a fork's pull request needs the write token to label
-# issues. Nothing here checks out or runs code from the pull request.
+# pull_request, not pull_request_target: the latter ends in startup_failure on this repository, and
+# pull requests here come from its own branches, which get the write token requested below. A fork's
+# pull request gets a read-only token, so its issues keep their labels until the sweep; forks need the
+# owner's `/merge` anyway. Nothing here checks out or runs code from the pull request.
 on:
   create: {}
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, ready_for_review, closed]
   issues:
     types: [closed]
@@ -79,7 +81,7 @@ jobs:
                 [ "$state" = OPEN ] && set_status "$issue" status:in-progress
               fi
               ;;
-            pull_request_target)
+            pull_request)
               case "$ACTION" in
                 opened|reopened|ready_for_review)
                   [ "$DRAFT" = true ] && exit 0
