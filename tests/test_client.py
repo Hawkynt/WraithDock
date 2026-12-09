@@ -263,3 +263,11 @@ def test_settings_round_trip_and_switch_launchers_off(
 def test_alias_does_not_double_the_prefix() -> None:
     assert registry.Node(id="1", name="wd-hawk-test").alias == "wd-hawk-test"
     assert registry.Node(id="2", name="forge").alias == "wd-forge"
+
+
+def test_embedded_terminal_greys_out_exactly_while_the_bridge_says_offline() -> None:
+    from wraithdock.client import vte
+
+    assert vte.offline("forge (offline)") and not vte.offline("forge")
+    assert vte.grey(1.0, 0.0, 0.0) == pytest.approx((0.2126 * 0.6,) * 3)
+    assert vte.grey(1.0, 1.0, 1.0)[0] < 1.0  # dimmed, not merely grey

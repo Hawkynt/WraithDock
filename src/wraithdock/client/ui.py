@@ -232,7 +232,7 @@ SETTING_LABELS = {
     "show_cert_validity": "Show certificate validity",
     "preview_cache": "Keep window previews on disk (protected cache)",
     "check_updates": "Check nodes for updates",
-    "terminal": "Terminal emulator (empty: first one found)",
+    "terminal": "Terminal emulator (empty: first one found; vte: built in)",
 }
 
 

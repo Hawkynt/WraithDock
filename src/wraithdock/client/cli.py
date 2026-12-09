@@ -385,7 +385,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             if probe(reg, node) != ssh.EXIT_OK:  # DESK-10: a diagnostic, no remote workload
                 return diagnose(reg, node)
             bridge = ["wraithdock", "attach", "--node-id", node.id, "--session", args.session]
-            subprocess.Popen([*terminal_emulator(), *bridge], start_new_session=True)
+            if terminal_emulator() == ["vte"]:  # DESK-15: the embedded terminal
+                bridge = [sys.executable, "-m", "wraithdock.client.vte", node.id, args.session]
+                subprocess.Popen(bridge, start_new_session=True)
+            else:
+                subprocess.Popen([*terminal_emulator(), *bridge], start_new_session=True)
         elif cmd == "attach":
             from wraithdock.client import service
 

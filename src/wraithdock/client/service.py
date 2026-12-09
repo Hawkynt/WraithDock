@@ -229,7 +229,10 @@ def terminal(reg: registry.Registry, node: registry.Node, session: str = "main")
     session = SAFE.sub("", session) or "main"
     rng = random.SystemRandom()
     attempt, since = 0, ""
+    name = SAFE.sub("", node.name)
     while True:
+        sys.stdout.write(f"\x1b]2;{name}\x07")  # the window title; tmux may refine it
+        sys.stdout.flush()
         argv = ssh_argv_tty(node, ["tmux", "new-session", "-A", "-s", session], True)
         started = time.monotonic()
         code = subprocess.call(argv)
@@ -240,7 +243,8 @@ def terminal(reg: registry.Registry, node: registry.Node, session: str = "main")
         attempt += 1
         since = since or time.strftime("%H:%M")
         delay = machine.backoff(attempt, rng)
-        sys.stdout.write(f"\r\x1b[2K[{node.name} offline since {since} - retrying]")
+        sys.stdout.write(f"\x1b]2;{name} (offline)\x07")  # DESK-15: the VTE window greys out
+        sys.stdout.write(f"\r\x1b[2K[{name} offline since {since} - retrying]")
         sys.stdout.flush()
         try:
             time.sleep(delay)

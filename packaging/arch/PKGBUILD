@@ -54,7 +54,8 @@ package_wraithdock-client() {
   depends=(python "python-wraithdock=$pkgver" openssh tmux xpra python-gobject gtk3)
   optdepends=('avahi: discover nodes on the local network' 'zbar: bind from a photo of the QR code'
               'zenity: the offline-launcher diagnostic'
-              'libappindicator-gtk3: the tray icon' 'desktop-file-utils: refresh the menu')
+              'libappindicator-gtk3: the tray icon' 'desktop-file-utils: refresh the menu'
+              'vte3: the built-in terminal (terminal setting "vte")')
   _tree
   install -Dm755 "$srcdir/tree/usr/bin/wraithdock" "$pkgdir/usr/bin/wraithdock"
   install -Dm755 "$srcdir/tree/usr/bin/wraithdock-ui" "$pkgdir/usr/bin/wraithdock-ui"
