@@ -59,9 +59,10 @@ def test_the_greeter_runs_with_tilewin_preselected(node: Machine) -> None:
 
 
 def test_failbrauwser_still_opens_as_a_remote_window(node: Machine) -> None:
-    request = json.dumps({"op": "launch", "app_id": "org.failbrauwser.FailBrauwser"})
+    # app ids are desktop-file ids, suffix included (NODE-10)
+    request = json.dumps({"op": "launch", "app_id": "org.failbrauwser.FailBrauwser.desktop"})
     reply = json.loads(node.run(f"echo '{request}' | wraithdock-node rpc", 180))
-    assert reply["session"].startswith("gui:"), reply
+    assert str(reply.get("session", "")).startswith("gui:"), reply
     display = reply["session"].split(":")[1]
     pid = ""
     for _ in range(40):
