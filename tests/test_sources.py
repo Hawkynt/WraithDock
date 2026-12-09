@@ -53,9 +53,9 @@ def test_the_build_user_is_never_root(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SUDO_USER", "hawk")
     assert sources.build_user() == "hawk"
     monkeypatch.setenv("SUDO_USER", "root")
-    assert sources.build_user() == "nobody"
+    assert sources.build_user() == "wraithdock-build"
     monkeypatch.delenv("SUDO_USER")
-    assert sources.build_user() == "nobody"
+    assert sources.build_user() == "wraithdock-build"  # never nobody: uid 65534 is taken
 
 
 class Recorder:

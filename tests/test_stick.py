@@ -806,3 +806,16 @@ def test_the_manifest_lists_each_packages_licences() -> None:
         "zlib": ["Zlib"],
         "linux-firmware": ["GPL-2.0-only", "custom", "LicenseRef-x"],
     }
+
+
+def test_a_workload_can_switch_on_multilib() -> None:
+    """Proton's umu-launcher needs the 32-bit libraries: the Windows apps workload asks for
+    multilib, and both the creation and the stick's own pacman configuration carry it."""
+    from wraithdock.stick import build, workloads
+
+    windows = workloads.catalog()["windows"]
+    assert windows.repositories == ("multilib",)
+    conf = build.pacman_conf("2026/12/01", ("multilib",))
+    assert "\n[multilib]\nServer = https://archive.archlinux.org/repos/2026/12/01/" in conf
+    with pytest.raises(ValueError, match="repositories"):
+        workloads.parse("x", 'schema = 1\nname = "x"\ndescription = "x"\nrepositories = ["evil"]\n')

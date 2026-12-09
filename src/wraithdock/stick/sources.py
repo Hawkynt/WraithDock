@@ -101,10 +101,22 @@ def split(additions: Iterable[str]) -> tuple[list[str], list[Source]]:
     return repo, built
 
 
+BUILD_ACCOUNT = "wraithdock-build"
+
+
 def build_user() -> str:
-    """makechrootpkg refuses to build as root: the user who ran sudo, else nobody."""
+    """makechrootpkg refuses to build as root: the user who ran sudo, else a system account of
+    our own. Not `nobody`: makechrootpkg's builduser takes the account's uid, and the chroot
+    already names uid 65534 `nobody`, so sudo would not match builduser's pacman rule."""
     user = os.environ.get("SUDO_USER", "")
-    return user if user and user != "root" else "nobody"
+    return user if user and user != "root" else BUILD_ACCOUNT
+
+
+def ensure_account(user: str, run: Run) -> None:
+    if user != BUILD_ACCOUNT:
+        return
+    if subprocess.run(["id", "-u", user], capture_output=True, check=False).returncode:
+        run(["useradd", "--system", "--no-create-home", "--shell", "/usr/bin/nologin", user])
 
 
 def digest(data: bytes) -> str:
@@ -165,6 +177,7 @@ def build(source: Source, root: Path, cache: Path, pacman_conf: Path, run: Run =
             run(["mkarchroot", "-C", str(pacman_conf), str(chroot / "root"), "base-devel"],
                 env=tools, log=log)  # fmt: skip
         pkgdest.mkdir(parents=True, exist_ok=True)
+        ensure_account(user, run)
         run(["chown", "-R", f"{user}:", str(src), str(pkgdest)])
         env = {**tools, "PKGDEST": str(pkgdest), "LOGDEST": str(pkgdest)}
         run(["makechrootpkg", "-c", "-r", str(chroot), "-U", user, "--", "--noconfirm"],

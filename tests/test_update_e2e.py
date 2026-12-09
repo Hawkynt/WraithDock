@@ -59,14 +59,14 @@ def test_a_kernel_update_warns_does_not_reboot_and_keeps_the_old_kernel_bootable
         boot_id = second.run("cat /proc/sys/kernel/random/boot_id")
         second.sudo("true")  # sudo's timestamp, so the update below asks no password
         second.send("sudo wraithdock-node update --system; echo UPDATE-EXIT=$?\n")
-        warning = second.expect(r"system: warning: ([^\n]*)", 600)[1]
+        # one pattern each: expect() only reads output that arrives after it is called
+        warning = second.expect(r"system: warning: ([^\n]*)[\s\S]*?Continue\? \[y/N\]", 600)[1]
         assert "linux" in warning, warning
-        second.expect(r"Continue\? \[y/N\]", 30)
         second.send("y\n")
         second.expect(r"\[Y/n\]", 600)  # pacman's own question
         second.send("y\n")
-        second.expect(r"no reboot was started", 1800)
-        assert "UPDATE-EXIT=0" in second.expect(r"UPDATE-EXIT=\d+", 60)[0]
+        done = second.expect(r"no reboot was started[\s\S]*?UPDATE-EXIT=(\d+)", 1800)
+        assert done[1] == "0", done[0]
         assert second.run("cat /proc/sys/kernel/random/boot_id") == boot_id  # PROF-11
         assert second.run("uname -r") == old
         assert second.run(f"vercmp \"$(pacman -Q linux | cut -d' ' -f2)\" {older}") == "1"

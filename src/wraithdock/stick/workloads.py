@@ -70,6 +70,10 @@ class Workload:
     licences: Mapping[str, str] = field(default_factory=dict)  # package or "*" -> terms
     assets: tuple[Asset, ...] = ()
     first_boot: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    repositories: tuple[str, ...] = ()  # extra Arch repositories it needs, e.g. multilib
+
+
+REPOSITORIES = ("multilib",)
 
 
 def parse(workload_id: str, text: str) -> Workload:
@@ -80,6 +84,8 @@ def parse(workload_id: str, text: str) -> Workload:
     first_boot = {k: tuple(v) for k, v in data.pop("first_boot", {}).items()}
     licences = dict(data.pop("licences", {}))
     lists = {k: tuple(v) for k, v in data.items() if isinstance(v, list)}
+    if bad := set(lists.get("repositories", ())) - set(REPOSITORIES):
+        raise ValueError(f"workload {workload_id}: unknown repositories {sorted(bad)}")
     return Workload(
         id=workload_id, **(data | lists), assets=assets, first_boot=first_boot, licences=licences
     )
@@ -118,6 +124,7 @@ class Selection:
     services_disabled: tuple[str, ...]
     first_boot: Mapping[str, tuple[str, ...]]
     licences: Mapping[str, str]  # what is selected -> its terms (PROF-21)
+    repositories: tuple[str, ...] = ()
 
 
 def resolve(config: StickConfig, workloads: Mapping[str, Workload]) -> Selection:
@@ -174,6 +181,7 @@ def resolve(config: StickConfig, workloads: Mapping[str, Workload]) -> Selection
             for key, terms in w.licences.items()
             if key == "*" or key in packages or key in aur
         },
+        repositories=tuple(sorted({r for w in chosen for r in w.repositories})),
     )
 
 

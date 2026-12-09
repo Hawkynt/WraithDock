@@ -8,3 +8,4 @@ aur_optional = []
 services = []
 services_disabled = []
 requires = ["vulkan"]  # Proton and DXVK; plain Wine runs without (PROF-20)
+repositories = ["multilib"]  # umu-launcher and Proton need the 32-bit libraries

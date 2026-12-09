@@ -3,7 +3,8 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 failed=0
-for project in "${@:-$(ls -d */ | tr -d /)}"; do
+[ "$#" -gt 0 ] || set -- $(ls -d -- */ | tr -d /)
+for project in "$@"; do
   if out=$(cd "$project" && bash ./run.sh 2>&1) && grep -q "^SMOKE-OK $project$" <<<"$out"; then
     echo "SMOKE-OK $project"
   else
