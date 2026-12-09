@@ -1,2 +1,3 @@
-const name: string = "typescript";
-console.log(`SMOKE-OK ${name}`);
+const project: string = "typescript";
+console.log(`SMOKE-OK ${project}`);
+export {};

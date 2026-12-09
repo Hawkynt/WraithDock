@@ -639,7 +639,8 @@ def source_steps(specs: Iterable[str]) -> list[Step]:
         *steps,
         Step(
             "install the packages built from source",
-            (*CHROOT, "sh", "-c", f"pacman -U --noconfirm --needed /{sources.BUILT}/*.pkg.tar.*"),
+            # through the creation's pacman.conf, so dependencies come from the same snapshot
+            ("sh", "-c", f"pacstrap -C {conf} -U {MNT} {MNT}/{sources.BUILT}/*.pkg.tar.*"),
         ),
         Step("DKMS modules built for every kernel", (*SELF, "check-dkms", MNT)),
     ]

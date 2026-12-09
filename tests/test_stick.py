@@ -402,7 +402,7 @@ def test_a_failed_build_cleans_up_and_chroot_drops_tmpdir(monkeypatch: pytest.Mo
 
 def test_source_components_are_built_on_the_builder_then_installed_and_checked() -> None:
     """PROF-16/24: no makepkg inside the new root; a clean-chroot build per component, one
-    pacman -U, then the DKMS check."""
+    pacstrap -U with the creation's snapshot, then the DKMS check."""
     steps = build.source_steps(["zfs-dkms", "git+https://example.org/a/tool.git"])
     whats = [s.what for s in steps]
     assert whats[:2] == [
@@ -415,7 +415,11 @@ def test_source_components_are_built_on_the_builder_then_installed_and_checked()
         build.MNT,
         f"{build.MNT}/../wd-pacman.conf",
     )
-    assert "pacman -U" in steps[2].argv[-1] and steps[3].argv[-2:] == ("check-dkms", build.MNT)
+    assert (
+        "pacstrap -C" in steps[2].argv[-1]
+        and "wd-pacman.conf -U" in steps[2].argv[-1]
+        and steps[3].argv[-2:] == ("check-dkms", build.MNT)
+    )
     assert build.source_steps([]) == []
 
 

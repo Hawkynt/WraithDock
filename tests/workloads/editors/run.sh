@@ -4,6 +4,6 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf 'draft\n' >"$work/a.txt"
-nvim --headless -c '%s/draft/nvim/' -c 'wq' "$work/a.txt"
-vim -Es -c '%s/nvim/vim/' -c 'wq' "$work/a.txt"
+nvim --headless -c '%s/draft/nvim/' -c 'wq' "$work/a.txt" >/dev/null 2>&1
+vim -Es -c '%s/nvim/vim/' -c 'wq' "$work/a.txt" >/dev/null 2>&1
 [ "$(cat "$work/a.txt")" = vim ] && echo "SMOKE-OK editors"

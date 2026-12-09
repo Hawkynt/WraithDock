@@ -88,6 +88,29 @@ class Lab:
         """Avahi needs a few seconds after boot to claim the name; tests that bind or ssh by
         name start only once the client resolves it."""
         wait("the node's mDNS name", lambda: bool(self.resolve(f"{self.node_host}.local")), 120)
+        try:
+            wait("the node's sshd", self.sshd_answers, 60)
+        except TimeoutError as e:
+            raise RuntimeError(f"{e}:\n{self.sshd_state()}") from e
+
+    def sshd_answers(self) -> bool:
+        argv = ["ssh-keyscan", "-T", "5", "-t", "ed25519", f"{self.node_host}.local"]
+        return "ssh-ed25519" in docker("exec", self.client, *argv, check=False)
+
+    def sshd_state(self) -> str:
+        probes = [
+            (self.node, ["systemctl", "status", "--no-pager", "-n", "30", "sshd"]),
+            (self.node, ["sshd", "-t"]),
+            (self.node, ["ss", "-ltnp"]),
+            (self.client, ["ssh-keyscan", "-v", "-T", "5", "-t", "ed25519",
+                           f"{self.node_host}.local"]),
+        ]  # fmt: skip
+        out = []
+        for name, argv in probes:
+            done = subprocess.run(["docker", "exec", name, *argv], capture_output=True,
+                                  text=True, check=False)  # fmt: skip
+            out.append(f"$ [{name}] {' '.join(argv)}\n{done.stdout}{done.stderr}")
+        return "\n".join(out)
 
     def __exit__(self, *_: object) -> None:
         docker("rm", "-f", self.node, self.client, check=False)
@@ -151,7 +174,7 @@ class Lab:
         for name, argv in probes:
             text = docker("exec", name, "timeout", "10", *argv, check=False)
             out.append(f"$ [{name}] {' '.join(argv)}\n{text}")
-        return "\n".join(out)
+        return "\n".join(out) + "\n" + self.sshd_state()
 
     # -- the client's Xpra session ----------------------------------------------------------------
 
