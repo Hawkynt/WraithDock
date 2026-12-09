@@ -20,7 +20,7 @@ jobs:
   integration:
     name: integration (${{ matrix.part }})
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: ${{ matrix.timeout || 75 }}
     strategy:
       fail-fast: false
       matrix:
@@ -31,7 +31,11 @@ jobs:
             select: long_gap
           - part: stick
             marker: end_to_end
-            select: not unlock_e2e
+            select: not unlock_e2e and not workloads_e2e
+          - part: workloads  # every language workload on one stick (PRD-08 AC-1), the long one
+            marker: end_to_end
+            select: workloads_e2e
+            timeout: 180
           - part: unlock  # a second stick image, built with remote unlock (IMG-32)
             marker: end_to_end
             select: unlock_e2e
@@ -40,6 +44,9 @@ jobs:
       TEST_RESULTS_DIR: test-results
     steps:
       - uses: actions/checkout@v4
+      - name: room for a stick with every workload
+        if: ${{ matrix.part == 'workloads' }}
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

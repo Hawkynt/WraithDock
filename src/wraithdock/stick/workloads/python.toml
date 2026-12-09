@@ -1,7 +1,7 @@
 schema = 1
 name = "Python"
 description = "CPython with pip, venv tooling, uv and the usual linters."
-packages = ["python", "python-pip", "python-virtualenv", "uv", "ruff", "mypy"]
+packages = ["python", "python-pip", "python-pipx", "python-virtualenv", "uv", "ruff", "mypy"]
 optional = ["python-poetry", "ipython", "pyenv"]
 aur = []
 aur_optional = []

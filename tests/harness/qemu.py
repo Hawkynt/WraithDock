@@ -129,6 +129,17 @@ class Machine:
         m = self.expect(rf"(?s)B{marker}\r?\n(.*?)\r?\n[^\n]*?E{marker}", timeout)
         return OSC.sub("", m[1]).replace("\r", "")
 
+    def put(self, path: str, data: bytes) -> None:
+        """A file onto the booted stick over the serial console: base64 lines in a heredoc,
+        then its checksum compared, so a dropped character fails here and not later."""
+        import base64
+        import hashlib
+
+        body = base64.encodebytes(data).decode()
+        self.send(f"base64 -d > {path} <<'WD_PUT_EOF'\n{body}WD_PUT_EOF\n")
+        got = self.run(f"sha256sum {path} | cut -d' ' -f1", 300)
+        assert got == hashlib.sha256(data).hexdigest(), f"{path} arrived damaged"
+
     def sudo(self, command: str) -> str:
         return self.run(f"printf '%s\\n' '{PASSWORD}' | sudo -S -p '' {command}")
 
