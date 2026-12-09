@@ -1,5 +1,6 @@
 # Maintainer: Hawkynt <github@synthelicz.de>
-# Built from the checkout this file lives in: `makepkg` in packaging/arch (REL-11).
+# Built from the committed state of the checkout this file lives in: `makepkg` in
+# packaging/arch (REL-11).
 pkgbase=wraithdock
 pkgname=(python-wraithdock wraithdock-node wraithdock-client wraithdock-stick)
 pkgver=0.1.0
@@ -8,14 +9,19 @@ pkgdesc="Encrypted USB sticks as portable Linux development nodes"
 arch=(any)
 url="https://github.com/Hawkynt/WraithDock"
 license=(LGPL-3.0-or-later)
-makedepends=(python-build python-installer python-setuptools python-wheel)
+# namcap wants every split package's dependencies here as well.
+makedepends=(git python-build python-installer python-setuptools python-wheel
+             python gtk3 python-gobject openssh avahi nss-mdns tmux xpra qrencode
+             arch-install-scripts cryptsetup btrfs-progs dosfstools util-linux gnupg psmisc)
+source=("wraithdock::git+file://$PWD/../.." wraithdock-ui.desktop wraithdock-tray.desktop)
+sha256sums=('SKIP' 'SKIP' 'SKIP')
 
 pkgver() {
-  tr -d '[:space:]' < "$startdir/../../VERSION"
+  tr -d '[:space:]' < "$srcdir/wraithdock/VERSION"
 }
 
 build() {
-  cd "$startdir/../.."
+  cd "$srcdir/wraithdock"
   python -m build --wheel --no-isolation --outdir "$srcdir/dist"
 }
 
@@ -31,16 +37,16 @@ package_python-wraithdock() {
   site=$(python -c 'import site; print(site.getsitepackages()[0])')
   install -d "$pkgdir$site"
   cp -a "$srcdir/tree$site/." "$pkgdir$site/"
-  install -Dm644 "$startdir/../../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$srcdir/wraithdock/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
 
 package_wraithdock-node() {
-  pkgdesc="WraithDock node: discovery, pairing, certificates, sessions (run wraithdock-node init)"
+  pkgdesc="Node half: discovery, pairing, certificates, sessions (run wraithdock-node init)"
   depends=("python-wraithdock=$pkgver" openssh avahi nss-mdns tmux xpra qrencode)
   optdepends=('xorg-server: Xpra displays' 'xf86-video-dummy: Xpra displays')
   _tree
   install -Dm755 "$srcdir/tree/usr/bin/wraithdock-node" "$pkgdir/usr/bin/wraithdock-node"
-  install -Dm644 "$startdir/../../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$srcdir/wraithdock/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
 
 package_wraithdock-client() {
@@ -52,12 +58,12 @@ package_wraithdock-client() {
   _tree
   install -Dm755 "$srcdir/tree/usr/bin/wraithdock" "$pkgdir/usr/bin/wraithdock"
   install -Dm755 "$srcdir/tree/usr/bin/wraithdock-ui" "$pkgdir/usr/bin/wraithdock-ui"
-  install -Dm644 "$startdir/../../src/wraithdock/client/units/wraithdock.service" \
+  install -Dm644 "$srcdir/wraithdock/src/wraithdock/client/units/wraithdock.service" \
     "$pkgdir/usr/lib/systemd/user/wraithdock.service"
-  install -Dm644 "$startdir/wraithdock-ui.desktop" \
+  install -Dm644 "$srcdir/wraithdock-ui.desktop" \
     "$pkgdir/usr/share/applications/io.github.hawkynt.WraithDock.desktop"
-  install -Dm644 "$startdir/wraithdock-tray.desktop" "$pkgdir/etc/xdg/autostart/wraithdock-tray.desktop"
-  install -Dm644 "$startdir/../../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$srcdir/wraithdock-tray.desktop" "$pkgdir/etc/xdg/autostart/wraithdock-tray.desktop"
+  install -Dm644 "$srcdir/wraithdock/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
 
 package_wraithdock-stick() {
@@ -67,5 +73,5 @@ package_wraithdock-stick() {
   optdepends=('qemu-base: try a stick image in a VM' 'edk2-ovmf: UEFI firmware for that VM')
   _tree
   install -Dm755 "$srcdir/tree/usr/bin/wraithdock-stick" "$pkgdir/usr/bin/wraithdock-stick"
-  install -Dm644 "$startdir/../../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$srcdir/wraithdock/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
