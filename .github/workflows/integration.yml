@@ -31,10 +31,10 @@ jobs:
             select: long_gap
           - part: stick
             marker: end_to_end
-            select: not unlock
+            select: not unlock_e2e
           - part: unlock  # a second stick image, built with remote unlock (IMG-32)
             marker: end_to_end
-            select: unlock
+            select: unlock_e2e
     env:
       TEST_TIER: full
       TEST_RESULTS_DIR: test-results
