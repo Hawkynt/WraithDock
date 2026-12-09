@@ -14,6 +14,7 @@ signs, a KRL revokes. This module only decides *when*:
 from __future__ import annotations
 
 import base64
+import fcntl
 import hmac
 import json
 import re
@@ -118,9 +119,18 @@ def window_open(runtime: Path) -> bool:
 
 
 def pam_verify(state: State, runtime: Path, offered: bytes) -> bool:
-    """One attempt. Success consumes the code; the fifth failure closes the window."""
+    """One attempt. Success consumes the code; the fifth failure closes the window. Attempts
+    from parallel connections take turns, so none is lost and a code works once (TRUST-04)."""
     path = window_path(runtime)
     if not path.exists():
+        return False
+    with (runtime / "pairing.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _verify(state, runtime, path, offered)
+
+
+def _verify(state: State, runtime: Path, path: Path, offered: bytes) -> bool:
+    if not path.exists():  # closed while this attempt waited for its turn
         return False
     w = json.loads(path.read_text())
     given = offered.rstrip(b"\0\n").upper()

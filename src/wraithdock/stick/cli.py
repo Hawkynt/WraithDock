@@ -176,6 +176,9 @@ def create(args: argparse.Namespace) -> int:
     if args.prebind:
         request = args.prebind.read_bytes()
         reply = str(args.prebind.with_suffix(".reply.json"))
+        if Path(reply).exists() or Path(reply).is_symlink():  # the reply is never overwritten
+            print(f"{reply} exists: import or remove it first", file=sys.stderr)
+            return 2
         feed_extra["prebind"] = lambda: request
     steps = build.plan(config, selection, target, build.Ids(), args.serial_console, reply)
     if args.dry_run:

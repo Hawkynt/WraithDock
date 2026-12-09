@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import secrets
+import stat
 import subprocess
 import sys
 import tempfile
@@ -30,8 +31,17 @@ EXIT_OK, EXIT_USAGE, EXIT_OFFLINE, EXIT_AUTH, EXIT_HOSTKEY, EXIT_REMOTE = 0, 2, 
 
 
 def runtime_dir() -> Path:
-    path = Path(os.environ.get("XDG_RUNTIME_DIR", tempfile.gettempdir())) / "wraithdock"
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    """Sockets live here. Without XDG_RUNTIME_DIR the fallback is in a shared temp dir, where
+    another account could have made it first: it must be ours and private."""
+    if runtime := os.environ.get("XDG_RUNTIME_DIR"):
+        path = Path(runtime) / "wraithdock"
+        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        return path
+    path = Path(tempfile.gettempdir()) / f"wraithdock-{os.getuid()}"
+    path.mkdir(exist_ok=True, mode=0o700)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise PermissionError(f"{path} is not a private directory of this user")
     return path
 
 
@@ -261,7 +271,10 @@ def renewal_due(cert_expiry: str, issued_hours: float = 24.0, now: float | None 
     """Renew once half the validity has passed (TRUST-14)."""
     if not cert_expiry:
         return True
-    expiry = time.mktime(time.strptime(cert_expiry[:19], "%Y-%m-%dT%H:%M:%S"))
+    try:
+        expiry = time.mktime(time.strptime(cert_expiry[:19], "%Y-%m-%dT%H:%M:%S"))
+    except ValueError:  # whatever a node sent, the answer is a fresh certificate
+        return True
     return (now or time.time()) >= expiry - issued_hours * 3600 / 2
 
 

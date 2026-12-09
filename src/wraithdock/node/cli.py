@@ -260,10 +260,12 @@ def prebind(root: Path, user: str, request: bytes, reply_path: Path) -> None:
     }
     if unlock.enabled(root):  # IMG-32: the pre-bound client may also unlock the initramfs
         answer["unlock_host_key"] = unlock.authorize(root, str(body["login_pubkey"]))
-    reply_path.write_text(json.dumps(answer))
-    owner = reply_path.parent.stat()
-    os.chown(reply_path, owner.st_uid, owner.st_gid)
-    reply_path.chmod(0o600)
+    # A new file only, never through a link: this runs as root on a path the user chose
+    fd = os.open(reply_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as out:
+        owner = reply_path.parent.stat()
+        os.fchown(out.fileno(), owner.st_uid, owner.st_gid)
+        out.write(json.dumps(answer))
 
 
 def rpc(op: str, body: dict[str, object]) -> object:
@@ -392,12 +394,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
+def read_request(conn: socket.socket, limit: int, timeout: float = 10.0) -> bytes:
+    """One request from a local peer: at most `limit` bytes, within `timeout` seconds overall.
+    The socket is open to every local account, so neither size nor time is the peer's choice."""
+    deadline, data = time.monotonic() + timeout, b""
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise ValueError("request timed out")
+        conn.settimeout(left)
+        try:
+            chunk = conn.recv(min(65536, limit + 1 - len(data)))
+        except TimeoutError as e:
+            raise ValueError("request timed out") from e
+        if not chunk:
+            return data
+        data += chunk
+        if len(data) > limit:
+            raise ValueError("request too large")
+
+
 def sign_helper(st: state.State) -> int:
     """One request on the accepted socket (stdin), answered on the same socket."""
     conn = socket.socket(fileno=sys.stdin.fileno())
     caller = _peer(conn)
-    data = b"".join(iter(lambda: conn.recv(65536), b""))
     try:
+        data = read_request(conn, LIMIT)
         if st.boot_identity(state.root_disk_serial()):
             raise PermissionError("identity warning: moved or cloned stick, re-initialize first")
         reply = trust.handle(st, caller, parse(data, LIMIT), _dev_user(st), _port())
