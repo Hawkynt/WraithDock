@@ -217,7 +217,7 @@ Keep `/run` and transient sockets in tmpfs; bound logs and package caches to red
 
 Stick creation generates a fresh node UUID, `/etc/machine-id`, SSH host keys, node user CA and node signing key, written only into the encrypted root; the creating client may pre-bind itself to the new node. Images are never distributed. The UUID and keys persist on the stick across reboots and hardware changes; a new IP/MAC address is not a new node. A copied initialized stick is a cloned identity and must be detected or explicitly reinitialized. No stick contains default passwords, AI tokens or a universal pairing secret.
 
-Every stick is LUKS2-encrypted with its own passphrase. It is unlocked at the node's console, from a bound client over SSH in the initramfs (for headless PCs), or optionally by a TPM2 keyslot enrolled for a specific PC. USB removal while running is not a supported disconnect operation. Use shutdown/eject and backups; a portable drive is still a single point of failure.
+Every stick is LUKS2-encrypted with its own passphrase. It is unlocked at the node's console, from a bound client over SSH in the initramfs (for headless PCs; a revoked client can still reach that prompt until the next initramfs rebuild, but needs the passphrase there), or optionally by a TPM2 keyslot enrolled for a specific PC. USB removal while running is not a supported disconnect operation. Use shutdown/eject and backups; a portable drive is still a single point of failure.
 
 ### Workloads and updates
 
