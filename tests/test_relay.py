@@ -1,0 +1,41 @@
+"""Relay policy without Xpra (PRD-07): what is blocked, what the overlay says, what ends."""
+
+from __future__ import annotations
+
+import time
+
+from wraithdock.relay import xpra_6
+from wraithdock.relay.xpra_6 import IN_FLIGHT, State
+
+
+def test_only_input_is_blocked_and_only_while_not_live() -> None:
+    for packet in ("key-action", "button-action", "pointer-position", "close-window",
+                   "clipboard-token", "file-send", "configure-window"):  # fmt: skip
+        assert xpra_6.blocked(packet, live=False) and not xpra_6.blocked(packet, live=True)
+    assert not xpra_6.blocked("map-window", live=False)  # reconciling needs it
+    assert not xpra_6.blocked("damage-sequence", live=False)
+
+
+def test_a_reconnect_sends_its_hello_first_and_nothing_else() -> None:
+    assert not xpra_6.blocked("hello", live=False, handshaking=True)
+    assert xpra_6.blocked("logging", live=False, handshaking=True)
+    assert xpra_6.blocked("map-window", live=False, handshaking=True)
+
+
+def test_overlay_names_node_last_frame_reason_and_countdown() -> None:
+    now = time.time()
+    state = State(node="forge", last_live=now - 90, reason="connection lost", retry_at=now + 7)
+    lines = xpra_6.overlay_lines(state, now)
+    assert lines[0] == "forge"
+    assert lines[1] == time.strftime("last live %H:%M:%S", time.localtime(now - 90))
+    assert "connection lost" in lines and "reconnecting in 7 s" in lines
+    state.retry_at = IN_FLIGHT
+    assert "reconnecting…" in xpra_6.overlay_lines(state, now)
+    assert any("Ended" in line for line in xpra_6.overlay_lines(state, now, ended=True))
+
+
+def test_manual_detach_is_final_and_server_restarts_are_outages() -> None:
+    assert not xpra_6.keeps_offline("detach request")  # RLY-12: no auto-reattach
+    assert not xpra_6.keeps_offline("new client")
+    assert xpra_6.keeps_offline("server shutdown") and xpra_6.keeps_offline("server upgrade")
+    assert xpra_6.reason_text("CONNECTION_FAILED") == "node not reachable"

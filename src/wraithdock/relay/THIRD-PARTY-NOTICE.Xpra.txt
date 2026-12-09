@@ -1,0 +1,11 @@
+xpra_6.py extends the Xpra client (https://xpra.org, https://github.com/Xpra-org/xpra),
+Copyright (C) Antoine Martin and the Xpra contributors, licensed GPL-2.0-or-later.
+
+xpra_6.py runs inside the Xpra client process and wraps methods of its GTK client
+(xpra.client.gtk3.client.XpraClient) and cairo window backing at run time; it copies no Xpra
+source. Because it is meant to run combined with Xpra, xpra_6.py is distributed under the GNU
+General Public License, version 2 or (at your option) any later version, in addition to the
+LGPL-3.0-or-later that covers the rest of WraithDock. Xpra itself is not shipped by WraithDock;
+it is the distribution's own package (Arch: xpra), whose sources the distribution provides.
+
+The adapter is written against Xpra 6.4.4 (docs/spikes/m0-transport.md names the methods).

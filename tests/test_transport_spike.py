@@ -29,16 +29,7 @@ LONG_GAP = float(os.environ.get("WD_LONG_GAP", "1800"))
 
 
 def interactive(lab: Lab) -> None:
-    """Waits until a click on the client display reaches the fixture on the node."""
-
-    def clicked() -> bool:
-        before = len(lab.counter().inputs)
-        if lab.client_windows():
-            lab.client_input("click", "1")
-            time.sleep(0.5)
-        return len(lab.counter().inputs) > before
-
-    wait("client interactive", clicked, 120)
+    lab.interactive()
 
 
 @pytest.fixture(scope="module")

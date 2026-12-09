@@ -128,12 +128,14 @@ class Lab:
 
     # -- the client's Xpra session ----------------------------------------------------------------
 
-    def attach(self) -> None:
-        """Starts a virtual display and a stock `xpra attach` as transient units on the client."""
+    def attach(self, relay: bool = False) -> None:
+        """Starts a virtual display and `xpra attach` as transient units on the client: stock, or
+        through the Relay adapter (PRD-07)."""
+        client = ["python3", "-m", "wraithdock.relay.xpra_6"] if relay else ["xpra", "attach"]
         for unit, argv in (
             ("wd-xvfb", ["Xvfb", ":0", "-screen", "0", "1280x800x24"]),
-            ("wd-attach", ["--setenv=DISPLAY=:0", "xpra", "attach", "--ssh=ssh",
-                           f"ssh://dev@{self.node_host}.local/{DISPLAY}"]),
+            ("wd-attach", ["--setenv=DISPLAY=:0", f"--setenv=WRAITHDOCK_NODE={self.node_host}",
+                           *client, "--ssh=ssh", f"ssh://dev@{self.node_host}.local/{DISPLAY}"]),
         ):  # fmt: skip
             self.user(self.client, "systemctl", "--user", "reset-failed", unit, check=False)
             if self.user(self.client, "systemctl", "--user", "is-active", unit, check=False) != (
@@ -144,10 +146,22 @@ class Lab:
     def kill_client(self) -> None:
         self.user(self.client, "systemctl", "--user", "kill", "-s", "KILL", "wd-attach")
 
-    def client_windows(self) -> list[str]:
+    def client_windows(self, name: str = "wd-fixture") -> list[str]:
         out = self.user(self.client, "env", "DISPLAY=:0", "xdotool", "search", "--onlyvisible",
-                        "--name", "wd-fixture", check=False)  # fmt: skip
+                        "--name", name, check=False)  # fmt: skip
         return out.split()
+
+    def interactive(self, timeout: float = 120) -> None:
+        """Waits until a click on the client display reaches the fixture on the node."""
+
+        def clicked() -> bool:
+            before = len(self.counter().inputs)
+            if self.client_windows():
+                self.client_input("click", "1")
+                time.sleep(0.5)
+            return len(self.counter().inputs) > before
+
+        wait("client interactive", clicked, timeout)
 
     def client_input(self, *xdotool: str) -> None:
         """Real (XTEST) input on the client display, aimed at the fixture's window."""

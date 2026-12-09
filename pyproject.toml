@@ -72,7 +72,7 @@ ignore = ["S603", "S607"]
 "tests/**" = ["S101"]
 
 [[tool.mypy.overrides]]
-module = ["gi", "gi.*"]
+module = ["gi", "gi.*", "xpra", "xpra.*", "cairo"]
 ignore_missing_imports = true
 
 [tool.mypy]
