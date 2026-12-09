@@ -22,6 +22,7 @@ MIGRATIONS = [
         attachments TEXT NOT NULL DEFAULT '{}', last_seen REAL NOT NULL DEFAULT 0,
         last_error TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'unknown',
         pending_revocation INTEGER NOT NULL DEFAULT 0)""",
+    "ALTER TABLE nodes ADD COLUMN favourites TEXT NOT NULL DEFAULT '[]'",
 ]
 SAFE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 
@@ -52,6 +53,7 @@ class Node:
     last_error: str = ""
     state: str = "unknown"
     pending_revocation: int = 0
+    favourites: list[dict[str, str]] = field(default_factory=list)
 
     @property
     def alias(self) -> str:
@@ -62,7 +64,7 @@ class Node:
         return bool(self.client_id)
 
 
-JSON_FIELDS = ("addresses", "inventory", "generation", "attachments")
+JSON_FIELDS = ("addresses", "inventory", "generation", "attachments", "favourites")
 
 
 class Registry:

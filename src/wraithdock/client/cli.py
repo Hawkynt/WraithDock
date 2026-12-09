@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -40,31 +41,50 @@ def parser() -> argparse.ArgumentParser:
     b.add_argument("--qr-image", type=Path)
     b.add_argument("--fingerprint", help="the host key fingerprint shown on the node's console")
     b.add_argument("--yes", action="store_true", help="the fingerprint was compared already")
+    b.add_argument("--code-fd", type=int, help="read the pairing code from this descriptor")
     sub.add_parser("nodes", help="known nodes and their state")
-    for verb in ("terminal", "sessions", "disconnect", "reconnect", "unbind", "doctor-node"):
-        sub.add_parser(verb).add_argument("node")
-    r = sub.add_parser("run", help="start a program on a node")
-    r.add_argument("node")
+    for verb in (
+        "apps",
+        "sessions",
+        "disconnect",
+        "reconnect",
+        "unbind",
+        "doctor-node",
+        "diagnose",
+    ):
+        node_arg(sub.add_parser(verb))
+    t = node_arg(sub.add_parser("terminal", help="a terminal window on the node (DESK-13)"))
+    t.add_argument("--session", default="main")
+    at = node_arg(sub.add_parser("attach", help="the supervised tmux bridge a terminal runs"))
+    at.add_argument("--session", default="main")
+    fav = node_arg(sub.add_parser("favourite", help="a launcher for one remote app (DESK-12)"))
+    fav.add_argument("app")
+    fav.add_argument("--remove", action="store_true")
+    r = node_arg(sub.add_parser("run", help="start a program on a node"))
     kind = r.add_mutually_exclusive_group()
     kind.add_argument("--gui", dest="kind", action="store_const", const="gui")
     kind.add_argument("--tui", dest="kind", action="store_const", const="tui")
     kind.add_argument("--job", dest="kind", action="store_const", const="job")
     r.add_argument("--app", default="", help="desktop entry id instead of a command")
     r.add_argument("argv", nargs="*")
-    st = sub.add_parser("stop", help="end one session on a node")
-    st.add_argument("node")
+    st = node_arg(sub.add_parser("stop", help="end one session on a node"))
     st.add_argument("session")
-    s = sub.add_parser("ssh", help="plain ssh to a node, renewing the certificate first")
-    s.add_argument("node")
+    s = node_arg(sub.add_parser("ssh", help="plain ssh to a node, renewing the certificate first"))
     s.add_argument("argv", nargs="*")
-    u = sub.add_parser("update", help="update a node (PRD-08)")
-    u.add_argument("node")
+    u = node_arg(sub.add_parser("update", help="update a node (PRD-08)"))
     u.add_argument("--what", choices=("agents", "system", "all"), default="all")
     sub.add_parser("doctor", help="versions, registry and per-node state")
     c = sub.add_parser("config", help="write ssh_config; --include adds it to ~/.ssh/config")
     c.add_argument("--include", action="store_true")
     sub.add_parser("probe", help="probe every node once (the client service does this in a loop)")
     sub.add_parser("serve", help="the client user service: probes, launchers, local socket")
+    return p
+
+
+def node_arg(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """A node by name, alias or UUID; launchers use `--node-id <uuid>` only (DESK-08)."""
+    p.add_argument("node", nargs="?")
+    p.add_argument("--node-id", dest="node_id")
     return p
 
 
@@ -93,6 +113,8 @@ def probe(reg: registry.Registry, node: registry.Node) -> int:
         ended = machine.ended_sessions(node.generation, gen)
         if ended:
             node.attachments = {k: v for k, v in node.attachments.items() if k not in ended}
+        if gen.get("boot") != node.generation.get("boot") or not node.inventory:
+            node.inventory = {k: v for k, v in ssh.rpc(node, "inventory").items() if k != "v"}
         node.generation = {k: v for k, v in gen.items() if k != "v"}
         node.last_seen = time.time()
         node_state(reg, node, "ok")
@@ -136,7 +158,13 @@ def bind(args: argparse.Namespace, reg: registry.Registry) -> int:
         ):
             return ssh.EXIT_HOSTKEY
     invite = replace(invite, host_key=seen_key)  # confirmed above: pin exactly this key
-    code = getpass.getpass("Pairing code from the node's console: ")
+    if invite.token:  # the QR code carries its own secret (TRUST-02)
+        code = invite.token
+    elif args.code_fd is not None:  # TRUST-09: never argv, environment or a file
+        with os.fdopen(args.code_fd) as source:
+            code = source.readline().strip()
+    else:
+        code = getpass.getpass("Pairing code from the node's console: ")
     client_id = ssh.new_client_id()
     node = registry.Node(id=invite.node_id or client_id, name="pending")
     for known in reg.nodes():
@@ -185,7 +213,12 @@ def bind(args: argparse.Namespace, reg: registry.Registry) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = parser().parse_args(argv)
+    p = parser()
+    args = p.parse_args(argv)
+    if "node" in args and not (args.node or args.node_id):
+        p.error(f"{args.command} needs a node (name, alias or --node-id)")
+    if "node" in args and args.node_id:
+        args.node = args.node_id
     reg = registry.Registry()
     cmd = args.command
     try:
@@ -239,9 +272,28 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             service.Service().serve()
         elif cmd == "terminal":
+            node = reg.get(args.node)
+            if probe(reg, node) != ssh.EXIT_OK:  # DESK-10: a diagnostic, no remote workload
+                return diagnose(reg, node)
+            bridge = ["wraithdock", "attach", "--node-id", node.id, "--session", args.session]
+            subprocess.Popen([*terminal_emulator(), *bridge], start_new_session=True)
+        elif cmd == "attach":
             from wraithdock.client import service
 
-            return service.terminal(args.node)
+            return service.terminal(reg, reg.get(args.node), args.session)
+        elif cmd == "diagnose":
+            return diagnose(reg, reg.get(args.node))
+        elif cmd == "favourite":
+            from wraithdock.client import service
+
+            node = reg.get(args.node)
+            node.favourites = [f for f in node.favourites if f.get("id") != args.app]
+            if not args.remove:
+                node.favourites.append({"id": args.app, "name": args.app.removesuffix(".desktop")})
+            reg.save(node)
+            emit(
+                args, node.favourites, f"{service.write_launchers(node, node.favourites)} launchers"
+            )
         elif cmd == "ssh":
             node = reg.get(args.node)
             if (code := probe(reg, node)) and code != ssh.EXIT_OK:
@@ -256,6 +308,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             if (args.kind or "gui") == "gui":
                 attach(node)
             emit(args, reply, f"started {reply['session']}")
+        elif cmd == "apps":
+            found = ssh.rpc(reg.get(args.node), "apps").get("apps")
+            apps = [a for a in found if isinstance(a, dict)] if isinstance(found, list) else []
+            emit(args, apps, "\n".join(f"{a.get('id', ''):40} {a.get('name', '')}" for a in apps))
         elif cmd == "sessions":
             node = reg.get(args.node)
             reply = ssh.rpc(node, "sessions")
@@ -283,6 +339,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             node = reg.get(args.node)
             revoked = ssh.revoke_self(reg, node)
             shutil.rmtree(reg.keys(node.id))
+            from wraithdock.client import service
+
+            service.remove_launchers(node)
             if revoked:
                 reg.delete(node)
             else:  # TRUST-17: local data goes now, the node is told later
@@ -320,6 +379,43 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"remote error: {e}", file=sys.stderr)
         return ssh.EXIT_REMOTE
     return 0
+
+
+def terminal_emulator() -> list[str]:
+    """`$WRAITHDOCK_TERMINAL`, else the first emulator found; each takes `-e argv…`."""
+    import shlex
+
+    from wraithdock.client import settings
+
+    if configured := os.environ.get("WRAITHDOCK_TERMINAL") or settings.load().terminal:
+        return shlex.split(configured)
+    for name, flag in (("kgx", "--"), ("gnome-terminal", "--"), ("konsole", "-e"),
+                       ("xfce4-terminal", "-x"), ("foot", ""), ("kitty", ""), ("alacritty", "-e"),
+                       ("xterm", "-e")):  # fmt: skip
+        if shutil.which(name):
+            return [name, *([flag] if flag else [])]
+    raise LookupError("no terminal emulator found; set WRAITHDOCK_TERMINAL")
+
+
+def diagnose(reg: registry.Registry, node: registry.Node) -> int:
+    """What a click on an offline launcher shows: last error, last seen, Retry (DESK-10)."""
+    seen = (
+        time.strftime("%Y-%m-%d %H:%M", time.localtime(node.last_seen))
+        if node.last_seen
+        else "never"
+    )
+    text = f"{node.name} is {node.state}\nlast seen: {seen}\nlast error: {node.last_error or '-'}"
+    if shutil.which("zenity") and not sys.stdout.isatty():
+        retry = subprocess.run(
+            ["zenity", "--question", "--title", "WraithDock", "--text", text, "--ok-label", "Retry",
+             "--cancel-label", "Close"], check=False,
+        ).returncode == 0  # fmt: skip
+        if retry:
+            node_state(reg, node, "reconnect")
+            return probe(reg, node)
+    else:
+        print(text, file=sys.stderr)
+    return CODES.get(node.state, ssh.EXIT_OFFLINE)
 
 
 def ssh_argv_tty(node: registry.Node, remote: list[str], tty: bool) -> list[str]:

@@ -33,6 +33,7 @@ test = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
 wraithdock = "wraithdock.client.cli:main"
 wraithdock-node = "wraithdock.node.cli:main"
 wraithdock-stick = "wraithdock.stick.cli:main"
+wraithdock-ui = "wraithdock.client.ui:main"
 
 [tool.setuptools.dynamic]
 version = { file = "VERSION" }
@@ -69,6 +70,10 @@ ignore = ["S603", "S607"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]
+
+[[tool.mypy.overrides]]
+module = ["gi", "gi.*"]
+ignore_missing_imports = true
 
 [tool.mypy]
 strict = true

@@ -30,41 +30,86 @@ SAFE = re.compile(r"[^A-Za-z0-9._-]")
 
 
 def socket_path() -> Path:
-    return ssh.runtime_dir() / "wraithdock.sock"
+    """CLI-13's Unix-socket form: `$XDG_RUNTIME_DIR/wraithdock.sock`, JSON lines."""
+    base = Path(os.environ.get("XDG_RUNTIME_DIR", ssh.runtime_dir()))
+    return base / "wraithdock.sock"
 
 
-# -- launchers (DESK-01..04) ---------------------------------------------------------------------
+# -- launchers (DESK-08..12) ---------------------------------------------------------------------
+
+MANAGED = "X-WraithDock-Managed=true"
+WARN = "dialog-warning"
+ICONS = {
+    "online": "network-server",
+    "auth-failed": WARN,
+    "host-key-mismatch": WARN,
+    "clock-skew": WARN,
+}
 
 
-def launcher(node: registry.Node, app: dict[str, str]) -> tuple[str, str]:
-    """(file name, content) of one desktop entry; remote strings never reach Exec unescaped."""
-    app_id = SAFE.sub("", app["id"]).removesuffix(".desktop")[:120]
-    name = "".join(c for c in app.get("name", app_id) if c.isprintable() and c not in "\n\r")[:80]
+def _text(value: str) -> str:
+    """A desktop-entry value from untrusted text: printable, one line, no field codes."""
+    return "".join(c for c in value if c.isprintable()).replace("%", "%%")[:80]
+
+
+def launchers(node: registry.Node, favourites: list[dict[str, str]]) -> dict[str, str]:
+    """{file name: content}. Exec lines carry only the UUID and a sanitised desktop id (AC-2)."""
+    icon = ICONS.get(node.state, "network-offline")
     state = "" if node.state == "online" else f" ({node.state})"
-    entry = (
-        "[Desktop Entry]\nType=Application\n"
-        f"Name={name} on {node.name}{state}\n"
-        f"Exec=wraithdock run {node.name} --gui --app {app_id}\n"
-        f"Icon={'network-server' if node.state == 'online' else 'network-offline'}\n"
-        f"Categories=WraithDock;\nX-WraithDock-Node={node.id}\nX-WraithDock-App={app_id}\n"
-    )
-    return f"wraithdock-{node.name}-{app_id}.desktop", entry
+    head = f"[Desktop Entry]\nType=Application\nIcon={icon}\nCategories=Network;\n{MANAGED}\n"
+    files = {
+        f"wraithdock-node-{node.id}.desktop": head
+        + f"Name={_text(node.name)}{state}\nComment=Terminal on {_text(node.name)}\n"
+        + f"Exec=wraithdock terminal --node-id {node.id}\n"
+    }
+    for app in favourites:
+        app_id = SAFE.sub("", app.get("id", "")).removesuffix(".desktop")[:120]
+        if app_id:
+            files[f"wraithdock-node-{node.id}-{app_id}.desktop"] = (
+                head + f"Name={_text(app.get('name', app_id))} on {_text(node.name)}{state}\n"
+                f"Exec=wraithdock run --node-id {node.id} --app {app_id}\n"
+            )
+    return files
 
 
-def write_launchers(node: registry.Node, apps: list[dict[str, str]], base: Path = APPS) -> int:
-    """Atomic writes; launchers of apps that went away are removed (DESK-02)."""
+def write_launchers(
+    node: registry.Node, favourites: list[dict[str, str]], base: Path = APPS
+) -> int:
+    """Atomic writes; stale files of this node go, but only ones that carry our key (DESK-11)."""
+    from wraithdock.client import settings
+
+    chosen = settings.load()
     base.mkdir(parents=True, exist_ok=True)
-    wanted = dict(launcher(node, a) for a in apps)
-    for old in base.glob(f"wraithdock-{node.name}-*"):
-        if old.name not in wanted:
-            old.unlink()
+    wanted = launchers(node, favourites) if node.bound and chosen.menu_entries else {}
+    desktop = desktop_dir() if base == APPS and chosen.desktop_icons else None
+    if desktop:
+        remove_launchers(node, desktop, keep=set(wanted))
+    remove_launchers(node, base, keep=set(wanted))
     for name, entry in wanted.items():
         path = base / name
         if not path.exists() or path.read_text() != entry:
             partial = base / f".{name}.partial"
             partial.write_text(entry)
             partial.replace(path)
+        if desktop:
+            (desktop / name).write_text(entry)
+            subprocess.run(["gio", "set", str(desktop / name), "metadata::trusted", "true"],
+                           capture_output=True, check=False)  # fmt: skip
+    if wanted:
+        subprocess.run(["update-desktop-database", str(base)], capture_output=True, check=False)
     return len(wanted)
+
+
+def desktop_dir() -> Path | None:
+    done = subprocess.run(["xdg-user-dir", "DESKTOP"], capture_output=True, text=True, check=False)
+    path = Path(done.stdout.strip()) if done.returncode == 0 and done.stdout.strip() else None
+    return path if path and path.is_dir() and path != Path.home() else None
+
+
+def remove_launchers(node: registry.Node, base: Path = APPS, keep: set[str] | None = None) -> None:
+    for path in base.glob(f"wraithdock-node-{node.id}*.desktop"):
+        if path.name not in (keep or set()) and MANAGED in path.read_text().splitlines():
+            path.unlink()
 
 
 # -- the probe loop ------------------------------------------------------------------------------
@@ -77,7 +122,6 @@ class Service:
         self.rng = random.SystemRandom()
         self.attempts: dict[str, int] = {}
         self.due: dict[str, float] = {}
-        self.apps: dict[str, list[dict[str, str]]] = {}
 
     def broadcast(self, event: dict[str, object]) -> None:
         line = (json.dumps(event) + "\n").encode()
@@ -89,8 +133,10 @@ class Service:
                     self.subscribers.remove(s)
 
     def tick(self, now: float) -> None:
+        from wraithdock.client import settings
         from wraithdock.client.cli import probe  # the CLI owns the probe/renew sequence
 
+        cap = settings.load().retry_cap
         reg = registry.Registry()
         for node in reg.nodes():
             if (
@@ -104,14 +150,10 @@ class Service:
             if node.state == "online":
                 self.attempts[node.id] = 0
                 self.due[node.id] = now + 30
-                with contextlib.suppress(ConnectionError, RuntimeError, ValueError):
-                    apps = ssh.rpc(node, "apps").get("apps")
-                    if isinstance(apps, list):
-                        self.apps[node.id] = [a for a in apps if isinstance(a, dict)]
             else:
                 n = self.attempts[node.id] = self.attempts.get(node.id, 0) + 1
-                self.due[node.id] = now + machine.backoff(n, self.rng)
-            write_launchers(node, self.apps.get(node.id, []))  # the state shows in the name
+                self.due[node.id] = now + machine.backoff(n, self.rng, cap=cap)
+            write_launchers(node, node.favourites)  # icons follow the state (DESK-09)
             if node.state != before:
                 self.broadcast(
                     {
@@ -175,29 +217,32 @@ class Service:
 # -- the terminal bridge (DESK-07..09) -----------------------------------------------------------
 
 
-def terminal(node_name: str) -> int:
-    """`ssh -t … tmux new-session -A`, supervised: on loss, a status line and a retry; keys typed
-    while offline are discarded, never replayed (RLY-04 applies to terminals too)."""
+def terminal(reg: registry.Registry, node: registry.Node, session: str = "main") -> int:
+    """`ssh -t … tmux new-session -A -s <session>`, supervised (DESK-13, 14). The window stays
+    open on loss with a status line; keys typed while offline are discarded, never replayed."""
     from wraithdock.client.cli import ssh_argv_tty
 
-    reg = registry.Registry()
+    session = SAFE.sub("", session) or "main"
     rng = random.SystemRandom()
-    attempt = 0
+    attempt, since = 0, ""
     while True:
-        node = reg.get(node_name)
-        code = subprocess.call(ssh_argv_tty(node, ["tmux", "new-session", "-A", "-s", "wd"], True))
-        if code in (0, 1):  # tmux detached or exited: the user ended it
+        argv = ssh_argv_tty(node, ["tmux", "new-session", "-A", "-s", session], True)
+        started = time.monotonic()
+        code = subprocess.call(argv)
+        if code != 255:  # tmux detached or exited, so the user ended it; 255 is ssh's own
             return 0
+        if time.monotonic() - started > 10:
+            attempt, since = 0, ""  # it was up a while: a fresh outage
         attempt += 1
+        since = since or time.strftime("%H:%M")
         delay = machine.backoff(attempt, rng)
-        sys.stdout.write(
-            f"\r\x1b[2K[{node.alias} offline - retrying in {delay:.0f} s, Ctrl-C to quit]"
-        )
+        sys.stdout.write(f"\r\x1b[2K[{node.name} offline since {since} - retrying]")
         sys.stdout.flush()
         try:
             time.sleep(delay)
         except KeyboardInterrupt:
             print()
-            return 3
+            return ssh.EXIT_OFFLINE
         if sys.stdin.isatty():
             termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+        node = reg.get(node.id)

@@ -12,6 +12,14 @@ import pytest
 
 from wraithdock.client import discovery, machine, registry, ssh
 
+
+@pytest.fixture(autouse=True)
+def private_xdg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reads or writes the developer's own registry, settings or launchers."""
+    for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"):
+        monkeypatch.setenv(name, str(tmp_path / name.lower()))
+
+
 KEY = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0 " + bytes(32)).decode()
 
 
@@ -180,22 +188,73 @@ def test_renewal_after_half_the_validity() -> None:
     assert ssh.renewal_due(soon) and ssh.renewal_due("")
 
 
-def test_launchers_follow_apps_and_state(tmp_path: Path) -> None:
+def test_launchers_carry_only_the_uuid_and_follow_state(tmp_path: Path) -> None:
     from wraithdock.client import service
 
-    node = registry.Node(id="n1", name="hawk", client_id="c", state="online")
-    apps = [
-        {"id": "org.gnome.gedit.desktop", "name": "Text Editor"},
-        {"id": "x;rm -rf ~", "name": "Evil\nExec=boom"},
+    node = registry.Node(id="0b6f", name="hawk", client_id="c", state="online")
+    favs = [{"id": "org.gnome.gedit.desktop", "name": "Text Editor"},
+            {"id": "x;rm -rf ~ %f", "name": "Evil\nExec=boom %f"}]  # fmt: skip
+    (tmp_path / "wraithdock-node-0b6f-mine.desktop").write_text("[Desktop Entry]\nName=mine\n")
+    assert service.write_launchers(node, favs, tmp_path) == 3
+    main = (tmp_path / "wraithdock-node-0b6f.desktop").read_text().splitlines()
+    assert "Exec=wraithdock terminal --node-id 0b6f" in main and service.MANAGED in main
+    evil = (tmp_path / "wraithdock-node-0b6f-xrm-rff.desktop").read_text().splitlines()
+    assert [x for x in evil if x.startswith("Exec=")] == [
+        "Exec=wraithdock run --node-id 0b6f --app xrm-rff"
     ]
-    assert service.write_launchers(node, apps, tmp_path) == 2
-    texts = {p.name: p.read_text() for p in tmp_path.iterdir()}
-    assert "wraithdock-hawk-org.gnome.gedit.desktop" in texts and len(texts) == 2
-    evil = texts["wraithdock-hawk-xrm-rf.desktop"].splitlines()
-    assert [line for line in evil if line.startswith("Exec=")] == [
-        "Exec=wraithdock run hawk --gui --app xrm-rf"
-    ]
+    assert "Name=EvilExec=boom %%f on hawk" in evil
     node.state = "offline"
-    service.write_launchers(node, apps[:1], tmp_path)
-    (only,) = tmp_path.iterdir()
-    assert "(offline)" in only.read_text() and "network-offline" in only.read_text()
+    service.write_launchers(node, favs[:1], tmp_path)
+    assert "Icon=network-offline" in (tmp_path / "wraithdock-node-0b6f.desktop").read_text()
+    assert not (tmp_path / "wraithdock-node-0b6f-xrm-rff.desktop").exists()
+    node.state = "auth-failed"
+    service.write_launchers(node, [], tmp_path)
+    assert "Icon=dialog-warning" in (tmp_path / "wraithdock-node-0b6f.desktop").read_text()
+    service.remove_launchers(node, tmp_path)
+    left = [p.name for p in tmp_path.glob("wraithdock-*")]
+    assert left == ["wraithdock-node-0b6f-mine.desktop"]  # DESK-11: only files we manage
+
+
+def test_registry_migrates_to_favourites(tmp_path: Path) -> None:
+    db = sqlite3.connect(tmp_path / "registry.db")
+    db.execute(registry.MIGRATIONS[0])
+    db.execute("INSERT INTO nodes (id, name) VALUES ('n', 'old')")
+    db.execute("PRAGMA user_version = 1")
+    db.commit()
+    reg = registry.Registry(tmp_path)
+    assert reg.get("old").favourites == []
+    assert int(reg.db.execute("PRAGMA user_version").fetchone()[0]) == len(registry.MIGRATIONS)
+
+
+def test_service_answers_cli_verbs_as_json_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import socket
+    import threading
+
+    from wraithdock.client import service
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    registry.Registry().save(registry.Node(id="n1", name="hawk"))
+    ours, theirs = socket.socketpair()
+    threading.Thread(target=service.Service().handle, args=(theirs,), daemon=True).start()
+    ours.sendall(b'{"verb": ["nodes"]}\n')
+    reply = json.loads(ours.makefile().readline())
+    assert reply["code"] == 0 and json.loads(reply["output"])[0]["name"] == "hawk"
+    ours.close()
+
+
+def test_settings_round_trip_and_switch_launchers_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wraithdock.client import service, settings
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    assert settings.load() == settings.Settings()
+    settings.save(settings.Settings(menu_entries=False, retry_cap=30))
+    assert settings.load().retry_cap == 30
+    node = registry.Node(id="n9", name="hawk", client_id="c", state="online")
+    assert service.write_launchers(node, [], tmp_path / "apps") == 0
+    (tmp_path / "cfg/wraithdock/settings.json").write_text('{"v": 1, "retry_cap": "x"}')
+    assert settings.load().retry_cap == 60  # a wrong type falls back, never crashes

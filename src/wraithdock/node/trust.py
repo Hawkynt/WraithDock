@@ -123,11 +123,12 @@ def pam_verify(state: State, runtime: Path, offered: bytes) -> bool:
     if not path.exists():
         return False
     w = json.loads(path.read_text())
-    ok = time.time() < w["expires"] and hmac.compare_digest(
-        offered.rstrip(b"\0\n").upper(), w["code"].encode()
-    )
+    given = offered.rstrip(b"\0\n").upper()
+    matches = [hmac.compare_digest(given, w[k].upper().encode()) for k in ("code", "token")]
+    ok = time.time() < w["expires"] and any(matches)  # the typed code or the QR's token
     if ok:
-        w["code"] = secrets.token_hex(32)  # consumed: nothing typed can match it again
+        # consumed: nothing offered can match either secret again
+        w["code"], w["token"] = secrets.token_hex(32), secrets.token_hex(32)
         w["consumed"] = True
     else:
         w["attempts"] += 1

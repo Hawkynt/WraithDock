@@ -145,6 +145,11 @@ def test_pairing_window_code_single_use_and_throttle(node: state.State, tmp_path
     assert not trust.window_path(runtime).exists()  # fifth failure closed it
     assert not trust.pam_verify(node, runtime, w.code.encode())
 
+    w = trust.open_window(node, runtime, reload=False)  # the QR's token works instead, once
+    assert trust.pam_verify(node, runtime, w.token.encode() + b"\n")
+    assert not trust.pam_verify(node, runtime, w.code.encode())
+    assert not trust.pam_verify(node, runtime, w.token.encode())
+
 
 def test_pair_uri_carries_the_host_key_and_token() -> None:
     uri = trust.pair_uri("id-1", "wd-forge", 22, "ssh-ed25519 AAAAKEY host", "t" * 32)
