@@ -330,27 +330,84 @@ class FakeRun:
         return subprocess.CompletedProcess(argv, 0, text, "")
 
 
-def test_first_boot_installs_once_and_agents_report_versions(
+AGENTS = {
+    "npm": ["@openai/codex"],
+    "installer": [
+        "claude=https://claude.ai/install.sh",
+        "agy=https://antigravity.google/cli/install.sh",
+    ],
+}
+
+
+def test_first_boot_installs_each_agent_its_vendors_way_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """PROF-08: Codex from npm into the user prefix, Claude Code and agy from their official
+    installers, as the development user; nothing is reinstalled once present."""
     from wraithdock.node import updates
 
     monkeypatch.setattr(updates, "log", lambda message, run=None: None)
     manifest = tmp_path / "first-boot.json"
-    manifest.write_text('{"npm": ["@openai/codex"]}')
+    manifest.write_text(json.dumps(AGENTS))
+    bin_ = tmp_path / ".local/bin"
+    run = FakeRun({f"{bin_}/{t} --version": [""] for t in ("codex", "claude", "agy")})
+    assert updates.first_boot(tmp_path, manifest, run) == 0
+    installs = [c for c in run.calls if "--version" not in c]
+    assert installs[0][:3] == ["npm", "install", "-g"] and installs[0][-1] == "@openai/codex"
+    assert installs[1][:2] == ["bash", "-c"] and installs[1][-1] == "https://claude.ai/install.sh"
+    assert installs[2][-1] == "https://antigravity.google/cli/install.sh"
+    assert "curl -fsSL" in installs[1][2] and "$1" in installs[1][2]  # the URL is never spliced
+    calls = len(run.calls)
+    assert updates.first_boot(tmp_path, manifest, run) == 0 and len(run.calls) == calls
+
+
+def test_agents_update_with_each_vendors_command_and_report_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PROF-09: before/after per tool; AC-3: a vendor error is reported verbatim."""
+    from wraithdock.node import updates
+
+    logged: list[str] = []
+    monkeypatch.setattr(updates, "log", lambda message, run=None: logged.append(message))
+    manifest = tmp_path / "first-boot.json"
+    manifest.write_text(json.dumps(AGENTS))
+    bin_ = tmp_path / ".local/bin"
     run = FakeRun(
         {
-            "npm ls": [
-                '{"dependencies": {"@openai/codex": {"version": "1.0"}}}',
-                '{"dependencies": {"@openai/codex": {"version": "1.2"}}}',
-            ]
+            f"{bin_}/codex --version": ["codex-cli 1.0", "codex-cli 1.2"],
+            f"{bin_}/claude --version": ["2.1.89 (Claude Code)", "2.1.90 (Claude Code)"],
+            f"{bin_}/agy --version": ["agy 0.9"],
         }
     )
-    assert updates.first_boot(tmp_path, manifest, run) == 0
-    assert run.calls[0][:3] == ["npm", "install", "-g"] and "@openai/codex" in run.calls[0]
-    assert updates.first_boot(tmp_path, manifest, run) == 0 and len(run.calls) == 1  # once only
-    assert updates.agents(tmp_path, manifest, run) == [("@openai/codex", "1.0", "1.2")]
-    assert "@openai/codex@latest" in run.calls[2]
+    rows = updates.agents(tmp_path, manifest, run)
+    assert rows == [
+        ("codex", "codex-cli 1.0", "codex-cli 1.2"),
+        ("claude", "2.1.89 (Claude Code)", "2.1.90 (Claude Code)"),
+        ("agy", "agy 0.9", "agy 0.9"),
+    ]
+    updated = [c for c in run.calls if "--version" not in c]
+    assert updated[0][-1] == "@openai/codex@latest"
+    assert updated[1] == [f"{bin_}/claude", "update"] and updated[2] == [f"{bin_}/agy", "update"]
+
+
+def test_a_vendor_error_is_passed_on_verbatim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wraithdock.node import updates
+
+    logged: list[str] = []
+    monkeypatch.setattr(updates, "log", lambda message, run=None: logged.append(message))
+    manifest = tmp_path / "first-boot.json"
+    manifest.write_text(
+        json.dumps({"installer": ["agy=https://antigravity.google/cli/install.sh"]})
+    )
+
+    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        failed = argv[-1] == "update"
+        return subprocess.CompletedProcess(argv, int(failed), "agy 0.9", "E: quota exceeded")
+
+    updates.agents(tmp_path, manifest, run)
+    assert any("E: quota exceeded" in line for line in logged)
 
 
 def test_system_update_warns_about_kernel_xpra_and_systemd() -> None:

@@ -15,6 +15,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 FIRST_BOOT = Path("/usr/share/wraithdock/first-boot.json")
@@ -34,46 +35,85 @@ def log(message: str, run: Run = _run) -> None:
     )
 
 
-# -- agents (npm into the user's own prefix: no root, no system package conflicts) ---------------
+# -- agents: each vendor's own install and update path, as the development user (PROF-08, 09) ----
+
+# The official installers fetch and run a script; its URL comes from the stick's own manifest and
+# reaches bash as "$1", never spliced into the command text.
+INSTALL = 'set -o pipefail; curl -fsSL --proto "=https" "$1" | bash'
 
 
-def npm_versions(home: Path, run: Run = _run) -> dict[str, str]:
-    out = run(["npm", "ls", "-g", "--prefix", str(home / ".local"), "--json", "--depth=0"]).stdout
-    deps = json.loads(out or "{}").get("dependencies", {})
-    return {name: str(info.get("version", "?")) for name, info in deps.items()}
+@dataclass(frozen=True)
+class Tool:
+    name: str  # the command in ~/.local/bin
+    install: list[str]
+    update: list[str]
 
 
-def install_npm(packages: list[str], home: Path, run: Run = _run) -> str:
-    done = run(["npm", "install", "-g", "--prefix", str(home / ".local"), *packages])
-    return "" if done.returncode == 0 else (done.stderr or done.stdout).strip()
+def tools(wanted: dict[str, list[str]], home: Path) -> list[Tool]:
+    """npm packages into the user's own prefix (Codex); `name=url` official installers
+    (Claude Code, agy), which update themselves with `<name> update`."""
+    prefix, out = str(home / ".local"), []
+    for package in wanted.get("npm", []):
+        npm = ["npm", "install", "-g", "--prefix", prefix]
+        name = package.rsplit("/", 1)[-1]
+        out.append(Tool(name, [*npm, package], [*npm, f"{package}@latest"]))
+    for item in wanted.get("installer", []):
+        name, _, url = item.partition("=")
+        command = str(home / ".local/bin" / name)
+        out.append(
+            Tool(name, ["bash", "-c", INSTALL, "wraithdock-installer", url], [command, "update"])
+        )
+    return out
+
+
+def version(tool: Tool, home: Path, run: Run = _run) -> str:
+    """The tool's own `--version` line, or "-" when it is not there (yet)."""
+    try:
+        done = run([str(home / ".local/bin" / tool.name), "--version"])
+    except OSError:
+        return "-"
+    lines = (done.stdout or "").strip().splitlines()
+    return lines[0].strip() if done.returncode == 0 and lines else "-"
+
+
+def _wanted(manifest: Path) -> dict[str, list[str]]:
+    data = json.loads(manifest.read_text()) if manifest.exists() else {}
+    return {k: [str(x) for x in v] for k, v in data.items() if isinstance(v, list)}
 
 
 def first_boot(home: Path, manifest: Path = FIRST_BOOT, run: Run = _run) -> int:
     """Once per user: the marker is written only when every install succeeded, so a failed
-    first boot (no network yet) simply tries again next boot."""
+    first boot (no network yet) simply tries again next boot; a tool already there is kept."""
     marker = home / ".local/state/wraithdock/first-boot.done"
     if marker.exists() or not manifest.exists():
         return 0
-    wanted = json.loads(manifest.read_text())
-    if error := install_npm([*wanted.get("npm", [])], home, run) if wanted.get("npm") else "":
-        log(f"first boot: npm install failed: {error}", run)
+    failed = []
+    for tool in tools(_wanted(manifest), home):
+        if version(tool, home, run) != "-":
+            continue
+        done = run(tool.install)
+        if done.returncode:
+            failed.append(tool.name)
+            log(f"first boot: {tool.name}: {(done.stderr or done.stdout).strip()}", run)
+    if failed:
         return 1
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text("ok\n")
-    log(f"first boot: installed {', '.join(wanted.get('npm', [])) or 'nothing'}", run)
+    log("first boot: agents installed", run)
     return 0
 
 
 def agents(home: Path, manifest: Path = FIRST_BOOT, run: Run = _run) -> list[tuple[str, str, str]]:
     """(tool, before, after) per tool; a vendor error is reported verbatim (AC-3)."""
-    wanted = json.loads(manifest.read_text()).get("npm", []) if manifest.exists() else []
-    before = npm_versions(home, run)
-    if wanted and (error := install_npm([f"{p}@latest" for p in wanted], home, run)):
-        log(f"agents: {error}", run)
-    after = npm_versions(home, run)
-    rows = [(p, before.get(p, "-"), after.get(p, "-")) for p in wanted]
-    for tool, old, new in rows:
-        log(f"agents: {tool} {old} -> {new}", run)
+    rows = []
+    for tool in tools(_wanted(manifest), home):
+        before = version(tool, home, run)
+        done = run(tool.update if before != "-" else tool.install)
+        if done.returncode:
+            log(f"agents: {tool.name}: {(done.stderr or done.stdout).strip()}", run)
+        after = version(tool, home, run)
+        rows.append((tool.name, before, after))
+        log(f"agents: {tool.name} {before} -> {after}", run)
     return rows
 
 

@@ -1,7 +1,7 @@
 schema = 1
 name = "AI agents"
-description = "Agent CLIs installed at first boot as the development user (npm)."
-packages = ["nodejs-lts-jod", "npm"]
+description = "Codex, Claude Code and Antigravity CLI (agy), installed at first boot as the development user; no credentials."
+packages = ["nodejs-lts-jod", "npm", "curl"]
 optional = []
 aur = []
 aur_optional = []
@@ -10,4 +10,8 @@ services_disabled = []
 requires = []
 
 [first_boot]
-npm = ["@anthropic-ai/claude-code", "@openai/codex", "@google/gemini-cli"]
+npm = ["@openai/codex"]  # into the user's own prefix (~/.local)
+installer = [  # the vendors' official installers, into ~/.local/bin (PROF-08)
+  "claude=https://claude.ai/install.sh",
+  "agy=https://antigravity.google/cli/install.sh",
+]
