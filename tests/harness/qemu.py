@@ -36,7 +36,13 @@ class Builder:
                str(REPO))  # fmt: skip
         kvm = ["--device", "/dev/kvm"] if Path("/dev/kvm").exists() else []
         docker("run", "-d", "--privileged", "--name", self.name, "-v", "/dev:/dev",
-               "-v", f"{self.work}:/work", *kvm, IMAGE, "sleep", "infinity")  # fmt: skip
+               "--tmpfs", "/run", "-v", f"{self.work}:/work", *kvm, IMAGE)  # fmt: skip
+        try:  # systemd is PID 1 (Builder.Containerfile); the tools need it running
+            docker("exec", self.name, "timeout", "120", "systemctl", "is-system-running", "--wait",
+                   check=False)  # fmt: skip
+        except BaseException:
+            self.__exit__()
+            raise
         return self
 
     def __exit__(self, *_: object) -> None:

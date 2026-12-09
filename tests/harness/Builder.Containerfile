@@ -2,6 +2,9 @@
 # tools plus QEMU with OVMF. Same dated archive as the lab, so tests are reproducible. The archive
 # is slow at times: pacman (and pacstrap, whose configuration derives from this one) waits it out
 # instead of giving up after ten seconds below one byte per second.
+#
+# systemd runs as PID 1, as on the Arch hosts the stick tool runs on: devtools' arch-nspawn (behind
+# mkarchroot and makechrootpkg, PROF-16) asks systemd for a scope unit and fails without one.
 FROM archlinux:base
 ARG ARCHIVE_DATE=2026/12/01
 RUN echo "Server=https://archive.archlinux.org/repos/${ARCHIVE_DATE}/\$repo/os/\$arch" \
@@ -12,3 +15,6 @@ RUN echo "Server=https://archive.archlinux.org/repos/${ARCHIVE_DATE}/\$repo/os/\
  && pacman -Scc --noconfirm
 COPY . /src
 RUN pip install --break-system-packages --no-deps /src
+ENV container=docker
+STOPSIGNAL SIGRTMIN+3
+CMD ["/usr/lib/systemd/systemd"]
