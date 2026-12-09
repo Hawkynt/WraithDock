@@ -1,9 +1,12 @@
 # Builds and boots sticks for the end_to_end tier (PRD-10 TEST-04): the stick builder's upstream
-# tools plus QEMU with OVMF. Same dated archive as the lab, so tests are reproducible.
+# tools plus QEMU with OVMF. Same dated archive as the lab, so tests are reproducible. The archive
+# is slow at times: pacman (and pacstrap, whose configuration derives from this one) waits it out
+# instead of giving up after ten seconds below one byte per second.
 FROM archlinux:base
 ARG ARCHIVE_DATE=2026/12/01
 RUN echo "Server=https://archive.archlinux.org/repos/${ARCHIVE_DATE}/\$repo/os/\$arch" \
       > /etc/pacman.d/mirrorlist \
+ && sed -i '/^\[options\]/a DisableDownloadTimeout' /etc/pacman.conf \
  && pacman -Syyuu --noconfirm --needed arch-install-scripts psmisc gnupg dosfstools btrfs-progs cryptsetup \
       e2fsprogs util-linux openssh python python-pip git qemu-base edk2-ovmf \
  && pacman -Scc --noconfirm

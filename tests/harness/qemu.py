@@ -119,13 +119,14 @@ class Machine:
         self.expect("Password:")
         self.send(PASSWORD + "\n")
         self.expect(r"\$ $", 60)
+        self.run(f"printf '%s\\n' '{PASSWORD}' | sudo -S -p '' true 2>/dev/null")  # the lecture
 
     def run(self, command: str, timeout: float = 120) -> str:
         marker = secrets.token_hex(4)
         self.send(f"echo B{marker}; {command}; echo E{marker}\n")
         # Not anchored at a line start: systemd's shell integration prefixes OSC 3008 escapes.
         # The echoed command cannot match, there B<marker> is followed by ';', not a newline.
-        m = self.expect(rf"B{marker}\r?\n(.*?)\r?\n[^\n]*?E{marker}", timeout)
+        m = self.expect(rf"(?s)B{marker}\r?\n(.*?)\r?\n[^\n]*?E{marker}", timeout)
         return OSC.sub("", m[1]).replace("\r", "")
 
     def sudo(self, command: str) -> str:
