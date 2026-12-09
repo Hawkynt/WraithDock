@@ -65,3 +65,12 @@ def test_an_evicted_window_says_why_it_has_no_picture() -> None:
     lines = xpra_6.overlay_lines(state, time.time(), evicted=True)
     assert any("memory" in line for line in lines)
     assert not any("memory" in line for line in xpra_6.overlay_lines(state, time.time()))
+
+
+def test_the_demo_knows_its_scenarios_only() -> None:
+    import pytest
+
+    from wraithdock.relay import demo
+
+    with pytest.raises(ValueError, match="unknown scenario"):
+        demo.render("nonsense")

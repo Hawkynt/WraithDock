@@ -45,12 +45,16 @@ jobs:
       - uses: actions/checkout@v4
       - run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth
-          python3-gi gir1.2-gtk-3.0 adwaita-icon-theme fonts-cantarell fonts-dejavu-core qrencode
+          python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-3.0 adwaita-icon-theme fonts-cantarell fonts-dejavu-core qrencode
       - name: render every scenario
         run: |
           for scenario in manager binding console catalog sessions settings; do
             PYTHONPATH=src xvfb-run -a -s "-screen 0 1280x800x24" \
               python3 -m wraithdock.client.ui --screenshot-demo="$scenario:docs/screenshots/$scenario.png"
+          done
+          for scenario in disconnected reconciled; do
+            PYTHONPATH=src xvfb-run -a -s "-screen 0 1280x800x24" \
+              python3 -m wraithdock.relay.demo --screenshot-demo="$scenario:docs/screenshots/relay-$scenario.png"
           done
           for page in target security locale workloads tuning summary; do
             PYTHONPATH=src xvfb-run -a -s "-screen 0 1280x800x24" \

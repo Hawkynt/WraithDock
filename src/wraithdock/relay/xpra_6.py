@@ -425,18 +425,8 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
             draw_alert(backing, context)
             return
         w, h = backing.size
-        context.save()
-        context.set_operator(cairo.OPERATOR_HSL_SATURATION)  # grey source: zero saturation
-        context.set_source_rgb(0.5, 0.5, 0.5)
-        context.rectangle(0, 0, w, h)
-        context.fill()
-        context.set_operator(cairo.OPERATOR_OVER)
-        context.set_source_rgba(0, 0, 0, 0.35)
-        context.rectangle(0, 0, w, h)
-        context.fill()
         evicted = getattr(backing, "_relay_evicted", False)
-        paint_text(context, w, overlay_lines(state, time.time(), gone, evicted))
-        context.restore()
+        paint_frozen(context, w, h, overlay_lines(state, time.time(), gone, evicted))
 
     backing_cls.cairo_draw_alert = cairo_draw_alert
 
@@ -483,6 +473,25 @@ def paint_picture(context: Any, png: Any, width: int, height: int) -> None:  # p
     context.restore()
 
 
+def paint_frozen(
+    context: Any, width: int, height: int, lines: list[str]
+) -> None:  # pragma: no cover
+    """RLY-02: the last picture, desaturated and dimmed, with the overlay text over it."""
+    import cairo
+
+    context.save()
+    context.set_operator(cairo.OPERATOR_HSL_SATURATION)  # grey source: zero saturation
+    context.set_source_rgb(0.5, 0.5, 0.5)
+    context.rectangle(0, 0, width, height)
+    context.fill()
+    context.set_operator(cairo.OPERATOR_OVER)
+    context.set_source_rgba(0, 0, 0, 0.35)
+    context.rectangle(0, 0, width, height)
+    context.fill()
+    paint_text(context, width, lines)
+    context.restore()
+
+
 def paint_text(context: Any, width: int, lines: list[str]) -> None:  # pragma: no cover - cairo
     """Shadowed white lines, shrunk to fit narrow windows, never clipped (RLY-02)."""
     import cairo
@@ -495,12 +504,13 @@ def paint_text(context: Any, width: int, lines: list[str]) -> None:  # pragma: n
         size = max(7.0, size * (width - 24) / widest)
         context.set_font_size(size)
     step = size * 1.4
+    widest = max(context.text_extents(line).x_advance for line in lines)
+    context.set_source_rgba(0.08, 0.08, 0.08, 0.78)  # a panel: legible over any picture
+    context.rectangle(6, 6, min(width - 12, widest + 12), step * len(lines) + size * 0.7)
+    context.fill()
     for n, line in enumerate(lines):
-        context.set_source_rgba(0, 0, 0, 0.6)
-        context.move_to(13, 9 + step * (n + 1))
-        context.show_text(line)
-        context.set_source_rgb(1, 1, 1)
-        context.move_to(12, 8 + step * (n + 1))
+        context.set_source_rgb(1, 1, 1) if n else context.set_source_rgb(1, 0.85, 0.4)
+        context.move_to(12, 8 + step * (n + 1) - size * 0.25)
         context.show_text(line)
 
 

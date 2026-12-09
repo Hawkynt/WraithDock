@@ -147,6 +147,19 @@ host-key fingerprint, the one-time code and the same as a QR code (synthetic val
 
 ![The node console while pairing: host-key fingerprint, one-time code and QR code](docs/screenshots/console.png)
 
+Remote windows outlive their connection. While a node is unreachable its windows stay where they
+are, greyed, with the last picture, why, and when the next attempt comes; input is paused, never
+queued (`python -m wraithdock.relay.demo --screenshot-demo=<scenario>:<file.png>`, the relay's own
+painting over a stand-in window):
+
+![A remote editor window frozen during an outage: greyed last picture, node name, last live time, the reason, the reconnect countdown and that input is paused](docs/screenshots/relay-disconnected.png)
+
+After the reconnect the same windows are live again; a window whose display restarted meanwhile
+is marked Ended instead of being mapped onto a new one, and after a reboot of this computer the
+windows of a node that is still unreachable wait as placeholders:
+
+![Three windows after a reconnect: one live again, one marked Ended because the display restarted, one grey placeholder after a client reboot](docs/screenshots/relay-reconciled.png)
+
 The stick wizard (`wraithdock-stick`), from drive selection to the summary that wants the
 drive's serial typed before it erases anything:
 
