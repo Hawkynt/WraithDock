@@ -170,6 +170,7 @@ Exec = /usr/bin/sh /usr/local/lib/wraithdock/keep-previous-kernel.sh
 """
 
 KEEP_PREVIOUS_KERNEL = """for k in /boot/vmlinuz-linux*; do
+  [ -e "$k" ] || continue
   case $k in *-previous) continue ;; esac
   cp -f "$k" "$k-previous"
   i=/boot/initramfs-${k#/boot/vmlinuz-}
@@ -228,7 +229,9 @@ def system_files(config: StickConfig, ids: Ids, target: Target) -> dict[str, str
             f'ATTR{{queue/scheduler}}="{config.tuning.io_scheduler}"\n'
         ),
         "etc/sudoers.d/10-wheel": "%wheel ALL=(ALL:ALL) ALL\n",
-        "etc/pacman.d/hooks/90-wraithdock-previous-kernel.hook": PREVIOUS_KERNEL_HOOK,
+        # 10-: before mkinitcpio's 60-mkinitcpio-remove, which deletes the running kernel's
+        # image in the same pre-transaction phase
+        "etc/pacman.d/hooks/10-wraithdock-previous-kernel.hook": PREVIOUS_KERNEL_HOOK,
         "usr/local/lib/wraithdock/keep-previous-kernel.sh": KEEP_PREVIOUS_KERNEL,
     }
 

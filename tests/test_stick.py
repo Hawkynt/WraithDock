@@ -844,3 +844,14 @@ def test_the_package_check_can_ask_the_sticks_own_repositories(tmp_path: Path) -
     assert (tmp_path / "pacman.conf").read_text() == "[options]\n[multilib]\n"
     view = ["pacman", "--config", str(tmp_path / "pacman.conf"), "--dbpath", str(tmp_path / "db")]
     assert calls[0] == [*view, "-Sy"] and calls[1][:5] == view
+
+
+def test_the_previous_kernel_hook_runs_before_mkinitcpio_removes_the_image() -> None:
+    """IMG-04: pacman runs hooks of one phase in file-name order, and mkinitcpio's
+    60-mkinitcpio-remove deletes /boot/vmlinuz-linux before the upgrade."""
+    from wraithdock.stick import build
+
+    files = build.system_files(DEV, build.Ids(), build.Target("/dev/null", 2**34, image=True))
+    hook = next(n for n in files if n.startswith("etc/pacman.d/hooks/"))
+    assert Path(hook).name < "60-mkinitcpio-remove.hook"
+    assert "PreTransaction" in files[hook]
