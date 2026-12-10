@@ -1,7 +1,7 @@
 schema = 1
 name = "AI agents"
-description = "Codex, Claude Code and Antigravity CLI (agy), installed at first boot as the development user; no credentials."
-packages = ["nodejs-lts-jod", "npm", "curl"]
+description = "Codex, Claude Code, GitHub Copilot CLI, Antigravity CLI (agy) and opencode; the CLIs install at first boot as the development user; no credentials."
+packages = ["nodejs-lts-jod", "npm", "curl", "opencode"]
 optional = []
 aur = []
 aur_optional = []
@@ -10,11 +10,11 @@ services_disabled = []
 requires = []
 
 [first_boot]
-npm = ["@openai/codex"]  # into the user's own prefix (~/.local)
+npm = ["@openai/codex", "@github/copilot"]  # into the user's own prefix (~/.local)
 installer = [  # the vendors' official installers, into ~/.local/bin (PROF-08)
   "claude=https://claude.ai/install.sh",
   "agy=https://antigravity.google/cli/install.sh",
 ]
 
 [licences]  # PROF-21: the whole workload
-"*" = "Claude Code (Anthropic) and Antigravity CLI (Google) are proprietary; Codex CLI (OpenAI) is Apache-2.0. Each runs under its vendor's terms of service, which apply when you sign in. The stick ships no credentials."
+"*" = "Claude Code (Anthropic), GitHub Copilot CLI (GitHub) and Antigravity CLI (Google) are proprietary; Codex CLI (OpenAI) is Apache-2.0 and opencode is MIT. Each runs under its vendor's terms of service, which apply when you sign in. The stick ships no credentials."
