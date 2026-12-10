@@ -31,10 +31,13 @@ class State:
 
     def ensure_identity(self, hostname: str) -> dict[str, object]:
         """Idempotent: an existing identity is never replaced (NODE-02)."""
-        self.base.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.base.chmod(0o700)
-        for sub in ("ca", "bindings", "principals"):
-            self.path(sub).mkdir(exist_ok=True, mode=0o700)
+        # sshd opens AuthorizedPrincipalsFile and AuthorizedKeysFile with the logging-in user's
+        # uid, so the base and principals/ are searchable (not listable) by everybody
+        self.base.mkdir(parents=True, exist_ok=True, mode=0o711)
+        self.base.chmod(0o711)
+        for sub, mode in (("ca", 0o700), ("bindings", 0o700), ("principals", 0o711)):
+            self.path(sub).mkdir(exist_ok=True, mode=mode)
+            self.path(sub).chmod(mode)
         if not self.path("node.json").exists():
             created = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             node = {"schema": 1, "id": str(uuid.uuid4()), "hostname": hostname, "created": created}

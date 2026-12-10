@@ -78,7 +78,9 @@ def test_identity_is_created_once_and_root_only(node: state.State) -> None:
     first = node.node()
     node.ensure_identity("other")
     assert node.node() == first
-    assert oct(node.base.stat().st_mode & 0o777) == "0o700"
+    assert oct(node.base.stat().st_mode & 0o777) == "0o711"  # sshd reads as the user
+    assert oct(node.path("principals").stat().st_mode & 0o777) == "0o711"
+    assert oct(node.path("ca").stat().st_mode & 0o777) == "0o700"
     assert (node.path("ca", "user_ca")).stat().st_mode & 0o077 == 0
     assert node.path("krl").exists()
 
