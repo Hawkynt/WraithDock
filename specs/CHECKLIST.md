@@ -114,7 +114,7 @@ Each step has a GitHub issue (linked after its number) and is one or a few PRs t
 - [x] **5.8** [#70](https://github.com/Hawkynt/WraithDock/issues/70) Persist attachments and geometry; restore after client reboot; placeholders while unreachable. [RLY-08, AC-4]
 - [x] **5.9** [#71](https://github.com/Hawkynt/WraithDock/issues/71) Frame memory caps and eviction; opt-in protected preview cache. [RLY-09, 10, AC-5]
 - [x] **5.10** [#72](https://github.com/Hawkynt/WraithDock/issues/72) Disconnected-window and reconciliation screenshot demos. [DESK-18]
-- [ ] **5.11** [#73](https://github.com/Hawkynt/WraithDock/issues/73) Upstream: open an Xpra issue/PR for generic parts; document the remaining patches with their GPL source obligations. [X-07, REL-12]
+- [x] **5.11** [#73](https://github.com/Hawkynt/WraithDock/issues/73) Upstream: open an Xpra issue/PR for generic parts; document the remaining patches with their GPL source obligations. [X-07, REL-12]
 
 **Gate 5 (M4):** a real GUI window survives a lost link locally; remote changes made while offline reconcile; no input is replayed.
 
