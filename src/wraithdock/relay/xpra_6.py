@@ -388,7 +388,8 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
         return window
 
     def process_startup_complete(client: Any, packet: Any) -> None:
-        if state.started:  # the barrier: what was not re-announced is gone remotely (RLY-05)
+        again = state.started
+        if again:  # the barrier: what was not re-announced is gone remotely (RLY-05)
             for wid, window in list(client._id_to_window.items()):
                 if wid not in state.seen and not window.is_tray():
                     del client._id_to_window[wid]
@@ -397,6 +398,9 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
         drop_placeholders()  # the real windows came, where the server keeps them
         state.started, state.live, state.attempt, state.reason = True, True, 0, ""
         original["_process_startup_complete"](client, packet)
+        focused = getattr(client, "_focused", None)
+        if again and focused:  # Xpra sends focus on a change only, and to the new session the
+            client.send_focus(focused)  # kept window's is none: input would go where it raised
         if not state.ticking:
             state.ticking = True
             GLib.timeout_add(1000, tick, client)
