@@ -17,7 +17,7 @@ import struct
 import subprocess
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from importlib.resources import files
 from pathlib import Path
 
@@ -177,6 +177,21 @@ def init(root: Path, user: str, hostname: str) -> None:
     linger = root / "var/lib/systemd/linger"
     linger.mkdir(parents=True, exist_ok=True)
     (linger / user).touch()
+    start_now(root)
+
+
+LIVE_UNITS = ("wraithdock-sign.socket", "wraithdock-node.service")
+
+
+def start_now(root: Path, run: Callable[..., object] = subprocess.run) -> None:
+    """On the running system (root /) the enabled units start now: a stick's start at its first
+    boot, but init on a live node would otherwise leave the enrollment helper's socket absent
+    until a reboot, and every enrollment failing with it. sshd re-reads the config on reload."""
+    if root.resolve() != Path("/"):
+        return
+    run(["systemctl", "daemon-reload"], check=False, capture_output=True)
+    run(["systemctl", "start", *LIVE_UNITS], check=False, capture_output=True)
+    run(["systemctl", "try-reload-or-restart", "sshd.service"], check=False, capture_output=True)
 
 
 # -- commands ------------------------------------------------------------------------------------

@@ -591,3 +591,18 @@ def mock_key(path: str) -> Path:
             return "ssh-ed25519 AAAA host"
 
     return Key()  # type: ignore[return-value]
+
+
+def test_init_on_the_running_system_starts_what_it_enabled(tmp_path: Path) -> None:
+    """The enrollment helper's socket must exist right after init on a live node (TRUST-03);
+    for a stick being built the units start at its first boot instead."""
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_: object) -> None:
+        calls.append(argv)
+
+    cli.start_now(tmp_path, run)
+    assert calls == []
+    cli.start_now(Path("/"), run)
+    assert ["systemctl", "start", "wraithdock-sign.socket", "wraithdock-node.service"] in calls
+    assert calls[0] == ["systemctl", "daemon-reload"]
