@@ -895,3 +895,16 @@ def test_the_previous_kernel_keeps_its_modules_across_the_upgrade(tmp_path: Path
     upgrade("7.2-arch1-1", "7.3-arch1-1")
     assert sorted(p.name for p in modules.iterdir()) == ["7.2-arch1-1", "7.3-arch1-1"]
     assert (tmp_path / "boot/vmlinuz-linux-previous").read_text() == "7.2-arch1-1"
+
+
+def test_a_cut_off_download_is_tried_again(tmp_path: Path) -> None:
+    """An Arch mirror resetting its streams fails one pacstrap transaction, not the stick."""
+    from wraithdock.stick import build
+
+    counter = tmp_path / "tries"
+    flaky = f'n=$(cat {counter} 2>/dev/null || echo 0); echo $((n+1)) > {counter}; [ "$n" -ge 1 ]'
+    done = subprocess.run(["sh", "-c", build.RETRY, "pacstrap", "sh", "-c", flaky],
+                          capture_output=True, text=True, env={"PATH": os.environ["PATH"]}
+                          | {"RETRY_PAUSE": "0"})  # fmt: skip
+    assert done.returncode == 0 and counter.read_text().strip() == "2", done.stderr
+    assert "pacstrap failed, trying again (1 of 2)" in done.stderr

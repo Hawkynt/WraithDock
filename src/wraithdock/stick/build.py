@@ -298,6 +298,14 @@ def created() -> str:
 MIRRORLIST = "Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch\n"
 
 
+# A download the mirror cut off fails the whole transaction and installs nothing; what did arrive
+# stays in the target's cache, so another try fetches only the rest. The arguments stay argv.
+RETRY = (
+    'for i in 1 2 3; do "$@" && exit 0; [ "$i" = 3 ] && break; '
+    'echo "$0 failed, trying again ($i of 2)" >&2; sleep "${RETRY_PAUSE:-15}"; done; exit 1'
+)
+
+
 def pacman_conf(archive_date: str, repositories: tuple[str, ...] = ()) -> str:
     """With an archive date, every repository reads from that snapshot (IMG-17). The builder's
     NoExtract/NoUpgrade lines (container images trim docs and locales) never reach the stick.
@@ -449,7 +457,18 @@ def plan(
         ),
         Step(
             "install the system (pacstrap)",
-            ("pacstrap", "-K", "-C", f"{MNT}/../wd-pacman.conf", MNT, *dict.fromkeys(packages)),
+            (
+                "sh",
+                "-c",
+                RETRY,
+                "pacstrap",
+                "pacstrap",
+                "-K",
+                "-C",
+                f"{MNT}/../wd-pacman.conf",
+                MNT,
+                *dict.fromkeys(packages),
+            ),  # fmt: skip
         ),
         Step(
             "pacman for the stick's own updates",
