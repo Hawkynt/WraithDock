@@ -80,6 +80,30 @@ def test_catalog_loads_every_workload() -> None:
     assert "nginx" in catalog["web"].services_disabled
 
 
+def test_the_stick_updates_itself_every_night_only_when_asked() -> None:
+    """PROF-28: off by default; when chosen, a timer runs the full system update unattended
+    (snapshot first, never a reboot) and the agents' own updates as the development user."""
+    target = build.Target("x.img", 2**35, image=True)
+
+    def files(config: model.StickConfig) -> dict[str, str]:
+        steps = build.plan(config, workloads.resolve(config, workloads.catalog()), target,
+                           build.Ids())  # fmt: skip
+        enabled = [a for s in steps if "enable" in s.argv for a in s.argv]
+        return {**{s.file: s.content for s in steps if s.file}, "enabled": " ".join(enabled)}
+
+    assert not model.StickConfig("x", (model.User("dev"),)).nightly_updates
+    plain = files(DEV)
+    assert "etc/systemd/system/wraithdock-nightly-update.timer" not in plain
+    nightly = files(replace(DEV, nightly_updates=True))
+    timer = nightly["etc/systemd/system/wraithdock-nightly-update.timer"]
+    assert "OnCalendar=*-*-* 03:30" in timer and "Persistent=true" in timer
+    service = nightly["etc/systemd/system/wraithdock-nightly-update.service"]
+    assert "ExecStart=/usr/bin/wraithdock-node update --system --unattended" in service
+    assert f"runuser -u {DEV.developer.name} -- /usr/bin/wraithdock-node update --agents" in service
+    assert "wraithdock-nightly-update.timer" in nightly["enabled"]
+    assert model.loads(model.dumps(replace(DEV, nightly_updates=True))).nightly_updates
+
+
 def test_each_workload_brings_a_skill_and_its_mcp_servers_for_the_agents() -> None:
     """PROF-27: a skill per selected workload naming what it installed, and the MCP servers
     of the selected workloads, written where the node's first boot finds them."""

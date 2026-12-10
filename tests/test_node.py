@@ -422,6 +422,36 @@ def test_first_boot_gives_every_agent_the_workloads_mcp_servers_and_skills(
     assert len(json.loads((home / ".copilot/mcp-config.json").read_text())["mcpServers"]) == 1
 
 
+def test_an_unattended_system_update_needs_no_answer_and_never_reboots(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PROF-28: the nightly run was approved at creation, so the kernel warning is logged, not
+    asked; pacman runs without prompts; a reboot is never started."""
+    from wraithdock.node import updates
+
+    logged: list[str] = []
+    monkeypatch.setattr(updates, "log", lambda message, run=None: logged.append(message))
+    monkeypatch.setattr(updates, "pre_update_snapshot", lambda run: "/.snapshots/@-pre-update-1")
+    ran: list[list[str]] = []
+
+    def fake(argv: list[str], check: bool = False) -> subprocess.CompletedProcess[str]:
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    run = FakeRun({"pacman -Qu": ["linux 7.3.8-1 -> 7.3.9-1\n"]})
+    asked: list[str] = []
+
+    def confirm(message: str) -> bool:
+        asked.append(message)
+        return False
+
+    assert updates.system(confirm, run, unattended=True) == 0
+    assert not asked and any("linux" in m for m in logged)
+    assert ["pacman", "-Su", "--noconfirm"] in ran
+    assert not [a for a in ran if "reboot" in a or "systemctl" in a]
+
+
 def test_agents_update_with_each_vendors_command_and_report_versions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

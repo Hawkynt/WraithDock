@@ -233,6 +233,7 @@ def parser() -> argparse.ArgumentParser:
     what.add_argument("--agents", dest="what", action="store_const", const="agents")
     what.add_argument("--system", dest="what", action="store_const", const="system")
     what.add_argument("--all", dest="what", action="store_const", const="all")
+    up.add_argument("--unattended", action="store_true", help=argparse.SUPPRESS)  # PROF-28 timer
     sub.add_parser("first-boot", help=argparse.SUPPRESS)
     ident = sub.add_parser("identity", help="after a 'moved or cloned' warning (IMG-21)")
     ident.add_argument("action", choices=["confirm-move", "reinitialize"])
@@ -244,7 +245,7 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
-def update(what: str) -> int:
+def update(what: str, unattended: bool = False) -> int:
     """`wraithdock update <node>` runs this in an interactive `sudo` (PROF-10): the system half
     as root, the agents half as the user who ran sudo."""
     code = 0
@@ -264,7 +265,7 @@ def update(what: str) -> int:
                 file=sys.stderr,
             )
             return 4
-        code = updates.system(updates.ask)
+        code = updates.system(updates.ask, unattended=unattended)
     return code
 
 
@@ -363,7 +364,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         case "sign-helper":
             return sign_helper(st)
         case "update":
-            return update(args.what or "all")
+            return update(args.what or "all", args.unattended)
         case "first-boot":
             return updates.first_boot(Path.home())
         case "identity":

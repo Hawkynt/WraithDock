@@ -92,6 +92,7 @@ class StickConfig:
     accepted_licences: tuple[str, ...] = ()  # PROF-21: what the user accepted, never preset
     desktop_session: str = ""  # PROF-17: the default local session; "" = remote windows only
     display_manager: str = "sddm"
+    nightly_updates: bool = False  # PROF-28: the stick updates itself every night when chosen
     schema: int = SCHEMA
 
     @property

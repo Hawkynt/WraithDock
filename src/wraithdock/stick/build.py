@@ -615,6 +615,12 @@ def plan(
             )
         )
     services = list(selection.services) + (["scx.service"] if t.scheduler != "eevdf" else [])
+    if config.nightly_updates:  # PROF-28
+        steps += [
+            Step(f"write /{name}", file=name, content=content, mode=0o644)
+            for name, content in nightly_units(config.developer.name).items()
+        ]
+        services.append("wraithdock-nightly-update.timer")
     if services:
         steps.append(Step("enable services", (*chroot, "systemctl", "enable", *services)))
     if selection.services_disabled:
@@ -838,6 +844,28 @@ def missing_tools(
         for c in sorted(commands)
         if which(c) is None
     ]
+
+
+def nightly_units(user: str) -> dict[str, str]:
+    """PROF-28: the opt-in nightly self-update. A snapshot and a full `pacman -Syu` as root,
+    then the agents' own updates as the development user; it never reboots, and a missed night
+    runs at the next boot."""
+    node = "/usr/bin/wraithdock-node"
+    return {
+        "etc/systemd/system/wraithdock-nightly-update.service": (
+            "[Unit]\nDescription=WraithDock nightly self-update (PROF-28)\n"
+            "Wants=network-online.target\nAfter=network-online.target\n\n"
+            "[Service]\nType=oneshot\n"
+            f"ExecStart={node} update --system --unattended\n"
+            f"ExecStart=-/usr/bin/runuser -u {user} -- {node} update --agents\n"
+            "Nice=10\nIOSchedulingClass=idle\n"
+        ),
+        "etc/systemd/system/wraithdock-nightly-update.timer": (
+            "[Unit]\nDescription=WraithDock nightly self-update (PROF-28)\n\n"
+            "[Timer]\nOnCalendar=*-*-* 03:30\nRandomizedDelaySec=30min\nPersistent=true\n\n"
+            "[Install]\nWantedBy=timers.target\n"
+        ),
+    }
 
 
 def missing_packages(
