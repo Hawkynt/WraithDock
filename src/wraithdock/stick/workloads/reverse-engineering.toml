@@ -1,0 +1,16 @@
+schema = 1
+name = "Reverse engineering"
+description = "Ghidra (with its headless analyzer), radare2 and rizin with Cutter, decompilers for Java (jadx, CFR, Procyon) and .NET (ILSpy), binwalk, debuggers and tracers, and Polypiler to lift MSIL, JVM, WebAssembly and x86/ARM/6502 code back to source."
+packages = ["ghidra", "radare2", "rizin", "cutter", "jadx", "cfr", "procyon-decompiler", "binwalk", "capstone", "gdb", "strace", "ltrace", "hexyl"]
+optional = ["iaito", "upx", "yara"]
+aur = ["ilspycmd-git"]
+aur_optional = ["avaloniailspy", "retdec", "imhex"]
+services = []
+services_disabled = []
+requires = []
+
+[[assets]]
+name = "polypiler"
+repo = "Hawkynt/Polypiler"
+pattern = "Polypiler-linux-x64.tar.gz"
+source = "https://github.com/Hawkynt/Polypiler.git"

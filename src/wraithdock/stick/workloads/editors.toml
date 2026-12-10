@@ -1,10 +1,13 @@
 schema = 1
 name = "Editors"
-description = "Terminal and remote GUI editors."
+description = "Terminal and GUI editors: Neovim, Vim, NotepadNext and Visual Studio Code."
 packages = ["neovim", "vim"]
-optional = ["emacs", "code", "helix"]
-aur = []
+optional = ["emacs", "helix"]
+aur = ["notepadnext", "visual-studio-code-bin"]
 aur_optional = []
 services = []
 services_disabled = []
 requires = []
+
+[licences]  # PROF-21
+visual-studio-code-bin = "Visual Studio Code is Microsoft's build of Code - OSS under Microsoft's proprietary product licence, with telemetry on by default and the Visual Studio Marketplace."

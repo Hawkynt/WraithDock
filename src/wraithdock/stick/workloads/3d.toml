@@ -1,0 +1,10 @@
+schema = 1
+name = "3D"
+description = "3D modelling, CAD and printing: Blender, FreeCAD, OpenSCAD and a slicer."
+packages = ["blender", "freecad", "openscad"]
+optional = ["prusa-slicer", "f3d"]
+aur = []
+aur_optional = ["meshlab"]
+services = []
+services_disabled = []
+requires = []

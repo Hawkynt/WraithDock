@@ -44,12 +44,12 @@ Each stick carries exactly the tools its role needs. The `wraithdock-stick` wiza
 | --- | --- |
 | PROF-01 | **MUST** define workloads as declarative manifests in `image/workloads/<id>.toml`: title, description, components (each with Arch packages, enabled units, vendor installers, size estimate and `required`/`recommended`/`optional`), and dependencies on other workloads. "Everything" selects all. |
 | PROF-02 | **MUST** resolve package names at build time and fail the build on any missing package (no silent drops). Record the resolved versions in the image manifest (IMG-16). |
-| PROF-03 | **MUST** have the Core workload include: firmware, NetworkManager or iwd, OpenSSH, Avahi + nss-mdns, tmux, Git, Git LFS, sudo, the wraithdock-node package. |
+| PROF-03 | **MUST** have the Core workload include: firmware, NetworkManager or iwd, OpenSSH, Avahi + nss-mdns, tmux, sudo, the wraithdock-node package. Version control is the Repositories workload (Git, Git LFS, Mercurial, Subversion, CVS), selected by default but removable. |
 | PROF-04 | **MUST** have the Remote GUI apps workload include Xpra (pinned per PRD-01), xorg-server-xvfb/dummy driver, xterm, DBus, fonts, GTK3/4 and Qt runtimes, Mesa. VirtualGL is optional. |
 | PROF-05 | **MUST** provide language workloads that together include: Python (+ pipx, venv), Perl (+ cpanminus), .NET SDK (C#, VB.NET, F#), GCC, Clang, CMake, Ninja, Make, GDB, rustup, JDK, Kotlin, Gradle, Maven, Node.js + npm, TypeScript. |
 | PROF-06 | **MUST** have the Office workload include LibreOffice, and the docs must state the VBA compatibility limits. |
 | PROF-07 | **MUST** have the Containers workload include Docker Engine, Compose and Buildx, with storage on `@docker`, and no TCP daemon socket. The docs explain that `docker` group membership is root-equivalent; rootless mode is offered as an option. |
-| PROF-08 | **MUST** have the AI agents workload install Codex (npm `@openai/codex` in a user prefix), Claude Code (official native installer) and Antigravity CLI `agy` (official installer) as the development user, at first boot if the license does not allow redistribution. No credentials are baked in. |
+| PROF-08 | **MUST** have the AI agents workload install Codex (npm `@openai/codex`) and GitHub Copilot CLI (npm `@github/copilot`) in a user prefix, Claude Code (official native installer) and Antigravity CLI `agy` (official installer) as the development user, at first boot if the license does not allow redistribution, and opencode from the Arch repositories. No credentials are baked in. |
 
 ## Requirements — updates
 
