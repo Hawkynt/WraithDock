@@ -222,6 +222,7 @@ class Lab:
         through the Relay adapter (PRD-07)."""
         client = ["python3", "-m", "wraithdock.relay.xpra_6"] if relay else ["xpra", "attach"]
         env = [f"--setenv={k}={v}" for k, v in {"DISPLAY": self.client_display,
+                                                  "GDK_BACKEND": "x11",  # as the client runs it
                                                   **self.client_env}.items()]  # fmt: skip
         target = f"ssh://dev@{self.node_host}.local/{DISPLAY}"
         units = [("wd-attach", [*env, f"--setenv=WRAITHDOCK_NODE={self.node_host}",

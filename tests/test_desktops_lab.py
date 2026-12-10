@@ -80,6 +80,10 @@ def stop(lab: Lab) -> None:
     for unit in ("wd-tray", "wd-attach", "wd-desktop"):
         lab.user(lab.client, "systemctl", "--user", "stop", unit, check=False)
         lab.user(lab.client, "systemctl", "--user", "reset-failed", unit, check=False)
+    # GNOME and KWin export their session into the user manager; the next desktop must not
+    # inherit a WAYLAND_DISPLAY or XAUTHORITY of a compositor that is gone
+    lab.user(lab.client, "systemctl", "--user", "unset-environment", "WAYLAND_DISPLAY", "DISPLAY",
+             "XAUTHORITY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", check=False)  # fmt: skip
     docker("exec", lab.client, "sh", "-c", "rm -f /tmp/.X11-unix/X* /tmp/.X*-lock", check=False)
     lab.client_display, lab.client_env = ":0", {}
 

@@ -271,7 +271,10 @@ def relay_argv(node: registry.Node, ssh_config: Path) -> tuple[list[str], dict[s
         sys.executable, "-m", MODULE, f"ssh://{node.alias}/{DISPLAY}",
         f"--ssh=ssh -F {ssh_config}", "--splash=no",
     ]  # fmt: skip
-    return argv, {"WRAITHDOCK_NODE": node.name, "WRAITHDOCK_NODE_ID": node.id}
+    # XWayland on a Wayland desktop (README support matrix): the relay's frozen windows, input
+    # blocking and placement are X11 work; GTK would otherwise follow WAYLAND_DISPLAY
+    env = {"WRAITHDOCK_NODE": node.name, "WRAITHDOCK_NODE_ID": node.id, "GDK_BACKEND": "x11"}
+    return argv, env
 
 
 def record_pid(node_id: str, pid: int) -> None:

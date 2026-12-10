@@ -99,7 +99,14 @@ def test_relay_argv_names_the_node_and_its_alias() -> None:
     assert argv[:3] == [sys.executable, "-m", "wraithdock.relay.xpra_6"]
     assert "ssh://wd-alpha/100" in argv
     assert "--ssh=ssh -F /c/ssh_config" in argv
-    assert env == {"WRAITHDOCK_NODE": "alpha", "WRAITHDOCK_NODE_ID": "n1"}
+    assert env["WRAITHDOCK_NODE"] == "alpha" and env["WRAITHDOCK_NODE_ID"] == "n1"
+
+
+def test_the_relay_runs_under_xwayland_on_a_wayland_desktop() -> None:
+    """README support matrix: Wayland desktops are served through XWayland. GNOME and KWin put
+    WAYLAND_DISPLAY in the session's environment, and GTK would pick it up."""
+    _, env = attachments.relay_argv(node(), Path("/c/ssh_config"))
+    assert env["GDK_BACKEND"] == "x11"
 
 
 def test_a_stale_pidfile_is_not_a_running_relay(tmp_path: Path) -> None:
