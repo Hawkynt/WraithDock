@@ -228,9 +228,15 @@ class Lab:
         docker("network", "disconnect", self.net, name)
 
     def link_up(self, name: str, last_octet: int | None = None) -> str:
-        """Re-attaches `name`; a new last octet changes its address. Returns the address."""
+        """Re-attaches `name`; a new last octet changes its address. Returns the address.
+        A new interface makes Avahi probe the node's name afresh, and until the client resolves
+        it to the new address an ssh by name finds nothing (or the old address) and gives up:
+        the next test's attach did exactly that. So the node's link is up when its name is."""
         ip = f"{self.subnet}.{last_octet or (10 if name == self.node else 20)}"
         docker("network", "connect", "--ip", ip, self.net, name)
+        if name == self.node:
+            wait(f"the node's name at {ip}", lambda: self.resolve(f"{self.node_host}.local") == ip,
+                 120)  # fmt: skip
         return ip
 
     def netem(self, name: str, *params: str) -> None:
