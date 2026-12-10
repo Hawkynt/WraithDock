@@ -9,7 +9,9 @@ CMP-01 names, into `desktop-<name>.json` in TEST_RESULTS_DIR:
 - window placement: the window manager that took the window and the window's geometry, which
   must lie on the screen;
 - frozen-window rendering: the window captured live and again with the link cut, where the frozen
-  picture must be the dimmed one, and the same window interactive once the link is back;
+  picture must be the dimmed one, and the same window interactive once the link is back (a click
+  on Sway and Xfce; on GNOME and KWin, whose headless Xwayland routes synthetic input through
+  libei, a change made on the node that must show on the client);
 - desktop icons: the launchers `wraithdock favourite` writes validate and GIO lists them;
 - tray: whether the desktop runs a StatusNotifierWatcher, and if it does, that the tray icon
   registered with it. GNOME (without the AppIndicator extension) and plain Sway (without a bar)
@@ -32,6 +34,9 @@ from test_trust_lab import client
 pytestmark = pytest.mark.os_integration
 
 GAP = 25.0
+# headless GNOME and KWin hand XTEST to libei (mutter through the portal), so no synthetic click
+# reaches an X client there; their way back is checked from the node's side instead
+CLICKS = ("sway", "xfce")
 RT = "/run/user/1000"
 SESSIONS = {
     "sway": "printf 'xwayland enable\\noutput HEADLESS-1 resolution 1280x800\\n' > /tmp/wd-sway"
@@ -137,8 +142,10 @@ def test_client_desktop(session: Lab, request: pytest.FixtureRequest, results: P
     found["window_manager"] = lab.user(lab.client, *lab.x11(), "wmctrl", "-m",
                                        check=False).splitlines()[:1]  # fmt: skip
     try:
+        back = lab.interactive if desktop in CLICKS else lab.live
+        found["checked_by"] = "click" if desktop in CLICKS else "node-side change"
         lab.attach(relay=True)
-        lab.interactive(180)
+        back(180)
         window = lab.client_windows()[0]
         geometry = dict(
             line.split("=", 1)
@@ -154,7 +161,7 @@ def test_client_desktop(session: Lab, request: pytest.FixtureRequest, results: P
         still = lab.client_windows()
         frozen = capture(lab, still[0], f"{desktop}-frozen") if still else (0.0, 0.0)
         lab.link_up(lab.client)
-        lab.interactive(180)
+        back(180)
         found["frozen"] = {"live": live, "offline": frozen, "kept": bool(still)}
         found["launchers"] = launchers(lab)
         found["tray"] = tray(lab)

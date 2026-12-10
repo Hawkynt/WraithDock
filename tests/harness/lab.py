@@ -263,6 +263,23 @@ class Lab:
 
         wait("client interactive", clicked, timeout)
 
+    def live(self, timeout: float = 120) -> None:
+        """Waits until a change on the node's display shows on the client: the fixture renamed
+        there, through the server's metadata. The way back for desktops whose headless Xwayland
+        takes no synthetic input (GNOME and KWin route XTEST through libei)."""
+        count = 0
+
+        def shown() -> bool:
+            nonlocal count
+            count += 1
+            title = f"wd-fixture live-{count}"
+            node = "env DISPLAY=:100 xdotool search --name wd-fixture set_window --name"
+            self.user(self.node, "sh", "-c", f"{node} '{title}' %@", check=False)
+            time.sleep(1)
+            return bool(self.client_windows(title))
+
+        wait("client live", shown, timeout)
+
     def client_input(self, *xdotool: str) -> None:
         """Real (XTEST) input on the client display, aimed at the fixture's window."""
         w = self.client_windows()[0]
