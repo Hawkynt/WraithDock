@@ -532,3 +532,51 @@ def test_a_desktop_session_is_its_own_display_with_a_quoted_child() -> None:
     assert "--start-child=xsetroot -solid 'red; rm -rf ~'" in argv
     assert "--exit-with-children=yes" in argv
     assert sessions.free_display({200, 201, 203}) == 202
+
+
+def test_the_pairing_screen_shows_at_once_and_sigterm_closes_the_window(
+    node: state.State, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Read through a pipe (ssh, a script) the code must not wait for the window to end, and a
+    closed session must not leave the window open (TRUST-03)."""
+    import io
+    import os
+    import signal
+    import sys
+
+    events: list[str] = []
+
+    class Console(io.StringIO):
+        def flush(self) -> None:
+            events.append("flush")
+
+    window = trust.Window(code="ABCDEFGHJKLM", token="t" * 32, expires=0.0)
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(state.State, "boot_identity", lambda self, serial: "")
+    monkeypatch.setattr(state, "root_disk_serial", lambda: "")
+    monkeypatch.setattr(trust, "open_window", lambda st, run, seconds: window)
+    monkeypatch.setattr(trust, "window_open", lambda run: True)
+    (tmp_path / "pairing.json").write_text("{}")
+    monkeypatch.setattr(trust, "window_path", lambda run: tmp_path / "pairing.json")
+    monkeypatch.setattr(trust, "close_window", lambda st, run: events.append("closed"))
+    monkeypatch.setattr(trust, "pair_uri", lambda *a: "wraithdock://x")
+    monkeypatch.setattr(trust, "qr", lambda uri: "")
+    monkeypatch.setattr(cli, "publish", lambda st: None)
+    monkeypatch.setattr(cli, "host_fingerprint", lambda: "SHA256:x")
+    monkeypatch.setattr(cli, "Path", lambda p: mock_key(p))
+    monkeypatch.setattr(time, "sleep", lambda s: os.kill(os.getpid(), signal.SIGTERM))
+    monkeypatch.setattr(sys, "stdout", Console())
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        assert cli.pair(node, 2) == 0
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    assert events[:2] == ["flush", "closed"]
+
+
+def mock_key(path: str) -> Path:
+    class Key:
+        def read_text(self) -> str:
+            return "ssh-ed25519 AAAA host"
+
+    return Key()  # type: ignore[return-value]

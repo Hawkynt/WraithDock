@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import pwd
+import signal
 import socket
 import struct
 import subprocess
@@ -450,9 +451,16 @@ def pair(st: state.State, minutes: int) -> int:
     node = st.node()
     host_key = Path("/etc/ssh/ssh_host_ed25519_key.pub").read_text()
     uri = trust.pair_uri(str(node["id"]), str(node["hostname"]), _port(), host_key, w.token)
+
+    def stop(*_: object) -> None:
+        raise KeyboardInterrupt  # SIGTERM (a closed ssh session, a service stop) closes it too
+
+    signal.signal(signal.SIGTERM, stop)
     try:
-        # The console is the only place the code appears (TRUST-09).
-        print(pair_screen(str(node["hostname"]), minutes, host_fingerprint(), w.code, uri))
+        # The console is the only place the code appears (TRUST-09); flushed at once, because
+        # read through a pipe (ssh, a script) it would otherwise show when the window has closed
+        print(pair_screen(str(node["hostname"]), minutes, host_fingerprint(), w.code, uri),
+              flush=True)  # fmt: skip
         while trust.window_open(RUNTIME) and not json.loads(
             trust.window_path(RUNTIME).read_text()
         ).get("consumed"):
