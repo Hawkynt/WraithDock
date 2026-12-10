@@ -217,6 +217,7 @@ def create(args: argparse.Namespace) -> int:
             with args.image_file.open("wb") as f:
                 f.truncate(args.size)
         feeds = build.feeds(config, secret) | feed_extra
+        print(f"plan: {len(steps)} steps", flush=True)  # the wizard's progress bar counts on it
         build.run(steps, feeds, lambda line: print(line, flush=True))
     finally:
         secret.wipe()
