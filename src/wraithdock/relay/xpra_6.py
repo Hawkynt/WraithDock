@@ -534,6 +534,13 @@ def paint_text(context: Any, width: int, lines: list[str]) -> None:  # pragma: n
         context.show_text(line)
 
 
+def attach_argv(argv: list[str]) -> list[str]:
+    """`xpra attach` for the relay: reconnecting is the relay's own job (RLY-04), and the windows
+    draw through the cairo backing, the one the frozen picture is painted on (RLY-02); Xpra's
+    OpenGL backing, taken wherever GLX works, bypasses it."""
+    return ["xpra", "attach", "--reconnect=no", "--opengl=no", *argv]
+
+
 def main(argv: list[str]) -> int:  # pragma: no cover - the process the client service starts
     """`<xpra attach arguments>`; the node name for the overlay comes from WRAITHDOCK_NODE."""
     import os
@@ -544,7 +551,7 @@ def main(argv: list[str]) -> int:  # pragma: no cover - the process the client s
     if node_id:  # `wraithdock disconnect` finds this process by it (RLY-12)
         attachments.record_pid(node_id, os.getpid())
     install(State(node=os.environ.get("WRAITHDOCK_NODE", ""), node_id=node_id))
-    return int(xpra("xpra", ["xpra", "attach", "--reconnect=no", *argv]) or 0)
+    return int(xpra("xpra", attach_argv(argv)) or 0)
 
 
 if __name__ == "__main__":  # pragma: no cover

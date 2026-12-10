@@ -83,3 +83,12 @@ def test_the_demo_knows_its_scenarios_only() -> None:
 
     with pytest.raises(ValueError, match="unknown scenario"):
         demo.render("nonsense")
+
+
+def test_the_relay_draws_with_the_backing_it_paints_frozen_windows_on() -> None:
+    """RLY-02: the frozen picture is painted through Xpra's cairo backing. Where the desktop
+    offers GLX (GNOME's Xwayland does) Xpra picks its OpenGL backing instead, which none of those
+    hooks reach, and the frozen window stayed the live picture."""
+    argv = xpra_6.attach_argv(["ssh://node/100", "--splash=no"])
+    assert argv[:2] == ["xpra", "attach"] and "--opengl=no" in argv
+    assert argv[-2:] == ["ssh://node/100", "--splash=no"]
