@@ -62,9 +62,13 @@ jobs:
       - name: the runner's AppArmor profiles stay out of the lab's guests
         # Ubuntu's profiles attach by path, also to a container's /usr/bin/ssh-keyscan and ssh,
         # and deny them the guest's Avahi socket: every .local lookup the tests make then fails.
-        # The runner is thrown away after the job.
+        # Only the OpenSSH tools' profiles go (Docker needs its own); the runner is thrown away.
         if: ${{ contains(fromJSON('["lab", "long-gap"]'), matrix.part) }}
-        run: sudo aa-teardown
+        run: |
+          sudo sh -c 'for p in $(sed -n "s/^\(ssh[a-z-]*\|scp\|sftp\) (.*/\1/p" \
+              /sys/kernel/security/apparmor/profiles); do
+            printf %s "$p" > /sys/kernel/security/apparmor/.remove && echo "unloaded $p"; done'
+          sudo grep -E "^(ssh|scp|sftp)" /sys/kernel/security/apparmor/profiles || true
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
