@@ -1,0 +1,9 @@
+# The lab client with the client desktops of PRD-11 CMP-01 on top: GNOME (Wayland), KDE Plasma
+# (Wayland), Sway and Xfce (X11), each started headless by test_desktops_lab.py. Plasma 6.8 has
+# no X11 session any more (no kwin_x11, no kwin-x11 package), so that row is recorded, not run.
+# Same dated archive as the lab image it builds on; built from the repository root.
+FROM wraithdock-lab
+RUN pacman -Syu --noconfirm --needed sway xorg-xwayland kwin plasma-workspace gnome-shell \
+      xfce4 xfce4-panel libayatana-appindicator python-gobject gtk3 imagemagick wmctrl \
+      desktop-file-utils \
+ && pacman -Scc --noconfirm

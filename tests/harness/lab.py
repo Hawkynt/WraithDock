@@ -9,6 +9,7 @@ Link faults act from outside the guests: Docker detaches or re-attaches the clie
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from pathlib import Path
 from fixtures.counter import CounterState
 
 IMAGE = "wraithdock-lab"
+DESKTOPS_IMAGE = "wraithdock-lab-desktops"  # the client with the CMP-01 desktops on top
 CONTEXT = Path(__file__).resolve().parents[2]
 USER = ["-u", "dev", "-e", "XDG_RUNTIME_DIR=/run/user/1000"]
 DISPLAY = "100"
@@ -50,6 +52,11 @@ class Lab:
         self.node, self.client = f"wd-node-{tag}", f"wd-client-{tag}"
         self.node_host = "wd-node"
         self.down: set[str] = set()  # guests whose link a test cut and has not restored
+        # the client's X display and what an X client there needs besides DISPLAY (XAUTHORITY):
+        # Xvfb :0 unless a desktop session (test_desktops_lab) brought its own
+        self.client_display = ":0"
+        self.client_env: dict[str, str] = {}
+        self.desktops = os.environ.get("WD_LAB_DESKTOPS") == "1"
 
     # -- lifecycle -------------------------------------------------------------------------------
 
@@ -68,12 +75,23 @@ class Lab:
 
     def start(self) -> None:
         containerfile = str(CONTEXT / "tests/harness/Containerfile")
-        docker("build", "-q", "-t", IMAGE, "-f", containerfile, str(CONTEXT))
+        builds = [(IMAGE, containerfile)]
+        if self.desktops:
+            builds.append((DESKTOPS_IMAGE, str(CONTEXT / "tests/harness/Containerfile.desktops")))
+        for image, file in builds:
+            for attempt in range(3):  # the Arch archive drops a download now and then
+                try:
+                    docker("build", "-q", "-t", image, "-f", file, str(CONTEXT))
+                    break
+                except RuntimeError:
+                    if attempt == 2:
+                        raise
+                    time.sleep(20)
         docker("network", "create", "--internal", "--subnet", f"{self.subnet}.0/24", self.net)
         for name, host, last in ((self.node, self.node_host, 10), (self.client, "wd-client", 20)):
             docker("run", "-d", "--privileged", "--name", name, "--hostname", host,
                    "--network", self.net, "--ip", f"{self.subnet}.{last}", "--tmpfs", "/run",
-                   IMAGE)  # fmt: skip
+                   DESKTOPS_IMAGE if self.desktops and name == self.client else IMAGE)  # fmt: skip
         for name in (self.node, self.client):
             self.booted(name)
         self.user(self.node, "systemctl", "--user", "enable", "--now", "wd-xpra", "wd-tmux")
@@ -200,22 +218,30 @@ class Lab:
         """Starts a virtual display and `xpra attach` as transient units on the client: stock, or
         through the Relay adapter (PRD-07)."""
         client = ["python3", "-m", "wraithdock.relay.xpra_6"] if relay else ["xpra", "attach"]
-        for unit, argv in (
-            ("wd-xvfb", ["Xvfb", ":0", "-screen", "0", "1280x800x24"]),
-            ("wd-attach", ["--setenv=DISPLAY=:0", f"--setenv=WRAITHDOCK_NODE={self.node_host}",
-                           *client, "--ssh=ssh", f"ssh://dev@{self.node_host}.local/{DISPLAY}"]),
-        ):  # fmt: skip
+        env = [f"--setenv={k}={v}" for k, v in {"DISPLAY": self.client_display,
+                                                  **self.client_env}.items()]  # fmt: skip
+        target = f"ssh://dev@{self.node_host}.local/{DISPLAY}"
+        units = [("wd-attach", [*env, f"--setenv=WRAITHDOCK_NODE={self.node_host}",
+                               *client, "--ssh=ssh", target])]  # fmt: skip
+        if self.client_display == ":0" and not self.client_env:
+            units.insert(0, ("wd-xvfb", ["Xvfb", ":0", "-screen", "0", "1280x800x24"]))
+        for unit, argv in units:
             self.user(self.client, "systemctl", "--user", "reset-failed", unit, check=False)
             if self.user(self.client, "systemctl", "--user", "is-active", unit, check=False) != (
                 "active"
             ):
                 self.user(self.client, "systemd-run", "--user", f"--unit={unit}", *argv)
 
+    def x11(self) -> list[str]:
+        """`env` argv that points an X client at the client's display."""
+        pairs = {"DISPLAY": self.client_display, **self.client_env}
+        return ["env", *(f"{k}={v}" for k, v in pairs.items())]
+
     def kill_client(self) -> None:
         self.user(self.client, "systemctl", "--user", "kill", "-s", "KILL", "wd-attach")
 
     def client_windows(self, name: str = "wd-fixture") -> list[str]:
-        out = self.user(self.client, "env", "DISPLAY=:0", "xdotool", "search", "--onlyvisible",
+        out = self.user(self.client, *self.x11(), "xdotool", "search", "--onlyvisible",
                         "--name", name, check=False)  # fmt: skip
         return out.split()
 
@@ -234,7 +260,7 @@ class Lab:
     def client_input(self, *xdotool: str) -> None:
         """Real (XTEST) input on the client display, aimed at the fixture's window."""
         w = self.client_windows()[0]
-        self.user(self.client, "env", "DISPLAY=:0", "xdotool", "windowfocus", "--sync", w,
+        self.user(self.client, *self.x11(), "xdotool", "windowfocus", "--sync", w,
                   "mousemove", "--window", w, "20", "20", *xdotool)  # fmt: skip
 
     # -- link faults (TEST-02) -------------------------------------------------------------------

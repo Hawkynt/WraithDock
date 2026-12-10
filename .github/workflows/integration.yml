@@ -26,7 +26,10 @@ jobs:
       matrix:
         include:
           - part: lab
-            select: not long_gap
+            select: not long_gap and not client_desktop
+          - part: desktops  # the client on GNOME, KDE Plasma, Sway and Xfce (PRD-11 CMP-01)
+            select: client_desktop
+            desktops: '1'
           - part: long-gap
             select: long_gap
           - part: stick
@@ -57,14 +60,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: room for a stick with every workload
-        if: ${{ contains(fromJSON('["workloads", "desktop", "servers"]'), matrix.part) }}
+        if: ${{ contains(fromJSON('["workloads", "desktop", "servers", "desktops"]'), matrix.part) }}
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - name: the runner's AppArmor profiles stay out of the lab's guests
         # Ubuntu's profiles attach by path, also to programs inside the lab's containers: the one
         # for ssh-keyscan denies the guest's Avahi socket, and ssh is confined the same way, so
         # every .local lookup the tests make fails. Every profile but Docker's own is unloaded
         # (Docker needs docker-default to build); the runner is thrown away after the job.
-        if: ${{ contains(fromJSON('["lab", "long-gap"]'), matrix.part) }}
+        if: ${{ contains(fromJSON('["lab", "long-gap", "desktops"]'), matrix.part) }}
         run: |
           sudo sh -c 'sed -n "s/^\(.*\) (\(enforce\|complain\|kill\|unconfined\|prompt\))$/\1/p" \
               /sys/kernel/security/apparmor/profiles | grep -vx docker-default |
@@ -80,12 +83,13 @@ jobs:
           MARKER: ${{ matrix.marker || 'os_integration' }}
           SELECT: ${{ matrix.select }}
           PART: ${{ matrix.part }}
+          WD_LAB_DESKTOPS: ${{ matrix.desktops || '0' }}
       - name: performance (advisory)
         if: ${{ matrix.part == 'lab' }}
         continue-on-error: true
         run: python -m pytest -m performance || [ $? = 5 ]
       - name: what AppArmor still denied
-        if: ${{ always() && contains(fromJSON('["lab", "long-gap"]'), matrix.part) }}
+        if: ${{ always() && contains(fromJSON('["lab", "long-gap", "desktops"]'), matrix.part) }}
         run: sudo dmesg | grep 'apparmor="DENIED"' | tail -20 || true
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
