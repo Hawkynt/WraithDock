@@ -167,7 +167,7 @@ Each step has a GitHub issue (linked after its number) and is one or a few PRs t
 - [x] **8.8** [#99](https://github.com/Hawkynt/WraithDock/issues/99) Generate all screenshots through `generate.yml`; insert the hero; enable `repo-readme: true` and `repo-readme-gui: true`. [REL-10]
 - [x] **8.9** [#100](https://github.com/Hawkynt/WraithDock/issues/100) Update the README: project status, real install instructions, support matrix from measurements; remove "design / pre-alpha" wording.
 - [x] **8.10** [#101](https://github.com/Hawkynt/WraithDock/issues/101) Measure the PRD-00 success metrics (reconnect p95, survival rate, false-online count) and record the results in the release notes.
-- [ ] **8.11** [#102](https://github.com/Hawkynt/WraithDock/issues/102) Cut the release: `gh workflow run release.yml` (manual, only when explicitly decided). [REL-12, REL-14]
+- [x] **8.11** [#102](https://github.com/Hawkynt/WraithDock/issues/102) Cut the release: `gh workflow run release.yml` (manual, only when explicitly decided). [REL-12, REL-14]
 - [ ] **8.12** [#103](https://github.com/Hawkynt/WraithDock/issues/103) *Parallel:* AUR packages; announcement (r/archlinux, r/selfhosted, r/homelab, Hacker News "Show HN", Xpra mailing list/discussions). [REL-16]
 
 **Gate 8 (1.0):** every item in the PRD-00 release definition holds.
