@@ -109,22 +109,24 @@ class Host:
         cli.prebind_import(registry.Registry(), reply)
 
     def create(
-        self, argv: list[str], fds: list[int], line: Callable[[str], None]
+        self, argv: list[str], secret: bytes, line: Callable[[str], None]
     ) -> int:  # pragma: no cover - needs root and a stick; the CLI it runs is tested
+        # pkexec hands on only descriptors 0-2, so every secret goes in on stdin (IMG-14)
         prefix = [] if os.geteuid() == 0 else ["pkexec"]
         with subprocess.Popen(
             [*prefix, *argv],
-            pass_fds=fds,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
         ) as proc:
-            for fd in fds:
-                os.close(fd)
-            assert proc.stdout is not None  # noqa: S101 - narrowing: stdout=PIPE
-            for text in proc.stdout:
-                line(text.rstrip())
+            assert proc.stdin is not None and proc.stdout is not None  # noqa: S101 - PIPE
+            try:
+                proc.stdin.write(secret)
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass  # refused before reading (pkexec cancelled); its exit code says so
+            for raw in proc.stdout:
+                line(raw.decode(errors="replace").rstrip())
             return proc.wait()
 
 
@@ -723,6 +725,19 @@ class Wizard:
         scroll = gtk.ScrolledWindow(vexpand=True)
         scroll.add(self.log)
         box.pack_start(scroll, True, True, 0)
+        self.retry = gtk.Button(label="Change settings and try again", halign=gtk.Align.START)
+        self.retry.connect("clicked", lambda *_: self.try_again())
+        self.retry.set_no_show_all(True)
+        box.pack_start(self.retry, False, False, 0)
+
+    def try_again(self) -> None:
+        """Back from a failed creation: the secrets were cleared, so it starts at Security."""
+        self.retry.hide()
+        self.log.get_buffer().set_text("")
+        self.progress.set_fraction(0.0)
+        self.progress.set_text("")
+        self.a.set_current_page(list(self.pages).index("security"))
+        self.refresh()
 
     def page_done(self) -> None:
         gtk = self.Gtk
@@ -1003,7 +1018,7 @@ class Wizard:
         return path
 
     def run_create(self) -> None:
-        """The CLI does the work; the wizard feeds it the secrets on fresh pipes (IMG-14)."""
+        """The CLI does the work; the wizard feeds it the secrets on its stdin (IMG-14)."""
         config = self.read()
         work = Path(tempfile.mkdtemp(prefix="wd-wizard-"))
         profile = work / "stick.wdstick.toml"
@@ -1011,14 +1026,17 @@ class Wizard:
         request = work / "prebind.json"
         if self.prebind.get_active():
             self.host.prebind_request(request)
-        fds: list[int] = []
-
-        def pipe(text: str) -> int:
-            r, w = os.pipe()
-            os.write(w, text.encode() + b"\n")
-            os.close(w)
-            fds.append(r)
-            return r
+        held = secrets.Secrets(
+            secrets.Secret(self.passphrase.get_text()),
+            {config.developer.name: secrets.Secret(self.user_password.get_text())},
+        )
+        if config.root == "password":
+            held.passwords["root"] = secrets.Secret(self.root_password.get_text())
+        for name, key, _ in self.wifi_rows:
+            if name.get_text().strip():
+                held.wifi[name.get_text().strip()] = secrets.Secret(key.get_text())
+        secret = secrets.stream(held)
+        held.wipe()
 
         assert self.device is not None  # noqa: S101 - the target page requires one
         argv = [
@@ -1031,16 +1049,9 @@ class Wizard:
             "--device",
             self.device.path,
             "--yes",
-            "--passphrase-fd",
-            str(pipe(self.passphrase.get_text())),
-            "--password-fd",
-            f"{config.developer.name}={pipe(self.user_password.get_text())}",
+            "--secrets-fd",
+            "0",
         ]
-        if config.root == "password":
-            argv += ["--password-fd", f"root={pipe(self.root_password.get_text())}"]
-        for name, key, _ in self.wifi_rows:
-            if name.get_text().strip():
-                argv += ["--wifi-fd", f"{name.get_text().strip()}={pipe(key.get_text())}"]
         if request.exists():
             argv += ["--prebind", str(request)]
         keys = [key for _, key, _ in self.wifi_rows]
@@ -1061,7 +1072,7 @@ class Wizard:
             fraction = min(seen[0] / steps, 0.99)
             self.GLib.idle_add(self.show_line, text, fraction)
 
-        code = self.host.create(argv, fds, line)
+        code = self.host.create(argv, secret, line)
         reply = request.with_suffix(".reply.json")
         if code == 0 and reply.exists():
             self.host.prebind_import(reply)
@@ -1091,6 +1102,7 @@ class Wizard:
             )
         else:
             self.progress.set_text(f"failed ({code}); the log above says where")
+            self.retry.show()
 
 
 def _esc(text: object) -> str:

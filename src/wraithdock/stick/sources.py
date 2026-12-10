@@ -105,11 +105,13 @@ BUILD_ACCOUNT = "wraithdock-build"
 
 
 def build_user() -> str:
-    """makechrootpkg refuses to build as root: the user who ran sudo, else a system account of
-    our own. Not `nobody`: makechrootpkg's builduser takes the account's uid, and the chroot
-    already names uid 65534 `nobody`, so sudo would not match builduser's pacman rule."""
-    user = os.environ.get("SUDO_USER", "")
-    return user if user and user != "root" else BUILD_ACCOUNT
+    """makechrootpkg refuses to build as root: the user who ran sudo or pkexec, else a system
+    account of our own. Not `nobody`: makechrootpkg's builduser takes the account's uid, and
+    the chroot already names uid 65534 `nobody`, so sudo would not match builduser's pacman
+    rule."""
+    from wraithdock.stick.secrets import invoker
+
+    return invoker() or BUILD_ACCOUNT
 
 
 def ensure_account(user: str, run: Run) -> None:

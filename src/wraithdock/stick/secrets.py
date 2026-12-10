@@ -10,6 +10,7 @@ from __future__ import annotations
 import getpass
 import math
 import os
+import pwd
 import secrets
 from dataclasses import dataclass, field
 from importlib.resources import files
@@ -103,3 +104,61 @@ def prompt(what: str, check: bool = True) -> Secret:
         if Secret(getpass.getpass(f"{what} (again): ")).reveal() == first.reveal():
             return first
         print("  the two entries differ")
+
+
+def _field(data: bytes) -> bytes:
+    return len(data).to_bytes(4, "big") + data
+
+
+def stream(s: Secrets) -> bytes:
+    """Every secret of `s` as one byte stream for `from_stream`: records of kind, name and value,
+    each length-prefixed, so a value may hold any byte. pkexec passes on only descriptors 0-2,
+    so the wizard writes this to the root process's stdin."""
+    records = [(b"passphrase", b"", s.passphrase)] if s.passphrase is not None else []
+    records += [(b"password", u.encode(), p) for u, p in s.passwords.items()]
+    records += [(b"wifi", n.encode(), k) for n, k in s.wifi.items()]
+    return b"".join(_field(k) + _field(n) + _field(v.reveal()) for k, n, v in records)
+
+
+def from_stream(fd: int) -> Secrets:
+    """Reads what `stream` wrote, to the end of `fd`, and wipes the buffer it read into."""
+    data = bytearray()
+    while chunk := os.read(fd, 4096):
+        data += chunk
+    os.close(fd)
+    out, at = Secrets(), 0
+    try:
+        while at < len(data):
+            parts = []
+            for _ in range(3):
+                size = int.from_bytes(data[at : at + 4], "big")
+                if at + 4 + size > len(data):
+                    raise ValueError("truncated secrets stream")
+                parts.append(data[at + 4 : at + 4 + size])
+                at += 4 + size
+            kind, name, value = bytes(parts[0]), bytes(parts[1]).decode(), Secret(parts[2])
+            if kind == b"passphrase":
+                out.passphrase = value
+            elif kind == b"password":
+                out.passwords[name] = value
+            elif kind == b"wifi":
+                out.wifi[name] = value
+            else:
+                raise ValueError(f"unknown secret kind {kind!r}")
+            parts[2][:] = bytes(len(parts[2]))
+    finally:
+        data[:] = bytes(len(data))
+    return out
+
+
+def invoker() -> str:
+    """The user who asked for root: sudo names them, pkexec gives their uid; "" when neither."""
+    if (user := os.environ.get("SUDO_USER", "")) and user != "root":
+        return user
+    uid = os.environ.get("PKEXEC_UID", "")
+    if uid.isdigit() and uid != "0":
+        try:
+            return pwd.getpwuid(int(uid)).pw_name
+        except KeyError:
+            return ""
+    return ""
