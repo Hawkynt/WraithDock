@@ -1,10 +1,22 @@
 schema = 1
 name = "Filesystems"
-description = "Every common filesystem's tools, plus CompressionWorkbench for archive, image and filesystem formats."
-packages = ["btrfs-progs", "e2fsprogs", "xfsprogs", "dosfstools", "exfatprogs", "ntfs-3g", "f2fs-tools", "squashfs-tools", "udftools", "mtools", "cryptsetup", "lvm2", "mdadm"]
-optional = ["bcachefs-tools", "nilfs-utils", "jfsutils"]
+description = "Tools for every filesystem Arch can mount, network and FUSE mounts, optional kernel modules (bcachefs, APFS, ZFS) and the AUR-only tools for retired formats, plus CompressionWorkbench for archive, image and filesystem formats."
+packages = [
+  "btrfs-progs", "e2fsprogs", "xfsprogs", "dosfstools", "exfatprogs", "ntfs-3g", "f2fs-tools",
+  "squashfs-tools", "erofs-utils", "udftools", "mtools", "nilfs-utils", "jfsutils", "apfsprogs",
+  "cryptsetup", "gocryptfs", "lvm2", "thin-provisioning-tools", "mdadm",
+  "squashfuse", "sshfs", "cifs-utils", "nfs-utils",
+]
+# kernel modules (DKMS, built for the stick's kernel and checked) and the heavier tools
+optional = [
+  "bcachefs-tools", "bcachefs-dkms", "linux-apfs-rw-dkms",
+  "fuse-zip", "fuseiso", "cdrtools", "composefs", "libguestfs",
+]
 aur = []
-aur_optional = ["zfs-dkms", "hfsprogs", "apfs-fuse-git"]
+aur_optional = [
+  "zfs-dkms", "zfs-utils", "hfsprogs", "hfsutils", "apfs-fuse-git", "darling-dmg-git",
+  "reiserfsprogs", "reiser4progs", "ocfs2-tools", "gfs2-utils", "e2tools",
+]
 services = []
 services_disabled = []
 requires = []
