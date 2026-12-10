@@ -283,7 +283,8 @@ class Lab:
     def client_input(self, *xdotool: str) -> None:
         """Real (XTEST) input on the client display, aimed at the fixture's window."""
         w = self.client_windows()[0]
-        self.user(self.client, *self.x11(), "xdotool", "windowfocus", "--sync", w,
+        # a window opened later may cover it (the lab's display has no window manager to place it)
+        self.user(self.client, *self.x11(), "xdotool", "windowraise", w, "windowfocus", "--sync", w,
                   "mousemove", "--window", w, "20", "20", *xdotool)  # fmt: skip
 
     # -- link faults (TEST-02) -------------------------------------------------------------------
