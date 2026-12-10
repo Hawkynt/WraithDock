@@ -15,21 +15,21 @@ there is a row here, and an Experimental or Broken row here is labelled that way
 
 | Workload / environment | Status | Version | Date | Evidence |
 | --- | --- | --- | --- | --- |
-| SSH shell / terminal / TUI | Untested | | | |
-| X11 GUI | Untested | | | |
+| SSH shell / terminal / TUI | Works | OpenSSH, tmux (Arch) | 2026-12-10 | [48503226171](https://github.com/Hawkynt/WraithDock/actions/runs/48503226171): `test_transport_spike.py`, `test_client_lab.py` (container lab) |
+| X11 GUI | Works | Xpra 6.4.4 (Arch) | 2026-12-10 | [48503226171](https://github.com/Hawkynt/WraithDock/actions/runs/48503226171): `test_relay_lab.py`, `test_lab.py` (container lab) |
 | Wayland GUI (node) | Experimental | Xpra 6.4.4 (Arch) | 2026-12-09 | `xpra start --backend=wayland` exists, but Arch's `xpra` package ships no `xpra/wayland/compositor` module (`pacman -Fl xpra`), so the backend cannot start from it. `test_wayland_trial.py` records each trial in `wayland-trial.json` |
-| Wayland desktop (client) | Untested | | | |
-| OpenGL / EGL | Untested | | | |
-| Complete remote desktop | Untested | | | |
-| Python / Perl | Untested | | | |
-| C# / VB.NET / F# | Untested | | | |
-| C / C++ | Untested | | | |
-| Rust | Untested | | | |
-| Java / Kotlin | Untested | | | |
-| JavaScript / TypeScript | Untested | | | |
+| Wayland desktop (client) | Works | Xwayland 24.1.15 | 2026-12-10 | [run 48503226171](https://github.com/Hawkynt/WraithDock/actions/runs/48503226171): the relay through XWayland on GNOME, KDE Plasma and Sway; per desktop below |
+| OpenGL / EGL | Works | Mesa 26.3.1, VirtualGL 3.1.5 | 2026-12-10 | [2026-12-10 record](https://github.com/Hawkynt/WraithDock/blob/main/docs/compatibility/evidence/gl-2026-12-10.md): llvmpipe on the Xpra display, VirtualGL on NVIDIA and Intel; per configuration below |
+| Complete remote desktop | Works | Xpra 6.4.4 (Arch) | 2026-12-10 | [48503226171](https://github.com/Hawkynt/WraithDock/actions/runs/48503226171): `test_desktop_lab.py` (`xpra start-desktop`) |
+| Python / Perl | Works | Arch packages | 2026-12-10 | [run 48503226171](https://github.com/Hawkynt/WraithDock/actions/runs/48503226171): `test_workloads_e2e.py` on a stick booted in QEMU |
+| C# / VB.NET / F# | Works | .NET SDK (Arch) | 2026-12-10 | [run 48503226171](https://github.com/Hawkynt/WraithDock/actions/runs/48503226171): `test_workloads_e2e.py`, C#, VB.NET and F# projects |
+| C / C++ | Works | GCC, Clang, CMake (Arch) | 2026-12-10 | [run 48503226171](https://github.com/Hawkynt/WraithDock/actions/runs/48503226171): `test_workloads_e2e.py` |
+| Rust | Works | rustup stable | 2026-12-10 | [run 48503226171](https://github.com/Hawkynt/WraithDock/actions/runs/48503226171): `test_workloads_e2e.py` |
+| Java / Kotlin | Works | OpenJDK, Kotlin (Arch) | 2026-12-10 | [run 48503226171](https://github.com/Hawkynt/WraithDock/actions/runs/48503226171): `test_workloads_e2e.py` |
+| JavaScript / TypeScript | Works | Node.js, TypeScript (Arch) | 2026-12-10 | [run 48503226171](https://github.com/Hawkynt/WraithDock/actions/runs/48503226171): `test_workloads_e2e.py` |
 | VBA | Partial | | | LibreOffice runs Basic and part of VBA; Office's VBA/COM object model is not available |
-| Docker / Compose | Untested | | | |
-| Codex / Claude Code / Antigravity CLI | Untested | | | |
+| Docker / Compose | Works | Docker, Compose (Arch) | 2026-12-10 | [run 48503226171](https://github.com/Hawkynt/WraithDock/actions/runs/48503226171): `test_workloads_e2e.py`, a Compose volume that survives a reboot |
+| Codex / Claude Code / Antigravity CLI | Works | vendor installers | 2026-12-10 | [run 48503226171](https://github.com/Hawkynt/WraithDock/actions/runs/48503226171): each CLI installs at first boot and answers `--version`; vendor sign-in is the user's and not exercised |
 
 ## Client desktops (CMP-01)
 
@@ -37,11 +37,11 @@ Window placement, desktop icons, tray and frozen-window rendering, per desktop.
 
 | Desktop | Status | Version | Date | Evidence |
 | --- | --- | --- | --- | --- |
-| GNOME (Wayland) | Untested | | | |
-| KDE Plasma (Wayland) | Untested | | | |
-| KDE Plasma (X11) | Untested | | | |
-| Sway | Untested | | | |
-| Xfce (X11) | Untested | | | |
+| GNOME (Wayland) | Partial | GNOME Shell 51.2 | 2026-12-10 | [run 48503226171](https://github.com/Hawkynt/WraithDock/actions/runs/48503226171), `desktop-gnome.json`: placement, launchers and reconnection work through XWayland; no tray without the AppIndicator extension; headless GNOME takes no synthetic input and never repaints a GTK3 window for X capture, so clicks and the frozen picture are not checked there |
+| KDE Plasma (Wayland) | Works | Plasma 6.8.4, KWin 6.8.4 | 2026-12-10 | [run 48503226171](https://github.com/Hawkynt/WraithDock/actions/runs/48503226171), `desktop-kde-wayland.json`: placement, launchers, tray icon registered, frozen picture dimmed; reconnection checked from the node (KWin routes synthetic input through libei) |
+| KDE Plasma (X11) | Broken | Plasma 6.8.4 | 2026-12-10 | Plasma 6.8 ships no X11 session (no `kwin_x11`); use the Wayland session |
+| Sway | Works | Sway 1.12 | 2026-12-10 | [run 48503226171](https://github.com/Hawkynt/WraithDock/actions/runs/48503226171), `desktop-sway.json`: placement, launchers, frozen picture dimmed, clicks after reconnection; the tray needs a bar that hosts StatusNotifierItems |
+| Xfce (X11) | Works | Xfce 4.20 | 2026-12-10 | [run 48503226171](https://github.com/Hawkynt/WraithDock/actions/runs/48503226171), `desktop-xfce.json`: placement, launchers, tray icon registered, frozen picture dimmed, clicks after reconnection |
 
 Ubuntu's AppArmor profiles for `ssh` and `ssh-keyscan` (seen on the Ubuntu 26.04 CI runners,
 2026-12-10) deny those tools the Avahi socket, so their own lookup of a `.local` name fails with
