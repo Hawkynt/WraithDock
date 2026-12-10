@@ -50,7 +50,7 @@ def test_boots_unlocks_persists_and_leaves_other_disks_alone(stick: Builder) -> 
         # The node really is one: software, CA, sshd drop-in, accounts, manifest. A build step
         # that silently did nothing once produced a stick with none of these.
         assert "WraithDock node wd-e2e" in first.run("wraithdock-node status")
-        assert first.sudo("stat -c %a /var/lib/wraithdock") == "700"
+        assert first.sudo("stat -c %a /var/lib/wraithdock") == "711"  # sshd reads as the user
         assert first.sudo("test -s /var/lib/wraithdock/ca/user_ca && echo ca") == "ca"
         assert "trustedusercakeys" in first.sudo("sshd -T").lower()
         assert first.run("getent passwd wd-enroll wd-renew | wc -l") == "2"
