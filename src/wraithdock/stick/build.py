@@ -541,7 +541,14 @@ def plan(
                     (*chroot, "chown", "-R", f"{user.name}:{user.name}", f"/home/{user.name}/.ssh"),
                 )
             )
-    steps.append(Step("passwords (yescrypt via chpasswd)", (*chroot, "chpasswd"), stdin="chpasswd"))
+    if config.root == "password" or any(not u.passwordless for u in config.users):
+        steps.append(
+            Step("passwords (yescrypt via chpasswd)", (*chroot, "chpasswd"), stdin="chpasswd")
+        )
+    for user in (u for u in config.users if u.passwordless):  # IMG-27: the owner's choice
+        steps.append(
+            Step(f"no password for {user.name}", (*chroot, "passwd", "--delete", user.name))
+        )
     if config.root == "locked":
         steps.append(Step("lock root", (*chroot, "passwd", "--lock", "root")))
     for n, ssid in enumerate(config.wifi):  # IMG-15: the key arrives on stdin, never in the plan
@@ -728,7 +735,11 @@ def source_steps(specs: Iterable[str]) -> list[Step]:
 
 def feeds(config: StickConfig, secrets: Secrets) -> dict[str, Callable[[], bytes]]:
     def chpasswd() -> bytes:
-        rows = [u.name.encode() + b":" + secrets.passwords[u.name].reveal() for u in config.users]
+        rows = [
+            u.name.encode() + b":" + secrets.passwords[u.name].reveal()
+            for u in config.users
+            if not u.passwordless
+        ]
         if config.root == "password":
             rows.append(b"root:" + secrets.passwords["root"].reveal())
         return b"\n".join(rows) + b"\n"

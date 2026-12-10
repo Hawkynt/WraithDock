@@ -23,12 +23,12 @@ No generic node image is published. Every stick is created locally, so no two st
 | 2 | Target stick | Removable devices with model, serial, size and current partitions; refresh on hot-plug; fixed and system disks hidden |
 | 3 | Identity | Hostname (pre-burned), display name, optional description/icon colour |
 | 4 | Security | FDE passphrase (+ confirm, strength meter, diceware generator), optional LUKS recovery key, root password or locked root, TPM2 "remember machines" option, remote-unlock option |
-| 5 | Users | Development user (required): name, password, shell, sudo. Optional extra users. Optional SSH public keys to authorize |
-| 6 | Locale & network | Locale, keymap, timezone, NTP, Wi-Fi networks (imported or entered), wired defaults |
+| 5 | Users | Development user (required): name, password (empty for none), shell, sudo. Optional extra users. Optional SSH public keys to authorize |
+| 6 | Locale & network | Country (sets language, keymap and timezone from the host's tzdata, glibc and systemd tables), language among the country's locales, keymap, timezone picked on a world map, NTP, Wi-Fi networks (imported or entered), wired defaults |
 | 7 | Workloads · Individual packages | Two tabs, as in the Visual Studio Installer (PRD-08). **Workloads:** catalog with recommended and optional components, per-item size, running total against stick capacity. **Individual packages:** every package the workloads preselected, shown checked with the workload that brought it, plus search over the Arch repositories, the AUR and user-supplied Git/PKGBUILD sources to add or remove single packages |
 | 8 | Tuning (advanced) | Swap, `/tmp`, zram, CPU scheduler, CPU governor, I/O scheduler, kernel flavour. Each option has a description, the recommended default and a "when to change this" hint; presets such as *Balanced*, *Build worker*, *Memory-hungry worker*, *Low-latency GUI* fill them in |
 | 9 | Pairing | Pre-bind this client (default on when `wraithdock-client` runs for this user), certificate validity |
-| 10 | Summary | Everything chosen, except secrets shown masked; size check; "Save profile…"; destructive-action confirmation that repeats the device serial |
+| 10 | Summary | Everything chosen, except secrets shown masked; size check; "Save profile…"; destructive-action confirmation: the device's model, serial and size, and the word `wipe` typed |
 | 11 | Create | Progress per phase (partition, encrypt, install, configure, identity, verify); cancellable until the device is wiped |
 | 12 | Done | Hostname, SSH host key fingerprint, QR for binding other clients, recovery-key reminder, "Eject" |
 
@@ -51,7 +51,7 @@ No generic node image is published. Every stick is created locally, so no two st
 
 | ID | Requirement |
 | --- | --- |
-| IMG-11 | **MUST** write only to the stick selected in the wizard or given as `--device`. Before wiping, confirm by showing model, serial and size, then check again that the serial still matches (guards against a swapped device). |
+| IMG-11 | **MUST** write only to the stick selected in the wizard or given as `--device`. Before wiping, confirm by showing model, serial and size and having a confirmation typed (the wizard asks for `wipe`, the CLI for the serial), then check again that the serial still matches (guards against a swapped device). |
 | IMG-12 | **MUST** refuse devices that are mounted, non-removable (unless `--allow-fixed`), host-booted, part of a RAID/LVM, or the root disk. |
 | IMG-13 | **MUST** offer `--dry-run` and a summary-page "plan", which print every partition/format/write operation without executing any. |
 | IMG-14 | **MUST** read secrets only from the wizard's password fields, a TTY prompt or a file descriptor. Never from argv, the environment, logs or saved profiles. Keep them in memory only and wipe them after use. |
@@ -71,9 +71,9 @@ No generic node image is published. Every stick is created locally, so no two st
 | IMG-22 | **MUST NOT** contain default passwords, universal secrets or vendor tokens on any stick. The release pipeline scans a test-profile stick image (PRD-09). |
 | IMG-23 | **MUST** provide the wizard (GTK, pages above) and an equivalent non-interactive CLI (`create --profile`). Both share one validated configuration model. |
 | IMG-24 | **MUST** save and load stick profiles (`*.wdstick.toml`, versioned schema) containing workloads, locale, network names, users (no passwords), hostname pattern and options. Profiles never contain secrets. Loading a profile always asks for the secrets again. |
-| IMG-25 | **MUST** require an FDE passphrase: entered twice, with a strength estimate (reject below the configured minimum, default 12 characters or a 5-word diceware phrase) and an optional generated diceware passphrase. **SHOULD** offer a separate LUKS recovery key, shown once and printable. |
+| IMG-25 | **MUST** require an FDE passphrase: entered twice, with a strength estimate (warn below the configured minimum, default 12 characters or a 5-word diceware phrase; refuse only an empty one, since a short one is the owner's choice) and an optional generated diceware passphrase. **SHOULD** offer a separate LUKS recovery key, shown once and printable. |
 | IMG-26 | **MUST** let the user either set a root password or lock root (default: locked, with the development user in `wheel` with sudo). |
-| IMG-27 | **MUST** create the development user (required) with password, and optional extra users. Passwords are stored only as yescrypt hashes. Optional SSH public keys go into `authorized_keys`. |
+| IMG-27 | **MUST** create the development user (required) with a password, or with none when the owner leaves it empty (the profile records that choice, never a password), and optional extra users. Passwords are stored only as yescrypt hashes. Optional SSH public keys go into `authorized_keys`. |
 | IMG-28 | **MUST** set the hostname at creation: validated per RFC 1123 and warned about when a known node (client registry) already uses it. The default suggestion is `wd-<adjective>-<noun>`. |
 | IMG-29 | **MUST** estimate the installed size from the selected workloads and refuse sticks smaller than estimate + 20 % headroom. Show the remaining free space. |
 | IMG-30 | **SHOULD** offer pre-binding of the creating client (TRUST-20). |

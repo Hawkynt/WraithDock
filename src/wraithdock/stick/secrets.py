@@ -95,12 +95,14 @@ def from_fd(fd: int) -> Secret:
 
 
 def prompt(what: str, check: bool = True) -> Secret:
-    """Asks twice on the TTY; with `check`, until the strength rule holds."""
+    """Asks twice on the TTY; with `check`, until it is not empty, warning when it is weak."""
     while True:
         first = Secret(getpass.getpass(f"{what}: "))
-        if check and not (verdict := strength(first))[0]:
-            print(f"  rejected: {verdict[1]}")
+        if check and not len(first):
+            print("  rejected: it cannot be empty")
             continue
+        if check and not (verdict := strength(first))[0]:
+            print(f"  weak: {verdict[1]}; it is your choice")
         if Secret(getpass.getpass(f"{what} (again): ")).reveal() == first.reveal():
             return first
         print("  the two entries differ")
