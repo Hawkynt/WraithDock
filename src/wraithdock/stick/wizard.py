@@ -207,6 +207,13 @@ def terse(line: str) -> list[str]:
     return [*fields, current]
 
 
+def identity(config: model.StickConfig, known: set[str]) -> tuple[bool, str]:
+    """Whether the identity page may go on, and what it says about the hostname (IMG-28)."""
+    refused = [p.message for p in model.validate(config) if p.field == "hostname"]
+    taken = [f"a known node is already called {config.hostname}"] * (config.hostname in known)
+    return not refused, "\n".join(refused + taken)
+
+
 PAGES = (
     "profile",
     "target",
@@ -247,6 +254,7 @@ class Wizard:
         self.a.connect("cancel", lambda *_: Gtk.main_quit())
         self.a.connect("close", lambda *_: Gtk.main_quit())
         self.a.connect("prepare", self.on_prepare)
+        self.refresh()  # the suggested or loaded values count before the first edit
 
     # building blocks -------------------------------------------------------------------------
 
@@ -756,10 +764,9 @@ class Wizard:
         row = self.device_list.get_selected_row()
         self.device = self.found[row.get_index()] if row else None
         self.a.set_page_complete(self.pages["target"], self.device is not None)
-        taken = config.hostname in self.known_hostnames
-        warning = [f"a known node is already called {config.hostname}"] if taken else []
-        self.problem_identity.set_text("\n".join(about("hostname") + warning))
-        self.a.set_page_complete(self.pages["identity"], not about("hostname"))
+        named, why = identity(config, self.known_hostnames)
+        self.problem_identity.set_text(why)
+        self.a.set_page_complete(self.pages["identity"], named)
         phrase = secrets.Secret(self.passphrase.get_text())
         ok, verdict = secrets.strength(phrase)
         phrase.wipe()
