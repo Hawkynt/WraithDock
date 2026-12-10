@@ -1,0 +1,10 @@
+schema = 1
+name = "Video"
+description = "FFmpeg and encoders, MKVToolNix, MediaInfo, GStreamer."
+packages = ["ffmpeg", "x264", "x265", "svt-av1", "dav1d", "mkvtoolnix-cli", "mediainfo", "gst-plugins-good", "gst-plugins-bad", "gst-plugins-ugly"]
+optional = ["intel-media-driver", "yt-dlp"]
+aur = []
+aur_optional = []
+services = []
+services_disabled = []
+requires = []

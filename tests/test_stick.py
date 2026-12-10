@@ -1,0 +1,910 @@
+"""The stick builder's model, catalog, safety layer, secrets and plan (PRD-02, PRD-08)."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import subprocess
+import tarfile
+import zipfile
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from wraithdock.stick import assets, build, cli, devices, model, secrets, wizard, workloads
+
+DEV = model.StickConfig(hostname="wd-forge", users=(model.User("dev"),))
+
+
+# -- model (IMG-23, 24, 42; AC-7) ----------------------------------------------------------------
+
+
+def test_default_profile_is_valid_and_round_trips(tmp_path: Path) -> None:
+    config = model.with_preset(
+        replace(DEV, users=(model.User("dev", ("docker",), ("ssh-ed25519 AAAA k",)),)),
+        "memory-hungry",
+    )
+    assert model.validate(config) == []
+    path = tmp_path / "p.wdstick.toml"
+    model.save(config, path)
+    assert model.load(path) == config
+
+
+@pytest.mark.parametrize(
+    ("change", "field"),
+    [
+        ({"hostname": "-bad"}, "hostname"),
+        ({"users": ()}, "users"),
+        ({"users": (model.User("root"),)}, "users"),
+        ({"workloads": ("rust",)}, "workloads"),
+        ({"tuning": model.Tuning(swap="zram+swapfile")}, "tuning.swapfile_gib"),
+        ({"tuning": model.Tuning(scheduler="scx_lavd", kernel="linux-lts")}, "tuning.scheduler"),
+        ({"add_packages": ("htop",), "remove_packages": ("htop",)}, "packages"),
+    ],
+)
+def test_conflicts_are_explained_not_fixed(change: dict[str, object], field: str) -> None:
+    assert field in [p.field for p in model.validate(replace(DEV, **change))]  # type: ignore[arg-type]
+
+
+def test_tmpfs_without_swap_on_small_ram_is_refused() -> None:
+    small = replace(DEV, tuning=model.Tuning(swap="none"))
+    assert "tuning.tmp" in [p.field for p in model.validate(small, ram_gib=2)]
+    assert model.validate(small, ram_gib=16) == []
+
+
+def test_profiles_never_hold_secrets_and_reject_unknown_keys() -> None:
+    text = model.dumps(DEV)
+    assert "password" not in text and "passphrase" not in text
+    with pytest.raises(ValueError, match="unknown profile keys: password"):
+        model.loads('password = "hunter2"\n' + text)
+    with pytest.raises(ValueError, match="unknown users keys: password"):
+        model.loads(text + 'password = "hunter2"\n')
+    with pytest.raises(ValueError, match="schema"):
+        model.loads(text.replace("schema = 1", "schema = 9"))
+
+
+# -- workloads (PROF-01..04, 13, 23..26) ---------------------------------------------------------
+
+
+def test_catalog_loads_every_workload() -> None:
+    catalog = workloads.catalog()
+    assert {"core", "remote-gui", "rust", "dos-basic", "filesystems", "image"} <= set(catalog)
+    assert [a.name for a in catalog["filesystems"].assets] == ["cwb", "cwb-ui"]
+    assert catalog["dos-basic"].assets[0].repo == "Hawkynt/PB-Compiler"
+    assert catalog["image"].assets[0].name == "pngcrushcs"
+    assert "nginx" in catalog["web"].services_disabled
+
+
+def test_resolution_keeps_provenance_and_applies_changes() -> None:
+    config = replace(
+        DEV,
+        workloads=("core", "remote-gui", "rust", "dos-basic"),
+        add_packages=("htop", "qb64"),
+        remove_packages=("sccache",),
+    )
+    sel = workloads.resolve(config, workloads.catalog())
+    assert sel.packages["openssh"] == ("core",)
+    assert sel.packages["htop"] == ("optional",)
+    assert "sccache" not in sel.packages
+    assert set(sel.aur) == {"dosbox-x", "qb64"}
+    with pytest.raises(ValueError, match="required by core"):
+        workloads.resolve(replace(DEV, remove_packages=("openssh",)), workloads.catalog())
+    with pytest.raises(ValueError, match="unknown workloads"):
+        workloads.resolve(replace(DEV, workloads=("core", "nope")), workloads.catalog())
+
+
+def test_unknown_packages_fail_and_sizes_add_up() -> None:
+    def fake(argv: list[str]) -> str:
+        return {
+            "-Slq": "a\nb\n",
+            "-Sgq": "grp\n",
+            "-Sp": "a\nb\n",
+            "-Si": "Name : a\nInstalled Size  : 1,5 GiB\nName : b\nInstalled Size : 512.00 KiB\n",
+        }[argv[0]]
+
+    assert workloads.missing(["a", "grp", "zz"], fake) == ["zz"]
+    assert workloads.installed_mib(["a", "b"], fake) == pytest.approx(1536.5)
+    assert workloads.required_bytes(0) == int(2048 * 1.2 * 2**20)
+
+
+# -- devices (IMG-11..13, AC-5) ------------------------------------------------------------------
+
+
+def disk(name: str, **kw: object) -> dict[str, object]:
+    base: dict[str, object] = {
+        "name": name,
+        "path": f"/dev/{name}",
+        "size": 32 * 10**9,
+        "type": "disk",
+        "rm": True,
+        "hotplug": True,
+        "tran": "usb",
+        "model": "Stick",
+        "serial": f"S-{name}",
+        "mountpoints": [None],
+        "fstype": None,
+    }
+    return base | kw
+
+
+def listing(*disks: dict[str, object]) -> str:
+    return json.dumps({"blockdevices": list(disks)})
+
+
+def test_device_refusals() -> None:
+    root = disk(
+        "nvme0n1",
+        rm=False,
+        hotplug=False,
+        tran="nvme",
+        children=[{"name": "p2", "type": "part", "mountpoints": ["/"]}],
+    )
+    found = {
+        d.path: d
+        for d in devices.parse(
+            listing(
+                disk("sdb"),
+                root,
+                disk("sdc", children=[{"name": "c1", "type": "part", "mountpoints": ["/media/x"]}]),
+                disk("sdd", rm=False, hotplug=False, tran="sata"),
+                disk("sde", serial=None),
+                disk("sdf", children=[{"name": "f1", "type": "part", "fstype": "LVM2_member"}]),
+            )
+        )
+    }
+    assert found["/dev/sdb"].refusals == ()
+    assert "the running system boots from it" in found["/dev/nvme0n1"].refusals
+    assert found["/dev/sdc"].refusals == ("mounted at /media/x",)
+    assert found["/dev/sdd"].refusals == ("not removable (use --allow-fixed to override)",)
+    assert "reports no serial" in found["/dev/sde"].refusals[0]
+    assert found["/dev/sdf"].refusals == ("part of a RAID or LVM set",)
+    assert (
+        devices.parse(listing(disk("sdd", rm=False, hotplug=False)), allow_fixed=True)[0].refusals
+        == ()
+    )
+
+
+def test_serial_is_checked_again_before_wiping() -> None:
+    chosen = devices.find("/dev/sdb", listing=listing(disk("sdb")))
+    devices.recheck(chosen, listing=listing(disk("sdb")))
+    with pytest.raises(RuntimeError, match="changed: serial"):
+        devices.recheck(chosen, listing=listing(disk("sdb", serial="OTHER")))
+    with pytest.raises(RuntimeError, match="mounted"):
+        mounted = disk("sdb", children=[{"name": "b1", "type": "part", "mountpoints": ["/m"]}])
+        devices.recheck(chosen, listing=listing(mounted))
+
+
+# -- secrets (IMG-14, 25) ------------------------------------------------------------------------
+
+
+def test_secrets_hide_wipe_and_judge() -> None:
+    s = secrets.Secret("correct horse")
+    assert "correct" not in repr(s) and "correct" not in str(s)
+    s.wipe()
+    assert s.reveal() == b""
+    assert not secrets.strength(secrets.Secret("short"))[0]
+    assert secrets.strength(secrets.Secret("Tr0ub4dor&3xyz"))[0]
+    assert secrets.strength(secrets.diceware(5))[0]
+    assert len(secrets.words()) == 7776
+
+
+def test_secret_from_fd_strips_the_newline() -> None:
+    r, w = os.pipe()
+    os.write(w, b"hunter2-hunter2\n")
+    os.close(w)
+    assert secrets.from_fd(r).reveal() == b"hunter2-hunter2"
+
+
+# -- plan (IMG-01..10, 13, 18, 33, 36..41) -------------------------------------------------------
+
+
+def make_plan(config: model.StickConfig = DEV) -> tuple[list[build.Step], build.Ids]:
+    ids = build.Ids()
+    target = build.Target("x.img", 16 * 2**30, image=True)
+    return build.plan(config, workloads.resolve(config, workloads.catalog()), target, ids), ids
+
+
+def test_plan_encrypts_by_uuid_and_feeds_secrets_on_stdin() -> None:
+    steps, ids = make_plan()
+    luks = next(s for s in steps if "luksFormat" in s.argv)
+    assert {"--type", "luks2", "--pbkdf", "argon2id", ids.luks} <= set(luks.argv)
+    assert luks.stdin == "passphrase"
+    assert all("passphrase" not in " ".join(s.argv) for s in steps)
+    fstab = next(s for s in steps if s.file == "etc/fstab").content
+    assert f"UUID={ids.btrfs} / btrfs noatime" in fstab and "/dev/" not in fstab
+    entry = next(s for s in steps if s.file == "boot/loader/entries/wraithdock.conf").content
+    assert f"rd.luks.name={ids.luks}=wd-forge" in entry and "noresume" in entry
+    assert any(s.argv[-3:] == ("--esp-path=/boot", "--no-variables", "--graceful") for s in steps)
+    assert "autodetect" not in next(s for s in steps if s.file == "etc/mkinitcpio.conf").content
+
+
+def test_stick_gets_its_own_pacman_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    host = tmp_path / "pacman.conf"
+    host.write_text(
+        "[options]\nNoExtract = usr/share/man/*\n[core]\nInclude = /etc/pacman.d/mirrorlist\n"
+    )
+    real = Path
+    monkeypatch.setattr(build, "Path", lambda p: host if p == "/etc/pacman.conf" else real(p))
+    steps, _ = make_plan()
+    files = {s.file: s.content for s in steps if s.file}
+    assert "NoExtract" not in files["etc/pacman.conf"] and "[core]" in files["etc/pacman.conf"]
+    assert files["etc/pacman.d/mirrorlist"].startswith("Server = https://")
+    names = [s.what for s in steps]
+    assert names.index("install the system (pacstrap)") < names.index("clean the package cache")
+    assert next(i for i, s in enumerate(steps) if s.file == "etc/pacman.conf") > names.index(
+        "install the system (pacstrap)"
+    )
+
+
+def test_plan_renders_tuning() -> None:
+    config = model.with_preset(DEV, "memory-hungry")
+    steps, _ = make_plan(config)
+    files = {s.file: s.content for s in steps if s.file}
+    assert "min(ram * 0.5, 16384)" in files["etc/systemd/zram-generator.conf"]
+    assert any("mkswapfile" in s.argv for s in steps)
+    assert "/swap/swapfile none swap" in files["etc/fstab"]
+    steps, _ = make_plan(model.with_preset(DEV, "build-worker"))
+    files = {s.file: s.content for s in steps if s.file}
+    assert files["etc/default/scx"].startswith("SCX_SCHEDULER=scx_rusty")
+    assert "tmpfs /tmp" not in files["etc/fstab"]
+
+
+def test_dry_run_prints_the_plan(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    profile = tmp_path / "p.wdstick.toml"
+    model.save(DEV, profile)
+    assert (
+        cli.main(
+            [
+                "create",
+                "--profile",
+                str(profile),
+                "--image-file",
+                str(tmp_path / "x.img"),
+                "--dry-run",
+                "--skip-size-check",
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "luksFormat" in out and "pacstrap" in out and not (tmp_path / "x.img").exists()
+
+
+def test_plan_runner_feeds_secrets_and_captures(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    steps = [
+        build.Step("capture", ("echo", "LOOP"), capture="loop"),
+        build.Step("feed", ("sh", "-c", f"cat > {out}"), stdin="passphrase"),
+        build.Step("fill", ("sh", "-c", f"echo {{loop}} >> {out}")),
+    ]
+    build.run(steps, {"passphrase": lambda: b"pw:"}, lambda _: None)
+    assert out.read_text() == "pw:LOOP\n"
+
+
+# -- release assets (PROF-26) --------------------------------------------------------------------
+
+
+def test_asset_pick_prefers_stable_then_nightly() -> None:
+    nightly = {
+        "tag_name": "nightly-1",
+        "prerelease": True,
+        "assets": [{"name": "pbc-linux-x64.tar.gz", "browser_download_url": "n"}],
+    }
+    stable = {
+        "tag_name": "v1",
+        "prerelease": False,
+        "assets": [{"name": "pbc-linux-x64.tar.gz", "browser_download_url": "s"}],
+    }
+    assert assets.pick([nightly, stable], "pbc-linux-*.tar.gz") == (
+        "v1",
+        "pbc-linux-x64.tar.gz",
+        "s",
+    )
+    assert assets.pick([nightly], "pbc-linux-*.tar.gz")[2] == "n"  # type: ignore[index]
+    assert assets.pick([nightly], "*win*") is None
+
+
+def test_unpack_rejects_traversal_and_finds_entry(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.zip"
+    with zipfile.ZipFile(bad, "w") as z:
+        z.writestr("../evil", "x")
+    with pytest.raises(ValueError, match="unsafe"):
+        assets.unpack(bad, tmp_path / "out")
+    good = tmp_path / "good.tar.gz"
+    with tarfile.open(good, "w:gz") as t:
+        data = b"\x7fELF..."
+        info = tarfile.TarInfo("pbc/pbc")
+        info.size, info.mode = len(data), 0o755
+        t.addfile(info, io.BytesIO(data))
+    assets.unpack(good, tmp_path / "opt")
+    assert assets.entry_point(tmp_path / "opt", "pbc") == tmp_path / "opt/pbc/pbc"
+
+
+def test_wizard_demo_host_offers_only_the_removable_drives() -> None:
+    found = wizard.DemoHost().devices()
+    usable = [d.path for d in found if not d.refusals]
+    assert usable == ["/dev/sda", "/dev/sdb"]  # the NVMe system disk stays refused
+    assert model.validate(wizard.DEMO) == []
+    assert cli.parser().parse_args([]).command is None  # no command opens the wizard
+
+
+def test_plan_prebinds_after_the_node_identity_exists() -> None:
+    selection = workloads.resolve(DEV, workloads.catalog())
+    target = build.Target("x.img", 16 * 2**30, image=True)
+    steps = build.plan(DEV, selection, target, build.Ids(), prebind_reply="/home/u/r.json")
+    names = [s.what for s in steps]
+    pre = names.index("pre-bind the creating client (TRUST-20)")
+    assert pre > next(i for i, n in enumerate(names) if "wraithdock-node init" in n)
+    assert steps[pre].stdin == "prebind" and steps[pre].argv[-1] == "/home/u/r.json"
+    assert "pre-bind the creating client (TRUST-20)" not in [s.what for s in make_plan()[0]]
+
+
+def test_wifi_keys_reach_networkmanager_only_through_stdin() -> None:
+    config = replace(DEV, wifi=("home 5G",))
+    selection = workloads.resolve(config, workloads.catalog())
+    steps = build.plan(config, selection, build.Target("x.img", 2**34, image=True), build.Ids())
+    (step,) = [s for s in steps if s.what == "Wi-Fi home 5G"]
+    assert step.stdin == "wifi:home 5G" and "hunter2" not in " ".join(step.argv)
+    s = secrets.Secrets(wifi={"home 5G": secrets.Secret("hunter2-wifi")})
+    keyfile = build.feeds(config, s)["wifi:home 5G"]().decode()
+    assert "ssid=home 5G" in keyfile and "psk=hunter2-wifi" in keyfile
+    assert model.validate(replace(DEV, wifi=("a/b",)))[0].field == "wifi"
+
+
+def test_nmcli_terse_lines_split_at_unescaped_colons_only() -> None:
+    assert wizard.terse("cafe\\:net:802-11-wireless") == ["cafe:net", "802-11-wireless"]
+    assert wizard.terse("802-11-wireless-security.psk:a\\\\b:c") == [
+        "802-11-wireless-security.psk",
+        "a\\b",
+        "c",
+    ]
+
+
+def test_iwd_networks_are_read_with_their_encoded_names(tmp_path: Path) -> None:
+    (tmp_path / "home.psk").write_text("[Security]\nPassphrase=one two\n")
+    (tmp_path / f"={'café net'.encode().hex()}.psk").write_text("[Security]\nPassphrase=x\n")
+    (tmp_path / "open.open").write_text("")
+    assert wizard.iwd(tmp_path) == {"home": "one two", "café net": "x"}
+    assert wizard.iwd(tmp_path / "missing") == {}
+
+
+def test_recovery_key_comes_from_systemd_cryptenroll_and_is_only_shown() -> None:
+    config = replace(DEV, recovery_key=True)
+    selection = workloads.resolve(config, workloads.catalog())
+    steps = build.plan(config, selection, build.Target("x.img", 2**34, image=True), build.Ids())
+    (step,) = [s for s in steps if s.argv[:1] == ("systemd-cryptenroll",)]
+    assert "--recovery-key" in step.argv and step.stdin == "passphrase" and step.show
+    names = [s.what for s in steps]
+    assert names.index(step.what) < names.index("open the root")
+    assert model.loads(model.dumps(config)).recovery_key
+
+
+def test_a_failed_build_cleans_up_and_chroot_drops_tmpdir(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[list[str]] = []
+
+    def fake(argv: list[str], **_: object) -> object:
+        ran.append(argv)
+        return type("Done", (), {"returncode": 1 if argv[0] == "false" else 0, "stdout": b""})()
+
+    monkeypatch.setattr("wraithdock.stick.build.subprocess.run", fake)
+    steps = [
+        build.Step("attach", ("losetup",), capture="loop1"),
+        build.Step("fails", ("false",)),
+        build.Step("unmount", ("umount", "-R", build.MNT), teardown=True),
+        build.Step("detach", ("losetup", "--detach", "{loop1}", "{loop2}"), teardown=True),
+    ]
+    with pytest.raises(RuntimeError):
+        build.run(steps, {}, lambda _: None)
+    assert ["umount", "-R", build.MNT] in ran and ["losetup", "--detach", ""] in ran
+    assert build.CHROOT[:3] == ("env", "-u", "TMPDIR")
+
+
+def test_source_components_are_built_on_the_builder_then_installed_and_checked() -> None:
+    """PROF-16/24: no makepkg inside the new root; a clean-chroot build per component, one
+    pacstrap -U with the creation's snapshot, then the DKMS check."""
+    steps = build.source_steps(["zfs-dkms", "git+https://example.org/a/tool.git"])
+    whats = [s.what for s in steps]
+    assert whats[:2] == [
+        "build zfs-dkms from source",
+        "build git+https://example.org/a/tool.git from source",
+    ]
+    assert steps[0].argv[-4:] == (
+        "build-source",
+        "zfs-dkms",
+        build.MNT,
+        f"{build.MNT}/../wd-pacman.conf",
+    )
+    assert (
+        "pacstrap -C" in steps[2].argv[-1]
+        and "wd-pacman.conf -U" in steps[2].argv[-1]
+        and steps[3].argv[-2:] == ("check-dkms", build.MNT)
+    )
+    assert build.source_steps([]) == []
+
+
+def test_additions_from_aur_git_and_directories_are_built(tmp_path: Path) -> None:
+    config = replace(
+        DEV,
+        add_packages=("htop", "aur:yay-bin", "git+https://example.org/a/tool.git", "/srv/p/mine"),
+    )
+    sel = workloads.resolve(config, workloads.catalog())
+    assert "htop" in sel.packages
+    assert {"aur:yay-bin", "git+https://example.org/a/tool.git", "/srv/p/mine"} <= set(sel.aur)
+
+
+# -- the Individual packages tab (PROF-23..25) ---------------------------------------------------
+
+RUST = replace(DEV, workloads=("core", "rust"))
+
+
+def test_every_package_shows_which_workloads_chose_it() -> None:
+    rows = {r.name: r for r in workloads.rows(RUST, workloads.catalog())}
+    core_pkg = workloads.catalog()["core"].packages[0]
+    rust_pkg = workloads.catalog()["rust"].packages[0]
+    assert rows[core_pkg].required and "Core" in rows[core_pkg].origin
+    assert not rows[rust_pkg].required and rows[rust_pkg].checked
+    assert "Rust" in rows[rust_pkg].origin
+
+
+def test_unchecking_removes_checking_restores_and_additions_go_away_again() -> None:
+    rust_pkg = workloads.catalog()["rust"].packages[0]
+    c = workloads.toggle(RUST, rust_pkg, False)
+    assert c.remove_packages == (rust_pkg,)
+    assert not {r.name: r for r in workloads.rows(c, workloads.catalog())}[rust_pkg].checked
+    assert workloads.toggle(c, rust_pkg, True).remove_packages == ()
+    c = workloads.add(RUST, "htop")
+    assert c.add_packages == ("htop",)
+    assert workloads.toggle(c, "htop", False).add_packages == ()
+
+
+def test_a_required_package_cannot_be_unchecked() -> None:
+    core_pkg = workloads.catalog()["core"].packages[0]
+    with pytest.raises(ValueError, match="Core"):
+        workloads.toggle(RUST, core_pkg, False)
+
+
+def test_additions_are_validated_and_stored_as_written() -> None:
+    """PROF-25: the profile keeps workloads plus additions and removals, not a flat list."""
+    c = workloads.add(RUST, "aur:yay-bin")
+    c = workloads.add(c, "git+https://example.org/a/tool.git")
+    c = workloads.add(c, "aur:yay-bin")  # once only
+    assert c.add_packages == ("aur:yay-bin", "git+https://example.org/a/tool.git")
+    assert c.workloads == RUST.workloads
+    for bad in ("git+ssh://x/y", "-rf", "a b", ""):
+        with pytest.raises(ValueError):
+            workloads.add(RUST, bad)
+
+
+def test_repository_search_reads_pacman_ss() -> None:
+    out = (
+        "extra/ripgrep 14.1.1-1 [installed]\n"
+        "    A search tool that combines the usability of ag with the raw speed of grep\n"
+        "extra/ripgrep-all 0.10.6-1\n    rga: ripgrep, but also search in PDFs\n"
+    )
+    found = workloads.search_repo("ripgrep", lambda argv: out)
+    assert [(f.name, f.repo) for f in found] == [("ripgrep", "extra"), ("ripgrep-all", "extra")]
+    assert found[0].spec == "ripgrep" and "raw speed" in found[0].description
+
+
+def test_aur_search_reads_the_rpc_answer_and_marks_the_spec() -> None:
+    answer = json.dumps({"version": 5, "type": "search", "resultcount": 2, "results": [
+        {"Name": "yay-bin", "Version": "12.4.2-1", "Description": "AUR helper"},
+        {"Name": "../evil", "Version": "1", "Description": "x"},
+    ]}).encode()  # fmt: skip
+    found = workloads.parse_aur(answer)
+    assert [(f.name, f.repo, f.spec) for f in found] == [("yay-bin", "aur", "aur:yay-bin")]
+    assert workloads.parse_aur(b"not json") == []
+
+
+# -- the Containers workload (PROF-07) -----------------------------------------------------------
+
+DOCKER = replace(DEV, workloads=("core", "containers"))
+
+
+def plan_for(config: model.StickConfig) -> list[build.Step]:
+    sel = workloads.resolve(config, workloads.catalog())
+    return build.plan(config, sel, build.Target("x.img", 2**36, image=True), build.Ids())
+
+
+def test_rootful_docker_puts_the_developer_in_the_docker_group() -> None:
+    """The documented, root-equivalent default: the daemon runs, the developer may use it."""
+    sel = workloads.resolve(DOCKER, workloads.catalog())
+    assert "docker" in sel.services and "docker-rootless-extras" not in sel.aur
+    useradd = next(s for s in plan_for(DOCKER) if s.what == "user dev")
+    assert "docker" in useradd.argv[useradd.argv.index("-G") + 1].split(",")
+
+
+def test_rootless_docker_has_no_system_daemon_and_no_docker_group() -> None:
+    rootless = replace(DOCKER, docker_rootless=True)
+    sel = workloads.resolve(rootless, workloads.catalog())
+    assert "docker" not in sel.services and "docker" in sel.services_disabled
+    assert "docker-rootless-extras" in sel.aur
+    steps = plan_for(rootless)
+    useradd = next(s for s in steps if s.what == "user dev")
+    assert "docker" not in useradd.argv[useradd.argv.index("-G") + 1].split(",")
+    argvs = [" ".join(s.argv) for s in steps]
+    assert any("--add-subuids" in a and "dev" in a for a in argvs)
+    assert any("--global enable docker.socket" in a for a in argvs)
+    env = next(s for s in steps if s.file == "etc/profile.d/docker-rootless.sh")
+    assert "XDG_RUNTIME_DIR/docker.sock" in env.content
+
+
+def test_rootless_needs_the_containers_workload() -> None:
+    problems = model.validate(replace(DEV, docker_rootless=True))
+    assert any(p.field == "workloads" and "Containers" in p.message for p in problems)
+
+
+def test_docker_never_listens_on_tcp() -> None:
+    """PROF-07: no daemon.json hosts and no -H tcp:// anywhere in the plan."""
+    for config in (DOCKER, replace(DOCKER, docker_rootless=True)):
+        text = " ".join(" ".join(s.argv) + s.content for s in plan_for(config))
+        assert "tcp://" not in text
+
+
+def test_the_rootless_socket_is_enabled_after_its_package_is_installed() -> None:
+    whats = [s.what for s in plan_for(replace(DOCKER, docker_rootless=True))]
+    installed = whats.index("install the packages built from source")
+    assert whats.index("rootless Docker in every user session") > installed
+    assert whats.index("subordinate user and group IDs for dev") > whats.index("user dev")
+
+
+# -- server workloads and licences (PROF-19, PROF-21) --------------------------------------------
+
+
+def test_server_services_ship_disabled_unless_started_at_boot() -> None:
+    web = replace(DEV, workloads=("core", "web"))
+    selection = workloads.resolve(web, workloads.catalog())
+    assert "nginx" in selection.services_disabled and "nginx" not in selection.services
+    started = workloads.resolve(replace(web, start_services=("nginx",)), workloads.catalog())
+    assert "nginx" in started.services and "nginx" not in started.services_disabled
+    assert "httpd" in started.services_disabled
+
+
+def test_only_the_chosen_workloads_server_services_can_start_at_boot() -> None:
+    with pytest.raises(ValueError, match="mariadb"):
+        workloads.resolve(replace(DEV, start_services=("mariadb",)), workloads.catalog())
+
+
+def test_a_profile_with_started_services_and_licences_round_trips() -> None:
+    config = replace(
+        DEV,
+        workloads=("core", "web"),
+        start_services=("nginx",),
+        accepted_licences=("unrar",),
+    )
+    assert model.loads(model.dumps(config)) == config
+
+
+def test_server_configs_listen_on_localhost_only(tmp_path: Path) -> None:
+    from wraithdock.stick import servers
+
+    nginx = tmp_path / "etc/nginx/nginx.conf"
+    httpd = tmp_path / "etc/httpd/conf/httpd.conf"
+    for f in (nginx, httpd):
+        f.parent.mkdir(parents=True)
+    nginx.write_text("http {\n    server {\n        listen       80;\n        server_name  x;\n")
+    httpd.write_text("ServerRoot /etc/httpd\nListen 80\n#Listen 12.34.56.78:80\n")
+    (tmp_path / "etc/my.cnf.d").mkdir(parents=True)
+    done = servers.localhost_only(tmp_path)
+    assert "listen       127.0.0.1:80;" in nginx.read_text()
+    assert "\nListen 127.0.0.1:80\n" in httpd.read_text()
+    assert "#Listen 12.34.56.78:80" in httpd.read_text()
+    cnf = (tmp_path / "etc/my.cnf.d/wraithdock-localhost.cnf").read_text()
+    assert "[mysqld]" in cnf and "bind-address=127.0.0.1" in cnf
+    assert len(done) == 3
+    assert servers.localhost_only(tmp_path) == done  # idempotent: nothing rewritten twice
+    assert nginx.read_text().count("127.0.0.1") == 1
+
+
+def test_the_plan_makes_servers_localhost_only() -> None:
+    steps, _ = make_plan(replace(DEV, workloads=("core", "web"), start_services=("nginx",)))
+    names = [s.what for s in steps]
+    local = names.index("server services listen on localhost only (PROF-19)")
+    assert local < names.index("enable services")
+
+
+def test_licensed_components_need_explicit_acceptance() -> None:
+    catalog = workloads.catalog()
+    vms = replace(DEV, workloads=("core", "vms"))
+    assert workloads.unaccepted(vms, catalog) == {}
+    vmware = replace(vms, add_packages=("vmware-workstation",))
+    assert list(workloads.unaccepted(vmware, catalog)) == ["vmware-workstation"]
+    accepted = replace(vmware, accepted_licences=("vmware-workstation",))
+    assert workloads.unaccepted(accepted, catalog) == {}
+    agents = replace(DEV, workloads=("core", "ai-agents"))
+    assert list(workloads.unaccepted(agents, catalog)) == ["ai-agents"]
+    unrar = replace(DEV, workloads=("core", "archives"), add_packages=("unrar",))
+    assert list(workloads.unaccepted(unrar, catalog)) == ["unrar"]
+
+
+def test_no_default_profile_or_preset_preselects_a_licensed_component() -> None:
+    catalog = workloads.catalog()
+    for preset in model.PRESETS:
+        config = model.with_preset(DEV, preset)
+        assert workloads.unaccepted(config, catalog) == {}
+    licensed = {k for w in catalog.values() for k in w.licences}
+    assert licensed and not licensed & set(model.StickConfig("x", ()).workloads)
+
+
+def test_create_refuses_unaccepted_licences(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    profile = tmp_path / "p.toml"
+    model.save(replace(DEV, workloads=("core", "ai-agents")), profile)
+    argv = [
+        "create",
+        "--profile",
+        str(profile),
+        "--image-file",
+        str(tmp_path / "x.img"),
+        "--size",
+        "64G",
+    ]
+    assert cli.main([*argv, "--dry-run", "--skip-size-check"]) == 2
+    assert "ai-agents" in capsys.readouterr().err
+
+
+def test_accepting_records_and_declining_drops_the_component() -> None:
+    catalog = workloads.catalog()
+    config = replace(
+        DEV, workloads=("core", "vms", "ai-agents"), add_packages=("vmware-workstation",)
+    )
+    taken = workloads.settle_licence(config, "vmware-workstation", True)
+    assert taken.accepted_licences == ("vmware-workstation",)
+    dropped = workloads.settle_licence(config, "vmware-workstation", False)
+    assert "vmware-workstation" not in dropped.add_packages and "vms" in dropped.workloads
+    agents = workloads.settle_licence(config, "ai-agents", False)
+    assert "ai-agents" not in agents.workloads
+    assert list(workloads.unaccepted(agents, catalog)) == ["vmware-workstation"]
+
+
+def test_the_wizard_states_hardware_prerequisites() -> None:
+    catalog = workloads.catalog()
+    assert "VT-x/AMD-V" in workloads.prerequisites(catalog["vms"])
+    assert "Vulkan" in workloads.prerequisites(catalog["windows"])
+    assert workloads.prerequisites(catalog["python"]) == ""
+
+
+def test_user_workloads_join_the_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PROF-22: one manifest file in ~/.config/wraithdock/workloads/ is one more workload."""
+    monkeypatch.delenv("SUDO_USER", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    own = tmp_path / "wraithdock/workloads"
+    own.mkdir(parents=True)
+    (own / "lab-tools.toml").write_text(
+        'schema = 1\nname = "Lab tools"\ndescription = "mine"\npackages = ["nmap"]\n'
+    )
+    (own / "python.toml").write_text('schema = 1\nname = "Not Python"\ndescription = "x"\n')
+    catalog = workloads.catalog()
+    assert catalog["lab-tools"].packages == ("nmap",) and catalog["python"].name == "Python"
+    selection = workloads.resolve(replace(DEV, workloads=("core", "lab-tools")), catalog)
+    assert selection.packages["nmap"] == ("lab-tools",)
+    (own / "broken.toml").write_text("schema = 7\n")
+    with pytest.raises(ValueError, match="broken"):
+        workloads.catalog()
+
+
+def test_nginx_hands_php_to_php_fpm(tmp_path: Path) -> None:
+    """AC-11: http://localhost/info.php is PHP output from nginx + php-fpm."""
+    from wraithdock.stick import servers
+
+    nginx = tmp_path / "etc/nginx/nginx.conf"
+    nginx.parent.mkdir(parents=True)
+    (tmp_path / "etc/php/php-fpm.d").mkdir(parents=True)
+    nginx.write_text(
+        "    server {\n        listen       80;\n        location / {\n"
+        "            root   /usr/share/nginx/html;\n        }\n"
+        "        #location ~ \\.php$ {\n        #    fastcgi_pass   127.0.0.1:9000;\n"
+    )
+    servers.localhost_only(tmp_path)
+    servers.localhost_only(tmp_path)
+    text = nginx.read_text()
+    assert text.count("fastcgi_pass unix:/run/php-fpm/php-fpm.sock;") == 1
+    assert text.index("fastcgi_pass unix:") < text.index("location / {")
+
+
+# -- desktop session (PROF-17, PROF-18, AC-9) ----------------------------------------------------
+
+TILE = replace(
+    DEV,
+    workloads=("core", "remote-gui", "desktop"),
+    desktop_session="tilewin",
+    display_manager="sddm",
+    add_packages=("wd:failbrauwser",),
+)
+
+
+def test_the_default_session_and_display_manager_are_installed_and_enabled() -> None:
+    selection = workloads.resolve(TILE, workloads.catalog())
+    assert workloads.SESSIONS["tilewin"].package in selection.aur
+    assert "wd:failbrauwser" in selection.aur and "sddm" in selection.packages
+    assert "sddm" in selection.services
+    gnome = replace(TILE, desktop_session="gnome", display_manager="gdm")
+    picked = workloads.resolve(gnome, workloads.catalog())
+    assert "gnome" in picked.packages and "gdm" in picked.services and "sddm" not in picked.packages
+
+
+def test_no_session_means_no_display_manager() -> None:
+    plain = replace(TILE, desktop_session="", display_manager="sddm")
+    assert "sddm" not in workloads.resolve(plain, workloads.catalog()).services
+
+
+def test_session_choices_are_validated() -> None:
+    assert set(model.SESSION_NAMES) == set(workloads.SESSIONS)
+    assert model.validate(TILE) == []
+    fields = {p.field for p in model.validate(replace(TILE, desktop_session="cde"))}
+    assert "desktop_session" in fields
+    fields = {p.field for p in model.validate(replace(TILE, display_manager="xdm"))}
+    assert "display_manager" in fields
+    no_workload = replace(TILE, workloads=("core",))
+    assert "desktop_session" in {p.field for p in model.validate(no_workload)}
+
+
+def test_any_file_manager_goes_with_any_session() -> None:
+    """PROF-18: no fixed pairings."""
+    for session in workloads.SESSIONS:
+        for manager in ("wd:failbrauwser", "thunar", "dolphin", "nautilus"):
+            config = replace(TILE, desktop_session=session, add_packages=(manager,))
+            selection = workloads.resolve(config, workloads.catalog())
+            assert manager in {*selection.packages, *selection.aur}
+
+
+def test_the_plan_makes_the_chosen_session_the_default() -> None:
+    steps, _ = make_plan(TILE)
+    files = {s.file: s.content for s in steps if s.file}
+    user = files["var/lib/AccountsService/users/dev"]
+    assert "Session=tilewin" in user
+    assert "Session=/usr/share/wayland-sessions/tilewin.desktop" in files["var/lib/sddm/state.conf"]
+
+
+# -- secret scan of release packages and the ESP (IMG-22, REL AC-5) ------------------------------
+
+
+# The samples are put together at run time: the sdist carries this file, and the release scan
+# must not find them in it.
+BEGIN = "-----BEGIN "
+
+
+def test_the_secret_scan_finds_keys_hashes_ids_and_tokens(tmp_path: Path) -> None:
+    from wraithdock.stick import scan
+
+    clean = tmp_path / "clean"
+    (clean / "EFI/BOOT").mkdir(parents=True)
+    (clean / "EFI/BOOT/BOOTX64.EFI").write_bytes(b"MZ\0\0" + bytes(64))
+    (clean / "loader.conf").write_text("timeout 3\n# the $6$ prefix marks SHA-512 crypt\n")
+    (clean / "machine-id").write_text("uninitialized\n")
+    assert scan.scan([clean]) == []
+    dirty = tmp_path / "dirty"
+    dirty.mkdir()
+    (dirty / "id").write_text(BEGIN + "OPENSSH PRIVATE KEY-----\nb3Blbg==\n")
+    hashed = "$".join(("", "y", "j9T", "abcdefghijklmnop", "ABCDEFGHIJKLMNOPQRSTUVWXYZ01234"))
+    (dirty / "shadow").write_text(f"dev:{hashed}:1::\n")
+    (dirty / "machine-id").write_text("0123456789abcdef0123456789abcdef\n")
+    (dirty / "ssh_host_ed25519_key").write_text("x")
+    (dirty / "env").write_text("TOKEN=" + "_".join(("ghp", "a" * 36)) + "\n")
+    rules = sorted(f.rule for f in scan.scan([dirty]))
+    assert rules == ["crypt-hash", "github-token", "host-key-file", "machine-id", "private-key"]
+
+
+def test_the_scan_cli_fails_on_a_finding(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "k").write_text(BEGIN + "RSA PRIVATE KEY-----\n")
+    assert cli.main(["scan", str(tmp_path)]) == 1
+    assert "private-key" in capsys.readouterr().out
+    (tmp_path / "k").unlink()
+    assert cli.main(["scan", str(tmp_path)]) == 0
+
+
+def test_the_manifest_lists_each_packages_licences() -> None:
+    """REL-15: the licence review reads the Arch package licences from the manifest."""
+    qi = (
+        "Name            : bash\nVersion         : 5.3\nLicenses        : GPL-3.0-or-later\n"
+        "\nName            : zlib\nLicenses        : Zlib\n"
+        "\nName            : linux-firmware\nLicenses        : GPL-2.0-only  custom\n"
+        "                  LicenseRef-x\n"
+    )
+    assert build.licences(qi) == {
+        "bash": ["GPL-3.0-or-later"],
+        "zlib": ["Zlib"],
+        "linux-firmware": ["GPL-2.0-only", "custom", "LicenseRef-x"],
+    }
+
+
+def test_a_workload_can_switch_on_multilib() -> None:
+    """Proton's umu-launcher needs the 32-bit libraries: the Windows apps workload asks for
+    multilib, and both the creation and the stick's own pacman configuration carry it."""
+    from wraithdock.stick import build, workloads
+
+    windows = workloads.catalog()["windows"]
+    assert windows.repositories == ("multilib",)
+    conf = build.pacman_conf("2026/12/01", ("multilib",))
+    assert "\n[multilib]\nServer = https://archive.archlinux.org/repos/2026/12/01/" in conf
+    with pytest.raises(ValueError, match="repositories"):
+        workloads.parse("x", 'schema = 1\nname = "x"\ndescription = "x"\nrepositories = ["evil"]\n')
+
+
+def test_the_package_check_can_ask_the_sticks_own_repositories(tmp_path: Path) -> None:
+    """A workload's extra repository (multilib) may be missing on the builder: the check syncs
+    a database of its own from the stick's pacman.conf and asks that one."""
+    from unittest import mock
+
+    from wraithdock.stick import workloads
+
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_: object) -> mock.Mock:
+        calls.append(argv)
+        return mock.Mock(stdout="lib32-x\n")
+
+    with mock.patch("subprocess.run", run):
+        query = workloads.sync_view("[options]\n[multilib]\n", tmp_path)
+        assert workloads.missing(["lib32-x"], query) == []
+    assert (tmp_path / "pacman.conf").read_text() == "[options]\n[multilib]\n"
+    view = ["pacman", "--config", str(tmp_path / "pacman.conf"), "--dbpath", str(tmp_path / "db")]
+    assert calls[0] == [*view, "-Sy"] and calls[1][:5] == view
+
+
+def test_the_previous_kernel_hook_runs_before_mkinitcpio_removes_the_image() -> None:
+    """IMG-04: pacman runs hooks of one phase in file-name order, and mkinitcpio's
+    60-mkinitcpio-remove deletes /boot/vmlinuz-linux before the upgrade."""
+    from wraithdock.stick import build
+
+    files = build.system_files(DEV, build.Ids(), build.Target("/dev/null", 2**34, image=True))
+    hook = "etc/pacman.d/hooks/10-wraithdock-previous-kernel.hook"
+    assert Path(hook).name < "60-mkinitcpio-remove.hook"
+    assert "PreTransaction" in files[hook]
+
+
+def test_the_previous_kernel_keeps_its_modules_across_the_upgrade(tmp_path: Path) -> None:
+    """IMG-04: pacman deletes the old kernel's module tree; without it the previous entry
+    cannot mount /boot. The hooks set it aside and put it back, and drop it one upgrade later."""
+    from wraithdock.stick import build
+
+    files = build.system_files(DEV, build.Ids(), build.Target("/dev/null", 2**34, image=True))
+    assert "PostTransaction" in files["etc/pacman.d/hooks/90-wraithdock-previous-modules.hook"]
+    keep = files["usr/local/lib/wraithdock/keep-previous-kernel.sh"]
+    restore = files["usr/local/lib/wraithdock/restore-previous-modules.sh"]
+    env = {"PATH": os.environ["PATH"], "WRAITHDOCK_ROOT": str(tmp_path)}
+    modules = tmp_path / "usr/lib/modules"
+
+    def install(version: str) -> None:
+        tree = modules / version
+        (tree / "kernel").mkdir(parents=True)
+        (tree / "pkgbase").write_text("linux\n")
+        (tree / "kernel/vfat.ko.zst").write_text(version)
+        (tmp_path / "boot/vmlinuz-linux").write_text(version)
+        (tmp_path / "boot/initramfs-linux.img").write_text(version)
+
+    def upgrade(old: str, new: str) -> None:
+        subprocess.run(["sh", "-c", keep], input="linux\n", env=env, text=True, check=True)
+        shutil.rmtree(modules / old)  # what pacman does to the old package's files
+        install(new)
+        subprocess.run(["sh", "-c", restore], env=env, check=True)
+
+    (tmp_path / "boot").mkdir()
+    install("7.1-arch1-1")
+    upgrade("7.1-arch1-1", "7.2-arch1-1")
+    assert (tmp_path / "boot/vmlinuz-linux-previous").read_text() == "7.1-arch1-1"
+    assert (modules / "7.1-arch1-1/kernel/vfat.ko.zst").read_text() == "7.1-arch1-1"
+    assert (modules / "7.2-arch1-1/kernel/vfat.ko.zst").exists()
+    assert not (modules / ".wraithdock-previous").exists()
+    upgrade("7.2-arch1-1", "7.3-arch1-1")
+    assert sorted(p.name for p in modules.iterdir()) == ["7.2-arch1-1", "7.3-arch1-1"]
+    assert (tmp_path / "boot/vmlinuz-linux-previous").read_text() == "7.2-arch1-1"
+
+
+def test_a_cut_off_download_is_tried_again(tmp_path: Path) -> None:
+    """An Arch mirror resetting its streams fails one pacstrap transaction, not the stick."""
+    from wraithdock.stick import build
+
+    counter = tmp_path / "tries"
+    flaky = f'n=$(cat {counter} 2>/dev/null || echo 0); echo $((n+1)) > {counter}; [ "$n" -ge 1 ]'
+    done = subprocess.run(["sh", "-c", build.RETRY, "pacstrap", "sh", "-c", flaky],
+                          capture_output=True, text=True, env={"PATH": os.environ["PATH"]}
+                          | {"RETRY_PAUSE": "0"})  # fmt: skip
+    assert done.returncode == 0 and counter.read_text().strip() == "2", done.stderr
+    assert "pacstrap failed, trying again (1 of 2)" in done.stderr

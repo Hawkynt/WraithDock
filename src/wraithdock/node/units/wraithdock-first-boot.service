@@ -1,0 +1,16 @@
+# Vendor tools a stick could not carry, installed once as the user (PRD-08 PROF-08).
+# Retried at every login session start until it has succeeded once.
+[Unit]
+Description=WraithDock first-boot installs
+ConditionPathExists=/usr/share/wraithdock/first-boot.json
+ConditionPathExists=!%h/.local/state/wraithdock/first-boot.done
+ConditionUser=!@system
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/wraithdock-node first-boot
+
+[Install]
+WantedBy=default.target

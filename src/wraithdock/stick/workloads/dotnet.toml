@@ -1,0 +1,10 @@
+schema = 1
+name = ".NET"
+description = "Side-by-side .NET SDKs."
+packages = ["dotnet-sdk", "aspnet-runtime"]
+optional = ["dotnet-sdk-8.0", "mono"]
+aur = []
+aur_optional = []
+services = []
+services_disabled = []
+requires = []

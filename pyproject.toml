@@ -33,12 +33,16 @@ test = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
 wraithdock = "wraithdock.client.cli:main"
 wraithdock-node = "wraithdock.node.cli:main"
 wraithdock-stick = "wraithdock.stick.cli:main"
+wraithdock-ui = "wraithdock.client.ui:main"
 
 [tool.setuptools.dynamic]
 version = { file = "VERSION" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+wraithdock = ["py.typed", "**/*.toml", "**/*.txt", "**/*.service", "**/*.socket", "**/PKGBUILD"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -60,10 +64,16 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "S", "SIM"]
+# WraithDock drives upstream CLIs with argv lists everywhere (PRD-00 X-05): S603/S607 would flag
+# every call. Shell use stays caught by S602/S604/S605.
+ignore = ["S603", "S607"]
 
 [tool.ruff.lint.per-file-ignores]
-# Tests and the harness run fixed argv lists of their own: S603/S607 would flag every one.
-"tests/**" = ["S101", "S603", "S607"]
+"tests/**" = ["S101"]
+
+[[tool.mypy.overrides]]
+module = ["gi", "gi.*", "xpra", "xpra.*", "cairo"]
+ignore_missing_imports = true
 
 [tool.mypy]
 strict = true

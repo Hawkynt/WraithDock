@@ -1,0 +1,243 @@
+"""What runs on the node, and starting or stopping it (PRD-03 NODE-08..13).
+
+Everything is read from or handed to upstream tools: tmux, Xpra, systemd user units, desktop
+entries. Launch requests carry argv lists or desktop-entry IDs; a desktop entry's Exec line is
+split with shlex and its field codes dropped, and it never reaches a shell (NODE-11, X-05).
+"""
+
+from __future__ import annotations
+
+import base64
+import configparser
+import json
+import os
+import re
+import shlex
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from wraithdock import __version__
+
+DISPLAY = 100
+FIELD_CODE = re.compile(r"^%[fFuUdDnNickvm]$")
+
+
+def _run(*argv: str) -> str:
+    return subprocess.run(argv, capture_output=True, text=True, check=False).stdout
+
+
+def inventory() -> dict[str, Any]:
+    def jsonish(text: str) -> Any:
+        try:
+            return json.loads(text)
+        except ValueError:
+            return None
+
+    os_release = dict(re.findall(r'^(\w+)="?(.*?)"?$', Path("/etc/os-release").read_text(), re.M))
+    return {
+        "os": {k: os_release.get(k, "") for k in ("ID", "NAME", "VERSION_ID", "BUILD_ID")},
+        "cpu": jsonish(_run("lscpu", "-J")),
+        "memory_kib": int(re.findall(r"MemTotal:\s+(\d+)", Path("/proc/meminfo").read_text())[0]),
+        "disks": jsonish(_run("lsblk", "-J", "-b", "-o", "NAME,SIZE,TYPE,MODEL,TRAN,FSTYPE")),
+        "pci": [
+            line for line in _run("lspci", "-mm").splitlines() if "VGA" in line or "3D" in line
+        ],
+        "gpu": _run(
+            "sh", "-c", "glxinfo -B 2>/dev/null | grep -E 'renderer string|version string'"
+        ),
+        "version": __version__,
+    }
+
+
+def sessions(runtime: Path) -> dict[str, Any]:
+    fmt = "#{session_name}\t#{session_created}\t#{session_attached}\t#{session_activity}"
+    tmux = [
+        dict(zip(("name", "created", "attached", "activity"), line.split("\t"), strict=True))
+        for line in _run("tmux", "list-sessions", "-F", fmt).splitlines()
+        if line.count("\t") == 3
+    ]
+    # `xpra list` names a display once per socket directory and keeps the sockets of earlier
+    # boots: one entry per display, live wins, and one that is not live and has no instance file
+    # (the runtime directory starts empty on every boot) belongs to no display of this boot (AC-5)
+    found: dict[int, dict[str, Any]] = {}
+    for line in _run("xpra", "list").splitlines():
+        if m := re.search(r"(LIVE|DEAD|UNKNOWN) session at :(\d+)", line):
+            ident = runtime / f"wd-display-{m[2]}.id"
+            entry = {
+                "display": int(m[2]),
+                "state": m[1].lower(),
+                "instance": ident.read_text().strip() if ident.exists() else "",
+            }
+            if entry["state"] != "live" and not entry["instance"]:
+                continue
+            if found.get(int(m[2]), {}).get("state") != "live":
+                found[int(m[2])] = entry
+    displays = [found[n] for n in sorted(found)]
+    props = "Id,ActiveState,Result,ExecMainStatus,ExecMainStartTimestamp,ExecMainExitTimestamp"
+    jobs = []
+    units = _run("systemctl", "--user", "list-units", "--all", "--plain", "--no-legend", "wd-job-*")
+    for unit in (line.split()[0] for line in units.splitlines() if line.strip()):
+        shown = _run("systemctl", "--user", "show", "-p", props, unit)
+        jobs.append(dict(line.split("=", 1) for line in shown.splitlines() if "=" in line))
+    return {"tmux": tmux, "displays": displays, "jobs": jobs}
+
+
+def desktop_entries(dirs: list[Path] | None = None) -> dict[str, dict[str, str]]:
+    """Applications by desktop-file ID, earlier XDG data dirs winning (NODE-10)."""
+    if dirs is None:
+        data = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")
+        home = os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share"))
+        dirs = [Path(d) / "applications" for d in [home, *data]]
+    apps: dict[str, dict[str, str]] = {}
+    for base in dirs:
+        for path in sorted(base.rglob("*.desktop")) if base.is_dir() else []:
+            app_id = str(path.relative_to(base)).replace("/", "-")
+            if app_id in apps:
+                continue
+            ini = configparser.ConfigParser(interpolation=None, strict=False)
+            try:
+                ini.read(path, encoding="utf-8")
+                e = ini["Desktop Entry"]
+            except (configparser.Error, KeyError, UnicodeDecodeError):
+                continue
+            if (
+                e.get("Type") != "Application"
+                or e.getboolean("NoDisplay", False)
+                or e.getboolean("Hidden", False)
+            ):
+                continue
+            apps[app_id] = {
+                "id": app_id,
+                "name": e.get("Name", app_id),
+                "icon": e.get("Icon", ""),
+                "categories": e.get("Categories", ""),
+                "terminal": e.get("Terminal", "false"),
+                "exec": e.get("Exec", ""),
+            }
+    return apps
+
+
+def icon_png(name: str) -> str:
+    """The icon as base64 PNG of at most 64 px, or '' (NODE-10)."""
+    if not name:
+        return ""
+    candidates = (
+        [Path(name)]
+        if name.startswith("/")
+        else [
+            Path(f"/usr/share/icons/hicolor/{s}x{s}/apps/{name}.png") for s in (64, 48, 32, 24, 16)
+        ]
+        + [Path(f"/usr/share/pixmaps/{name}.png")]
+    )
+    for path in candidates:
+        if path.suffix == ".png" and path.is_file() and path.stat().st_size < 256 * 1024:
+            return base64.b64encode(path.read_bytes()).decode()
+    return ""
+
+
+def apps() -> list[dict[str, str]]:
+    return [
+        {k: v for k, v in a.items() if k != "exec"} | {"icon_png": icon_png(a["icon"])}
+        for a in desktop_entries().values()
+    ]
+
+
+def exec_argv(exec_line: str) -> list[str]:
+    """Desktop Exec to argv: shlex-split, field codes dropped, `%%` unescaped (NODE-11)."""
+    return [a.replace("%%", "%") for a in shlex.split(exec_line) if not FIELD_CODE.match(a)]
+
+
+def launch(
+    kind: str, app_id: str = "", argv: list[str] | None = None, display: int = DISPLAY
+) -> str:
+    if app_id:
+        entry = desktop_entries().get(app_id)
+        if entry is None:
+            raise LookupError(f"no application {app_id!r}")
+        argv = exec_argv(entry["exec"])
+        kind = "tui" if entry["terminal"] == "true" and kind == "gui" else kind
+    if not argv or not all(isinstance(a, str) for a in argv):
+        raise ValueError("launch needs an argv list of strings")
+    if kind == "gui":
+        _ensure_display(display)
+        subprocess.run(
+            ["xpra", "control", f":{display}", "start", *argv], check=True, capture_output=True
+        )
+        return f"gui:{display}:{argv[0]}"
+    if kind == "desktop":  # CMP-04: a whole virtual desktop, for apps seamless mode cannot show
+        used = {d["display"] for d in sessions(Path("/run/user") / str(os.getuid()))["displays"]}
+        display = free_display(used)
+        subprocess.run(desktop_argv(display, argv), check=True, capture_output=True)
+        return f"desktop:{display}:{argv[0]}"
+    if kind == "tui":
+        _ensure_tmux()
+        out = _run(
+            "tmux",
+            "new-window",
+            "-P",
+            "-F",
+            "#{session_name}:#{window_id}",
+            "-t",
+            "wd",
+            "--",
+            *argv,
+        )
+        return f"tui:{out.strip()}"
+    if kind == "job":
+        unit = f"wd-job-{os.urandom(4).hex()}"
+        subprocess.run(
+            ["systemd-run", "--user", "--collect", f"--unit={unit}", "--", *argv],
+            check=True,
+            capture_output=True,
+        )
+        return f"job:{unit}"
+    raise ValueError(f"unknown launch kind {kind!r}")
+
+
+def stop(session: str) -> None:
+    """Terminates exactly the named workload (NODE-12)."""
+    kind, _, rest = session.partition(":")
+    if kind == "tui":
+        subprocess.run(["tmux", "kill-window", "-t", rest], check=True)
+    elif kind == "job" and rest.startswith("wd-job-"):
+        subprocess.run(["systemctl", "--user", "stop", rest], check=True)
+    elif kind == "desktop":
+        display = int(rest.split(":")[0])
+        subprocess.run(["systemctl", "--user", "stop", f"wd-desktop-{display}"], check=True)
+    elif kind == "display":
+        subprocess.run(
+            ["systemctl", "--user", "stop", f"wraithdock-display@{int(rest)}"], check=True
+        )
+    else:
+        raise ValueError(f"cannot stop {session!r}")
+
+
+X11_SOCKETS = Path("/tmp/.X11-unix")  # noqa: S108 - the X11 socket directory, read only
+DESKTOPS = range(200, 300)  # seamless displays stay below, from DISPLAY up
+
+
+def free_display(used: set[int]) -> int:
+    for display in DESKTOPS:
+        socket = X11_SOCKETS / f"X{display}"  # a display some other X server holds
+        if display not in used and not socket.exists():
+            return display
+    raise LookupError("no free desktop display")
+
+
+def desktop_argv(display: int, argv: list[str]) -> list[str]:
+    """`xpra start-desktop` as a transient user unit that ends with its program. Xpra takes the
+    child as one command line, so the argv is quoted into it, never joined with spaces."""
+    return [
+        "systemd-run", "--user", "--collect", f"--unit=wd-desktop-{display}", "--",
+        "xpra", "start-desktop", f":{display}", "--daemon=no", "--systemd-run=no", "--mdns=no",
+        "--exit-with-children=yes", f"--start-child={shlex.join(argv)}",
+    ]  # fmt: skip
+
+
+def _ensure_display(display: int) -> None:
+    subprocess.run(["systemctl", "--user", "start", f"wraithdock-display@{display}"], check=True)
+
+
+def _ensure_tmux() -> None:
+    subprocess.run(["systemctl", "--user", "start", "wraithdock-tmux"], check=True)

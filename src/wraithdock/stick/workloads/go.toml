@@ -1,0 +1,10 @@
+schema = 1
+name = "Go"
+description = "Go toolchain, gopls, delve."
+packages = ["go", "gopls", "delve"]
+optional = ["golangci-lint"]
+aur = []
+aur_optional = []
+services = []
+services_disabled = []
+requires = []

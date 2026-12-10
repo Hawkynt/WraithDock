@@ -9,6 +9,10 @@ on:
       reason:
         description: 'Why are you cutting this release? (optional, for the audit log)'
         required: false
+      dry_run:
+        description: 'Build, sign and verify everything, but publish nothing (CHECKLIST 8.5)'
+        type: boolean
+        default: false
 
 permissions:
   actions: write
@@ -52,12 +56,22 @@ jobs:
           mode: release
           marker: ${{ env.REL }}
           notes: RELEASE_NOTES.md
+      - name: Add the measured success metrics (PRD-00, CHECKLIST 8.10)
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ ! -f docs/metrics.md ]; then
+            [ "$DRY_RUN" = true ] && { echo "::warning::docs/metrics.md is missing"; exit 0; }
+            echo "::error::docs/metrics.md is missing"; exit 1
+          fi
+          { echo; echo "## Success metrics"; echo; sed '1,/^| Metric/{/^| Metric/!d}' docs/metrics.md; } >> RELEASE_NOTES.md
 
       # main takes changes only from the merge train, automation included. So the changelog is not
       # pushed: commit-generated-file, run on main, proposes it as a `generated` pull request that the
       # next train merges. The tag marks the commit that was released; the changelog naming it lands
       # right after.
       - name: Propose the changelog
+        if: ${{ !inputs.dry_run }}
         uses: Hawkynt/RepositoryTemplate/commit-generated-file@v1
         with:
           file: CHANGELOG.md
@@ -65,7 +79,44 @@ jobs:
       - name: Mark the released commit
         run: echo "REL_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
+      # REL-13: SHA256SUMS and a minisign signature per file, verified against the committed
+      # minisign.pub before anything is published. minisign itself is upstream's 2.0.1 release,
+      # pinned by checksum; the key is Ed25519, so minisign 0.x verifies it too.
+      - name: Sign the artifacts
+        env:
+          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
+          MINISIGN_SHA256: a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d
+        run: |
+          set -euo pipefail
+          if [ -z "$MINISIGN_KEY" ]; then
+            echo "::error::the MINISIGN_KEY secret is not set; a release is never unsigned"; exit 1
+          fi
+          archive="$RUNNER_TEMP/minisign.tar.gz"
+          curl -fsSL -o "$archive" \
+            https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
+          echo "$MINISIGN_SHA256  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" minisign-linux/x86_64/minisign 2>/dev/null
+          minisign="$RUNNER_TEMP/minisign-linux/x86_64/minisign"
+          key="$RUNNER_TEMP/minisign.key"
+          (umask 077; printf '%s\n' "$MINISIGN_KEY" > "$key")
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          "$minisign" -S -s "$key" -t "WraithDock $REL" -m dist/*
+          rm -f "$key"
+          for f in dist/*; do
+            case "$f" in *.minisig) continue ;; esac
+            "$minisign" -V -q -p minisign.pub -m "$f"
+          done
+
+      - name: Keep the signed files for the verification job
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-release
+          path: |
+            dist/
+            RELEASE_NOTES.md
+
       - name: Create GitHub Release (dated marker; tags vYYYYMMDD at the changelog commit)
+        if: ${{ !inputs.dry_run }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.REL }}
@@ -73,3 +124,72 @@ jobs:
           target_commitish: ${{ env.REL_SHA }}
           files: dist/*
           body_path: RELEASE_NOTES.md            # commit-message changelog, not GitHub's PR notes
+
+      # REL-16: the AUR package of this release, built from the tag archive pinned by its checksum.
+      # PKGBUILD and .SRCINFO are attached to the release; with the AUR_SSH_KEY secret set they are
+      # also pushed to aur.archlinux.org/wraithdock.git, whose host key is pinned by the fingerprint
+      # the AUR publishes on its front page.
+      - name: AUR package
+        if: ${{ !inputs.dry_run }}
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          AUR_ED25519: SHA256:RFzBCUItH9LZS0cKB5UE6ceAYhBD5C8GeOBip8Z11+4
+        run: |
+          set -euo pipefail
+          sum=$(curl -fsSL "https://github.com/${{ github.repository }}/archive/refs/tags/$REL.tar.gz" |
+            sha256sum | cut -d' ' -f1)
+          mkdir -p aur
+          python3 packaging/aur/render.py "$REL" "$sum" > aur/PKGBUILD
+          docker run --rm -v "$PWD/aur:/aur" archlinux:base sh -c \
+            'pacman -Sy --noconfirm --needed base-devel >/dev/null && useradd -m b && chown -R b /aur &&
+             su b -c "cd /aur && makepkg --printsrcinfo > .SRCINFO"'
+          cp aur/.SRCINFO aur/wraithdock.SRCINFO && cp aur/PKGBUILD aur/wraithdock.PKGBUILD
+          gh release upload "$REL" aur/wraithdock.PKGBUILD aur/wraithdock.SRCINFO
+          [ -n "$AUR_SSH_KEY" ] || { echo "::notice::AUR_SSH_KEY is not set: push aur/ by hand"; exit 0; }
+          key="$RUNNER_TEMP/aur.key" hosts="$RUNNER_TEMP/aur.hosts"
+          (umask 077; printf '%s\n' "$AUR_SSH_KEY" > "$key")
+          ssh-keyscan -t ed25519 aur.archlinux.org > "$hosts" 2>/dev/null
+          [ "$(ssh-keygen -lf "$hosts" | cut -d' ' -f2)" = "$AUR_ED25519" ] ||
+            { echo "::error::aur.archlinux.org did not show its published host key"; exit 1; }
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$hosts"
+          git clone -q ssh://aur@aur.archlinux.org/wraithdock.git "$RUNNER_TEMP/aur-repo"
+          cp aur/PKGBUILD aur/.SRCINFO "$RUNNER_TEMP/aur-repo/"
+          cd "$RUNNER_TEMP/aur-repo"
+          git add PKGBUILD .SRCINFO  # every release is a new pkgver, so there is always a change
+          git -c user.name=Hawkynt -c user.email=github@synthelicz.de commit -qm "Release $REL"
+          git push -q origin HEAD:master
+          rm -f "$key"
+
+  verify:
+    # REL AC-4: the signatures checked on a machine that took no part in making them, with only
+    # the committed public key and a minisign of its own.
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: minisign.pub
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-release
+          path: signed
+      - name: Verify every file and SHA256SUMS
+        env:
+          MINISIGN_SHA256: a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/minisign.tar.gz"
+          curl -fsSL -o "$archive" \
+            https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
+          echo "$MINISIGN_SHA256  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" minisign-linux/x86_64/minisign 2>/dev/null
+          minisign="$RUNNER_TEMP/minisign-linux/x86_64/minisign"
+          cd signed/dist
+          sha256sum -c SHA256SUMS
+          for f in *; do
+            case "$f" in *.minisig) continue ;; esac
+            "$minisign" -V -p "$GITHUB_WORKSPACE/minisign.pub" -m "$f"
+          done
+          ls -l

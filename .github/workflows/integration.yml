@@ -2,7 +2,7 @@ name: Integration
 
 # The container lab (tests/harness): an Arch node and client booting systemd, Xpra and tmux under
 # Docker, then the M0 transport scenarios (PRD-01 AC-4); the 30-minute gap runs beside the rest.
-# `os_integration` runs here and only here, `performance` advisory. ci.yml calls this as part of the
+# `os_integration` and `end_to_end` (a stick built and booted in QEMU) run here and only here, `performance` advisory. ci.yml calls this as part of the
 # train's full battery once FULL_GATE is `true`; until then the daily run is where it executes.
 on:
   workflow_call: {}
@@ -20,36 +20,124 @@ jobs:
   integration:
     name: integration (${{ matrix.part }})
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: ${{ matrix.timeout || 75 }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - part: lab
-            select: not long_gap
+            select: not long_gap and not client_desktop
+          - part: desktops  # the client on GNOME, KDE Plasma, Sway and Xfce (PRD-11 CMP-01)
+            select: client_desktop
+            desktops: '1'
           - part: long-gap
             select: long_gap
+          - part: stick
+            marker: end_to_end
+            select: not unlock_e2e and not workloads_e2e and not servers_e2e and not desktop_e2e and not update_e2e
+          - part: workloads  # every language workload on one stick (PRD-08 AC-1), the long one
+            marker: end_to_end
+            select: workloads_e2e
+            timeout: 180
+          - part: servers  # web, databases, VMs and Windows apps on one stick (AC-10..12)
+            marker: end_to_end
+            select: servers_e2e
+            timeout: 120
+          - part: desktop  # tileWin and failBrauwser built from source (AC-9)
+            marker: end_to_end
+            select: desktop_e2e
+            timeout: 150
+          - part: update  # a kernel change by update --system (PRD-08 AC-4)
+            marker: end_to_end
+            select: update_e2e
+            timeout: 120
+          - part: unlock  # a second stick image, built with remote unlock (IMG-32)
+            marker: end_to_end
+            select: unlock_e2e
     env:
       TEST_TIER: full
       TEST_RESULTS_DIR: test-results
     steps:
       - uses: actions/checkout@v4
+      - name: room for a stick with every workload
+        if: ${{ contains(fromJSON('["workloads", "desktop", "servers", "desktops"]'), matrix.part) }}
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      - name: the runner's AppArmor profiles stay out of the lab's guests
+        # Ubuntu's profiles attach by path, also to programs inside the lab's containers: the one
+        # for ssh-keyscan denies the guest's Avahi socket, and ssh is confined the same way, so
+        # every .local lookup the tests make fails. Every profile but Docker's own is unloaded
+        # (Docker needs docker-default to build); the runner is thrown away after the job.
+        if: ${{ contains(fromJSON('["lab", "long-gap", "desktops"]'), matrix.part) }}
+        run: |
+          sudo sh -c 'sed -n "s/^\(.*\) (\(enforce\|complain\|kill\|unconfined\|prompt\))$/\1/p" \
+              /sys/kernel/security/apparmor/profiles | grep -vx docker-default |
+            while IFS= read -r p; do printf %s "$p" > /sys/kernel/security/apparmor/.remove || :; done'
+          sudo cat /sys/kernel/security/apparmor/profiles
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python -m pip install -e ".[test]"
       - run: mkdir -p test-results
-      - run: python -m pytest -m os_integration -k "$SELECT" --junitxml="test-results/$PART.xml"
+      - run: python -m pytest -m "$MARKER" -k "$SELECT" --junitxml="test-results/$PART.xml"
         env:
+          MARKER: ${{ matrix.marker || 'os_integration' }}
           SELECT: ${{ matrix.select }}
           PART: ${{ matrix.part }}
+          WD_LAB_DESKTOPS: ${{ matrix.desktops || '0' }}
       - name: performance (advisory)
         if: ${{ matrix.part == 'lab' }}
         continue-on-error: true
         run: python -m pytest -m performance || [ $? = 5 ]
+      - name: what AppArmor still denied
+        if: ${{ always() && contains(fromJSON('["lab", "long-gap", "desktops"]'), matrix.part) }}
+        run: sudo dmesg | grep 'apparmor="DENIED"' | tail -20 || true
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: integration-${{ matrix.part }}
           path: test-results/
 
+  metrics:
+    # The PRD-00 success metrics over every part's results (CHECKLIST 8.10): the run summary
+    # shows them, and metrics.md is the table a release note quotes.
+    needs: integration
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: integration-*
+          path: results
+      - run: python3 tests/harness/metrics.py results | tee metrics.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics
+          path: metrics.md
+
+  packages:
+    name: packages (makepkg + namcap)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: archlinux:base
+    steps:
+      - run: >-
+          pacman -Syu --noconfirm --needed base-devel git namcap python-build python-installer
+          python-setuptools python-wheel
+      - uses: actions/checkout@v4
+      - name: makepkg as an unprivileged user (REL-11)
+        run: |
+          useradd -m builder
+          chown -R builder "$GITHUB_WORKSPACE"
+          cd packaging/arch
+          su builder -c 'makepkg -f --nodeps'
+      - name: namcap, errors fail the job
+        run: |
+          cd packaging/arch
+          namcap PKGBUILD *.pkg.tar.zst | tee namcap.txt
+          ! grep -E ' E: ' namcap.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-packages
+          path: packaging/arch/*.pkg.tar.zst

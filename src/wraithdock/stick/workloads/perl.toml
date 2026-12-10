@@ -1,0 +1,10 @@
+schema = 1
+name = "Perl"
+description = "Perl with cpanminus."
+packages = ["perl", "cpanminus"]
+optional = ["perl-tidy"]
+aur = []
+aur_optional = ["perl-critic"]
+services = []
+services_disabled = []
+requires = []

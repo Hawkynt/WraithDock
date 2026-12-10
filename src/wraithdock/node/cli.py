@@ -1,11 +1,496 @@
-"""`wraithdock-node`: the node command line (specs/PRD-03-node-service.md)."""
+"""`wraithdock-node`: the node side (PRD-03, PRD-04).
+
+Operator commands: init, status, publish, pair, revoke, bindings. The rest are entry points for
+upstream components and are not meant to be typed: `pam-verify` (PAM), `enroll` and `renew`
+(sshd forced commands), `sign-helper` (systemd socket activation), `rpc` (over SSH, JSON).
+"""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import argparse
+import json
+import os
+import pwd
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Sequence
+from importlib.resources import files
+from pathlib import Path
 
-from wraithdock.common.entry import run
+from wraithdock import __version__
+from wraithdock.common.records import RecordError, parse
+from wraithdock.node import discovery, hardware, sessions, state, trust, unlock, updates
+
+SOCKET = "/run/wraithdock-sign.sock"
+RUNTIME = Path("/run/wraithdock")
+LIMIT = 8 * 1024
+
+
+def _out(data: object) -> int:
+    print(json.dumps(data, separators=(",", ":")))
+    return 0
+
+
+def _ask_helper(request: dict[str, object]) -> dict[str, object]:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.connect(SOCKET)
+        s.sendall(json.dumps(request).encode())
+        s.shutdown(socket.SHUT_WR)
+        data = b"".join(iter(lambda: s.recv(65536), b""))
+    reply = parse(data)
+    if "error" in reply:
+        raise SystemExit(f"refused: {reply['error']}")
+    return reply
+
+
+def _peer(sock: socket.socket) -> str:
+    creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+    return pwd.getpwuid(struct.unpack("3i", creds)[1]).pw_name
+
+
+def _dev_user(st: state.State) -> str:
+    return str(st.node().get("user", "dev"))
+
+
+def _port() -> int:
+    out = subprocess.run(["sshd", "-T"], capture_output=True, text=True, check=False).stdout
+    ports = [int(line.split()[1]) for line in out.splitlines() if line.startswith("port ")]
+    return ports[0] if ports else 22
+
+
+def host_fingerprint(root: Path = Path("/")) -> str:
+    key = root / "etc/ssh/ssh_host_ed25519_key.pub"
+    out = subprocess.run(
+        ["ssh-keygen", "-l", "-E", "sha256", "-f", str(key)],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.split()
+    return out[1] if len(out) > 1 else "unknown"
+
+
+def status_text(st: state.State, for_agetty: bool = False) -> str:
+    """The console screen (NODE-15), also written to /etc/issue.d for the login prompt. There the
+    addresses are agetty's own `\\4`/`\\6` escapes, so a later DHCP lease shows up live."""
+    node = st.node()
+    addresses = subprocess.run(
+        ["ip", "-brief", "address"], capture_output=True, text=True, check=False
+    ).stdout
+    ips = [
+        a.split("/")[0]
+        for line in addresses.splitlines()
+        if not line.startswith("lo ")
+        for a in line.split()[2:]
+        if not a.startswith("fe80")
+    ]
+    warning = st.boot_identity(state.root_disk_serial()) if st.root == Path("/") else ""
+    return (
+        f"WraithDock node {node['hostname']}  ({node['id']})\n"
+        f"  addresses   {'\\4  \\6' if for_agetty else ' '.join(ips) or 'none yet'}\n"
+        f"  host key    {host_fingerprint(st.root)}\n"
+        f"  bindings    {len(trust.bindings(st))}\n"
+        f"  pairing     {'OPEN' if trust.window_open(RUNTIME) else 'closed'}"
+        "  (open with: sudo wraithdock-node pair)\n"
+        + (f"  WARNING     {warning}\n" if warning else "")
+        + "".join(f"  missing     {m}\n" for m in hardware.missing(st.root))  # PROF-20
+    )
+
+
+def publish(st: state.State, details: bool = True, advertise: bool = True) -> None:
+    node = st.node()
+    record = discovery.txt(
+        node, trust.window_open(RUNTIME), details, discovery.facts() if details else {}
+    )
+    xml = discovery.service_xml(str(node["hostname"]), _port(), record) if advertise else None
+    discovery.publish(st.root, xml)
+    issue = st.root / "etc/issue.d/50-wraithdock.issue"
+    issue.parent.mkdir(parents=True, exist_ok=True)
+    state.write(issue, status_text(st, for_agetty=True), 0o644)
+
+
+# -- init (NODE-02; run by the stick builder in the new root, or by hand on an existing host) ----
+
+
+def init(root: Path, user: str, hostname: str) -> None:
+    st = state.State(root)
+    node = st.ensure_identity(hostname or (root / "etc/hostname").read_text().strip())
+    state.write(st.path("node.json"), json.dumps(node | {"user": user}) + "\n")
+    state.write(root / trust.SSHD_BASE, trust.sshd_base(st), 0o644)
+    pub = st.path("ca", "user_ca.pub")
+    pub.chmod(0o644)
+    for account in (trust.ENROLL_USER, trust.RENEW_USER):
+        subprocess.run(
+            [
+                "useradd",
+                "--root",
+                str(root),
+                "--system",
+                "--no-create-home",
+                "--shell",
+                "/bin/sh",
+                account,
+            ],
+            check=False,
+            capture_output=True,
+        )
+    subprocess.run(
+        ["usermod", "--root", str(root), "--expiredate", "1", trust.ENROLL_USER],
+        check=False,
+        capture_output=True,
+    )
+    pam = root / "etc/pam.d/sshd"
+    for old in trust.OLD_PAM_LINES:
+        if pam.exists() and old in pam.read_text():
+            pam.write_text(pam.read_text().replace(old, trust.PAM_LINES))
+    if pam.exists() and "wraithdock-node pam-verify" not in pam.read_text():
+        lines = pam.read_text().splitlines(keepends=True)
+        at = 1 if lines and lines[0].startswith("#%PAM") else 0
+        pam.write_text("".join(lines[:at]) + trust.PAM_LINES + "".join(lines[at:]))
+    units = files("wraithdock.node") / "units"
+    for unit in units.iterdir():
+        scope = "user" if unit.name.startswith(USER_UNITS) else "system"
+        dest = root / f"etc/systemd/{scope}" / unit.name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        state.write(dest, unit.read_text(), 0o644)
+    subprocess.run(
+        [
+            "systemctl",
+            f"--root={root}",
+            "enable",
+            "wraithdock-node.service",
+            "wraithdock-sign.socket",
+            "sshd.service",
+            "avahi-daemon.service",
+        ],
+        check=False,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["systemctl", f"--root={root}", "--global", "enable", "wraithdock-first-boot.service"],
+        check=False,
+        capture_output=True,
+    )
+    linger = root / "var/lib/systemd/linger"
+    linger.mkdir(parents=True, exist_ok=True)
+    (linger / user).touch()
+    start_now(root)
+
+
+LIVE_UNITS = ("wraithdock-sign.socket", "wraithdock-node.service")
+
+
+def start_now(root: Path, run: Callable[..., object] = subprocess.run) -> None:
+    """On the running system (root /) the enabled units start now: a stick's start at its first
+    boot, but init on a live node would otherwise leave the enrollment helper's socket absent
+    until a reboot, and every enrollment failing with it. sshd re-reads the config on reload."""
+    if root.resolve() != Path("/"):
+        return
+    run(["systemctl", "daemon-reload"], check=False, capture_output=True)
+    run(["systemctl", "start", *LIVE_UNITS], check=False, capture_output=True)
+    run(["systemctl", "try-reload-or-restart", "sshd.service"], check=False, capture_output=True)
+
+
+# -- commands ------------------------------------------------------------------------------------
+
+
+USER_UNITS = ("wraithdock-display", "wraithdock-tmux", "wraithdock-first-boot")
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="wraithdock-node", description=__doc__.split("\n")[0])
+    p.add_argument("--version", action="version", version=f"wraithdock-node {__version__}")
+    sub = p.add_subparsers(dest="command", required=True)
+    i = sub.add_parser("init", help="make this Arch host a node (idempotent)")
+    i.add_argument("--user", default=os.environ.get("SUDO_USER", "dev"))
+    i.add_argument("--hostname", default="")
+    i.add_argument("--root", type=Path, default=Path("/"))
+    sub.add_parser("status", help="the console status screen")
+    pub = sub.add_parser("publish", help="refresh the DNS-SD record and the console screen")
+    pub.add_argument("--no-details", action="store_true")
+    pub.add_argument("--no-advertise", action="store_true")
+    pr = sub.add_parser("pair", help="open the pairing window (local action only)")
+    pr.add_argument("--minutes", type=int, default=5)
+    rv = sub.add_parser("revoke", help="revoke one binding")
+    rv.add_argument("client_id")
+    sub.add_parser("bindings", help="list bindings")
+    sub.add_parser("generation", help="boot ID and display instances")
+    for hidden in ("pam-verify", "enroll", "sign-helper"):
+        sub.add_parser(hidden, help=argparse.SUPPRESS)
+    rn = sub.add_parser("renew", help=argparse.SUPPRESS)
+    rn.add_argument("client_id")
+    pb = sub.add_parser("prebind", help=argparse.SUPPRESS)  # the stick build's TRUST-20 step
+    pb.add_argument("--root", type=Path, required=True)
+    pb.add_argument("--user", required=True)
+    pb.add_argument("--reply", type=Path, required=True)
+    us = sub.add_parser("unlock-setup", help=argparse.SUPPRESS)  # the stick build's IMG-32 step
+    us.add_argument("--root", type=Path, required=True)
+    up = sub.add_parser("update", help="agents, the system, or both (PRD-08)")
+    what = up.add_mutually_exclusive_group()
+    what.add_argument("--agents", dest="what", action="store_const", const="agents")
+    what.add_argument("--system", dest="what", action="store_const", const="system")
+    what.add_argument("--all", dest="what", action="store_const", const="all")
+    sub.add_parser("first-boot", help=argparse.SUPPRESS)
+    ident = sub.add_parser("identity", help="after a 'moved or cloned' warning (IMG-21)")
+    ident.add_argument("action", choices=["confirm-move", "reinitialize"])
+    wl = sub.add_parser("workloads", help="add or remove workloads on this node (PROF-15)")
+    wl.add_argument("action", choices=["add", "remove", "list"])
+    wl.add_argument("names", nargs="*")
+    rpc = sub.add_parser("rpc", help="one JSON request on stdin, one reply on stdout")
+    rpc.add_argument("op", nargs="?", default="")
+    return p
+
+
+def update(what: str) -> int:
+    """`wraithdock update <node>` runs this in an interactive `sudo` (PROF-10): the system half
+    as root, the agents half as the user who ran sudo."""
+    code = 0
+    if what in ("agents", "all"):
+        user = os.environ.get("SUDO_USER", "")
+        if os.geteuid() == 0 and user:
+            code = subprocess.run(
+                ["runuser", "-u", user, "--", "wraithdock-node", "update", "--agents"], check=False
+            ).returncode
+        else:
+            for tool, old, new in updates.agents(Path.home()):
+                print(f"{tool:32} {old:>12} -> {new}")
+    if what in ("system", "all") and code == 0:
+        if os.geteuid() != 0:
+            print(
+                "the system update needs root: sudo wraithdock-node update --system",
+                file=sys.stderr,
+            )
+            return 4
+        code = updates.system(updates.ask)
+    return code
+
+
+def prebind(root: Path, user: str, request: bytes, reply_path: Path) -> None:
+    """TRUST-20: binds the creating client while the stick is still being built. The new CA signs
+    here and never leaves the encrypted root; the reply goes to a file the client user owns."""
+    st = state.State(root)
+    body = parse(request, LIMIT)
+    answer = trust.enroll(st, body, user) | {
+        "client_id": body["client_id"],
+        "hostname": st.node()["hostname"],
+    }
+    if unlock.enabled(root):  # IMG-32: the pre-bound client may also unlock the initramfs
+        answer["unlock_host_key"] = unlock.authorize(root, str(body["login_pubkey"]))
+    # A new file only, never through a link: this runs as root on a path the user chose
+    fd = os.open(reply_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as out:
+        owner = reply_path.parent.stat()
+        os.fchown(out.fileno(), owner.st_uid, owner.st_gid)
+        out.write(json.dumps(answer))
+
+
+def rpc(op: str, body: dict[str, object]) -> object:
+    """NODE-08..12: the operations a bound client calls over its normal SSH login."""
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+    match op:
+        case "ping":
+            return {"v": 1, "pong": True, "version": __version__}
+        case "generation":
+            return {"v": 1} | state.generation(runtime)
+        case "inventory":
+            return {"v": 1} | sessions.inventory() | {"generation": state.generation(runtime)}
+        case "sessions":
+            return {"v": 1} | sessions.sessions(runtime)
+        case "apps":
+            return {"v": 1, "apps": sessions.apps()}
+        case "launch":
+            argv = body.get("argv")
+            return {
+                "v": 1,
+                "session": sessions.launch(
+                    str(body.get("kind", "gui")),
+                    str(body.get("app_id", "")),
+                    list(argv) if isinstance(argv, list) else None,
+                ),
+            }
+        case "stop":
+            sessions.stop(str(body.get("session", "")))
+            return {"v": 1, "stopped": body.get("session")}
+    raise ValueError(f"unknown operation {op!r}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    return run("wraithdock-node", "Manage this WraithDock node.", argv)
+    args = parser().parse_args(argv)
+    st = state.State()
+    match args.command:
+        case "init":
+            init(args.root, args.user, args.hostname)
+            if args.root == Path("/"):
+                subprocess.run(["systemctl", "daemon-reload"], check=False)
+                subprocess.run(["systemctl", "reload-or-restart", "sshd"], check=False)
+                publish(st)
+            print(f"node initialised for user {args.user}")
+        case "status":
+            try:
+                print(status_text(st), end="")
+            except PermissionError:  # the state is root's: show the screen root last published
+                issue = st.root / "etc/issue.d/50-wraithdock.issue"
+                text = issue.read_text() if issue.exists() else "no status published yet\n"
+                print(text.replace("\\4  \\6", "(see: ip -brief address)"), end="")
+        case "publish":
+            publish(st, not args.no_details, not args.no_advertise)
+        case "generation":
+            return _out(state.generation(Path(f"/run/user/{os.getuid()}")))
+        case "bindings":
+            for b in trust.bindings(st).values():
+                print(f"{b.client_id}  {b.principal}  {b.client_name}  serial {b.serial}")
+        case "revoke":
+            trust.revoke(st, args.client_id)
+            print("revoked; existing SSH sessions keep running until ended (TRUST-18)")
+        case "pair":
+            return pair(st, args.minutes)
+        case "pam-verify":
+            ok = trust.pam_verify(st, RUNTIME, sys.stdin.buffer.read(256))
+            return 0 if ok else 1
+        case "enroll":
+            request = parse(sys.stdin.buffer.read(LIMIT + 1), LIMIT)
+            return _out(_ask_helper(request | {"op": "enroll"}))
+        case "renew":
+            op = (
+                "revoke-self"
+                if os.environ.get("SSH_ORIGINAL_COMMAND") == "revoke-self"
+                else "renew"
+            )
+            return _out(_ask_helper({"op": op, "client_id": args.client_id}))
+        case "sign-helper":
+            return sign_helper(st)
+        case "update":
+            return update(args.what or "all")
+        case "first-boot":
+            return updates.first_boot(Path.home())
+        case "identity":
+            if os.geteuid() != 0:
+                print(
+                    "identity changes need root: sudo wraithdock-node identity …", file=sys.stderr
+                )
+                return 4
+            serial = state.root_disk_serial()
+            if args.action == "confirm-move":
+                st.confirm_move(serial)
+                print(f"move confirmed: this stick is now recorded as serial {serial}")
+            else:
+                user = str(st.node().get("user", "dev"))
+                node = st.reinitialize(serial)
+                init(Path("/"), user, str(node["hostname"]))
+                subprocess.run(["systemctl", "reload-or-restart", "sshd"], check=False)
+                print(f"new identity {node['id']}; every client must bind again")
+            publish(st)
+            return 0
+        case "workloads":
+            if args.action == "list":
+                from wraithdock.stick import workloads
+
+                for w in workloads.catalog().values():
+                    print(f"{w.id:14} {w.description}")
+                return 0
+            if os.geteuid() != 0:
+                print(
+                    "changing workloads needs root: sudo wraithdock-node workloads …",
+                    file=sys.stderr,
+                )
+                return 4
+            return updates.workloads_change(args.action, args.names)
+        case "prebind":
+            prebind(args.root, args.user, sys.stdin.buffer.read(LIMIT + 1), args.reply)
+        case "unlock-setup":
+            unlock.setup(args.root)
+        case "rpc":
+            body = parse(sys.stdin.buffer.read(LIMIT + 1), LIMIT) if not args.op else {}
+            op = args.op or str(body.get("op", ""))
+            try:
+                return _out(rpc(op, body))
+            except (ValueError, LookupError, RecordError) as e:
+                _out({"v": 1, "error": str(e)})
+                return 2
+    return 0
+
+
+def read_request(conn: socket.socket, limit: int, timeout: float = 10.0) -> bytes:
+    """One request from a local peer: at most `limit` bytes, within `timeout` seconds overall.
+    The socket is open to every local account, so neither size nor time is the peer's choice."""
+    deadline, data = time.monotonic() + timeout, b""
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise ValueError("request timed out")
+        conn.settimeout(left)
+        try:
+            chunk = conn.recv(min(65536, limit + 1 - len(data)))
+        except TimeoutError as e:
+            raise ValueError("request timed out") from e
+        if not chunk:
+            return data
+        data += chunk
+        if len(data) > limit:
+            raise ValueError("request too large")
+
+
+def sign_helper(st: state.State) -> int:
+    """One request on the accepted socket (stdin), answered on the same socket."""
+    conn = socket.socket(fileno=sys.stdin.fileno())
+    caller = _peer(conn)
+    try:
+        data = read_request(conn, LIMIT)
+        if st.boot_identity(state.root_disk_serial()):
+            raise PermissionError("identity warning: moved or cloned stick, re-initialize first")
+        reply = trust.handle(st, caller, parse(data, LIMIT), _dev_user(st), _port())
+    except (ValueError, LookupError, PermissionError, RecordError) as e:
+        reply = {"v": 1, "error": str(e)}
+    conn.sendall(json.dumps(reply).encode())
+    publish(st)
+    return 0
+
+
+def pair_screen(hostname: str, minutes: int, fingerprint: str, code: str, uri: str) -> str:
+    """What `pair` shows on the VT; also the node-console screenshot (DESK-18)."""
+    return (
+        f"\nPairing {hostname} for {minutes} min\n  host key  {fingerprint}\n"
+        f"  code      {code[:4]}-{code[4:8]}-{code[8:]}\n\n" + trust.qr(uri)
+    )
+
+
+def pair(st: state.State, minutes: int) -> int:
+    if os.geteuid() != 0:
+        print("pairing needs root: sudo wraithdock-node pair", file=sys.stderr)
+        return 4
+    if warning := st.boot_identity(state.root_disk_serial()):
+        print(f"pairing blocked: {warning}", file=sys.stderr)
+        return 3
+    w = trust.open_window(st, RUNTIME, minutes * 60)
+    publish(st)
+    node = st.node()
+    host_key = Path("/etc/ssh/ssh_host_ed25519_key.pub").read_text()
+    uri = trust.pair_uri(str(node["id"]), str(node["hostname"]), _port(), host_key, w.token)
+
+    def stop(*_: object) -> None:
+        raise KeyboardInterrupt  # SIGTERM (a closed ssh session, a service stop) closes it too
+
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        # The console is the only place the code appears (TRUST-09); flushed at once, because
+        # read through a pipe (ssh, a script) it would otherwise show when the window has closed
+        print(pair_screen(str(node["hostname"]), minutes, host_fingerprint(), w.code, uri),
+              flush=True)  # fmt: skip
+        while trust.window_open(RUNTIME) and not json.loads(
+            trust.window_path(RUNTIME).read_text()
+        ).get("consumed"):
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        trust.close_window(st, RUNTIME)
+        publish(st)
+    print("pairing window closed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

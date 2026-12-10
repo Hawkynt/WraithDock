@@ -1,0 +1,10 @@
+# One Xpra display per instance (PRD-03 NODE-03, NODE-13): a fresh instance ID on every start, no
+# automatic restart after the user ends it, independent of any client or SSH login.
+[Unit]
+Description=WraithDock Xpra display :%i
+
+[Service]
+ExecStartPre=/bin/sh -c 'cat /proc/sys/kernel/random/uuid > %t/wd-display-%i.id'
+ExecStart=/usr/bin/xpra start :%i --daemon=no --systemd-run=no --exit-with-client=no --exit-with-children=no --mdns=no
+ExecStopPost=/bin/rm -f %t/wd-display-%i.id
+Restart=no

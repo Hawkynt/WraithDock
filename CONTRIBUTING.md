@@ -314,3 +314,9 @@ gh workflow run release.yml
 ```
 
 Never cut a release unless explicitly asked.
+
+A release also renders the AUR package of its tag (`packaging/aur/render.py`): `PKGBUILD` and
+`.SRCINFO`, built from the tag archive pinned by its SHA-256, are attached to the release as
+`wraithdock.PKGBUILD` and `wraithdock.SRCINFO`. With the repository secret `AUR_SSH_KEY` (the
+private key of the AUR account that maintains `wraithdock`) the job pushes them to
+`aur.archlinux.org/wraithdock.git` as well; without it, push the two files there by hand.

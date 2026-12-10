@@ -4,6 +4,9 @@
 Description=Xpra display :100 with the counter fixture
 
 [Service]
+# the display's instance ID, as wraithdock-display@.service writes it (NODE-03, RLY-06)
+ExecStartPre=/bin/sh -c 'cat /proc/sys/kernel/random/uuid > %t/wd-display-100.id'
+ExecStopPost=/bin/rm -f %t/wd-display-100.id
 ExecStart=/usr/bin/xpra start :100 --daemon=no --systemd-run=no \
   --exit-with-client=no --exit-with-children=no \
   "--start=python /opt/wd/fixtures/counter.py %t/wd-counter.json"

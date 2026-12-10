@@ -1,0 +1,10 @@
+schema = 1
+name = "Rust"
+description = "rustup with stable toolchain tooling, cargo helpers."
+packages = ["rustup", "sccache"]
+optional = ["cargo-nextest", "cargo-edit"]
+aur = []
+aur_optional = []
+services = []
+services_disabled = []
+requires = []

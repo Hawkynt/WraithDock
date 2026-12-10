@@ -1,0 +1,14 @@
+schema = 1
+name = "Windows apps"
+description = "Wine and Proton (umu) for Windows programs."
+# The open Vulkan drivers, 64- and 32-bit: otherwise pacman picks the first provider of
+# vulkan-driver for umu-launcher, which is NVIDIA's (PROF-20 checks the hardware at boot)
+packages = ["wine", "wine-mono", "wine-gecko", "winetricks", "vulkan-radeon", "vulkan-intel",
+            "lib32-vulkan-radeon", "lib32-vulkan-intel"]
+optional = []
+aur = ["umu-launcher"]
+aur_optional = []
+services = []
+services_disabled = []
+requires = ["vulkan"]  # Proton and DXVK; plain Wine runs without (PROF-20)
+repositories = ["multilib"]  # umu-launcher and Proton need the 32-bit libraries

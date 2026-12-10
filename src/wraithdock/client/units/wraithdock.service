@@ -1,0 +1,12 @@
+[Unit]
+Description=WraithDock client: node probing, launchers and the local socket
+After=graphical-session.target network-online.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/wraithdock serve
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

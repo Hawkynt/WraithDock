@@ -1,0 +1,13 @@
+schema = 1
+name = "Virtual machines"
+description = "QEMU/KVM with libvirt and OVMF."
+packages = ["qemu-full", "libvirt", "edk2-ovmf", "virt-manager", "dnsmasq"]
+optional = ["virtualbox", "virtualbox-host-dkms"]
+aur = []
+aur_optional = ["vmware-workstation", "vagrant"]
+services = []
+services_disabled = ["libvirtd"]
+requires = ["kvm"]
+
+[licences]  # PROF-21: shown in the wizard, accepted explicitly
+vmware-workstation = "VMware Workstation is proprietary software under Broadcom's end user licence agreement, which its installer shows. It is not open source and may not be redistributed."

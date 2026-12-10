@@ -1,0 +1,10 @@
+schema = 1
+name = "Office"
+description = "LibreOffice (VBA macros run only partially)."
+packages = ["libreoffice-fresh"]
+optional = []
+aur = []
+aur_optional = []
+services = []
+services_disabled = []
+requires = []

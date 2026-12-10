@@ -1,0 +1,667 @@
+"""Node state, discovery, pairing and certificates (PRD-03, PRD-04) against a temporary root."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import secrets
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from wraithdock.common import records
+from wraithdock.node import cli, discovery, sessions, state, trust, unlock
+
+
+@pytest.fixture
+def node(tmp_path: Path) -> state.State:
+    st = state.State(tmp_path)
+    (tmp_path / "etc/ssh").mkdir(parents=True)
+    subprocess.run(
+        [
+            "ssh-keygen",
+            "-q",
+            "-t",
+            "ed25519",
+            "-N",
+            "",
+            "-f",
+            str(tmp_path / "etc/ssh/ssh_host_ed25519_key"),
+        ],
+        check=True,
+    )
+    st.ensure_identity("wd-forge")
+    return st
+
+
+def keypair(tmp: Path, name: str) -> str:
+    subprocess.run(
+        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(tmp / name)], check=True
+    )
+    return (tmp / f"{name}.pub").read_text().strip()
+
+
+# -- records (X-06) ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Ping:
+    name: str
+    tags: tuple[str, ...] = ()
+
+
+def test_records_are_versioned_and_bounded() -> None:
+    text = records.dumps(Ping("a", ("x",)))
+    assert json.loads(text)["v"] == 1
+    assert records.loads(Ping, text) == Ping("a", ("x",))
+    for bad in ('{"v":2,"name":"a"}', '{"v":1,"name":"a","evil":1}', "[]", "nope", "{" * 70000):
+        with pytest.raises(records.RecordError):
+            records.loads(Ping, bad)
+
+
+def test_rpc_input_fuzz_never_crashes_the_parser() -> None:
+    """NODE AC-3: random bytes either parse as an object or raise RecordError, nothing else."""
+    rng = secrets.SystemRandom()
+    for _ in range(500):
+        blob = bytes(rng.randrange(256) for _ in range(rng.randrange(64)))
+        with contextlib.suppress(records.RecordError):
+            records.parse(blob)
+
+
+# -- state (NODE-01..03, IMG-21) -----------------------------------------------------------------
+
+
+def test_identity_is_created_once_and_root_only(node: state.State) -> None:
+    first = node.node()
+    node.ensure_identity("other")
+    assert node.node() == first
+    assert oct(node.base.stat().st_mode & 0o777) == "0o711"  # sshd reads as the user
+    assert oct(node.path("principals").stat().st_mode & 0o777) == "0o711"
+    assert oct(node.path("ca").stat().st_mode & 0o777) == "0o700"
+    assert (node.path("ca", "user_ca")).stat().st_mode & 0o077 == 0
+    assert node.path("krl").exists()
+
+
+def test_clone_detection(node: state.State) -> None:
+    assert node.boot_identity("SERIAL-A") == ""  # first boot of an image-built stick adopts it
+    assert node.boot_identity("SERIAL-A") == ""
+    assert "moved or cloned" in node.boot_identity("SERIAL-B")
+    node.confirm_move("SERIAL-B")
+    assert node.boot_identity("SERIAL-B") == ""
+
+
+def test_reinitialized_clone_shares_nothing_with_the_original(node: state.State) -> None:
+    ssh = node.root / "etc/ssh"
+    ssh.mkdir(parents=True, exist_ok=True)
+    (ssh / "ssh_host_ed25519_key").write_text("original")
+    node.path("bindings", "c1.json").write_text("{}")
+    before, ca = node.node(), node.path("ca", "user_ca.pub").read_text()
+    node.boot_identity("SERIAL-A")
+    after = node.reinitialize("SERIAL-C")
+    assert after["id"] != before["id"] and after["hostname"] == before["hostname"]
+    assert node.path("ca", "user_ca.pub").read_text() != ca
+    assert not list(node.path("bindings").iterdir())
+    assert (ssh / "ssh_host_ed25519_key").read_text() != "original"
+    assert node.boot_identity("SERIAL-C") == ""
+
+
+# -- discovery (NODE-04..07, AC-1, AC-2) ---------------------------------------------------------
+
+
+def test_txt_record_privacy_and_size(node: state.State) -> None:
+    facts = {
+        "os": "arch",
+        "arch": "x86_64",
+        "cores": "8",
+        "mem": "16G",
+        "gpu": "amd",
+        "disk": "512G",
+    }
+    full = discovery.txt(node.node(), False, True, facts)
+    assert full["name"] == "wd-forge" and full["enroll"] == "0"
+    assert set(discovery.txt(node.node(), True, False, facts)) == {"v", "id", "enroll"}
+    xeon = {"cpu": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"}  # an "@" is not an address
+    assert discovery.txt(node.node(), False, True, facts | xeon)["cpu"] == xeon["cpu"]
+    leaks = ({"cpu": "aa:bb:cc:dd:ee:ff"}, {"cpu": "serial S33E"}, {"cpu": "dev@laptop"})
+    for leak in (*leaks, {"cpu": "x" * 300}):
+        with pytest.raises(ValueError):
+            discovery.txt(node.node(), False, True, facts | leak)
+    assert discovery.coarse_gib(15 * 2**30) == "8G"
+
+
+def test_service_file_is_written_atomically_and_only_on_change(node: state.State) -> None:
+    xml = discovery.service_xml("wd-<forge>", 22, {"v": "1"})
+    assert "<type>_wraithdock._tcp</type>" in xml and "wd-&lt;forge&gt;" in xml
+    discovery.publish(node.root, xml)
+    path = node.root / discovery.SERVICE_FILE
+    mtime = path.stat().st_mtime_ns
+    time.sleep(0.01)
+    discovery.publish(node.root, xml)
+    assert path.stat().st_mtime_ns == mtime
+    discovery.publish(node.root, None)
+    assert not path.exists()
+
+
+# -- pairing window (TRUST-01..05) ---------------------------------------------------------------
+
+
+def test_pairing_window_code_single_use_and_throttle(node: state.State, tmp_path: Path) -> None:
+    runtime = tmp_path / "run"
+    w = trust.open_window(node, runtime, reload=False)
+    assert len(w.code) == 12 and set(w.code) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+    assert (node.root / trust.SSHD_ENROLL).exists()
+    assert "ForceCommand /usr/bin/wraithdock-node enroll" in trust.sshd_enroll()
+    assert not trust.pam_verify(node, runtime, b"WRONGWRONGWR\0")
+    assert trust.pam_verify(node, runtime, w.code.lower().encode() + b"\0")
+    assert not trust.pam_verify(node, runtime, w.code.encode())  # consumed
+    trust.close_window(node, runtime, reload=False)
+    assert not (node.root / trust.SSHD_ENROLL).exists()
+    assert not trust.pam_verify(node, runtime, w.code.encode())
+
+    w = trust.open_window(node, runtime, reload=False)
+    for _ in range(trust.MAX_ATTEMPTS):
+        assert not trust.pam_verify(node, runtime, b"AAAAAAAAAAAA")
+    assert not trust.window_path(runtime).exists()  # fifth failure closed it
+    assert not trust.pam_verify(node, runtime, w.code.encode())
+
+    w = trust.open_window(node, runtime, reload=False)  # the QR's token works instead, once
+    assert trust.pam_verify(node, runtime, w.token.encode() + b"\n")
+    assert not trust.pam_verify(node, runtime, w.code.encode())
+    assert not trust.pam_verify(node, runtime, w.token.encode())
+
+
+def test_pair_uri_carries_the_host_key_and_token() -> None:
+    uri = trust.pair_uri("id-1", "wd-forge", 22, "ssh-ed25519 AAAAKEY host", "t" * 32)
+    assert uri == f"wraithdock://pair?v=1&id=id-1&h=wd-forge&p=22&hk=AAAAKEY&t={'t' * 32}"
+
+
+# -- certificates (TRUST-07, 08, 11..17) ---------------------------------------------------------
+
+
+def test_enroll_renew_revoke(node: state.State, tmp_path: Path) -> None:
+    cid = secrets.token_hex(16)
+    request = {
+        "client_id": cid,
+        "client_name": "laptop",
+        "enrollment_pubkey": keypair(tmp_path, "e"),
+        "login_pubkey": keypair(tmp_path, "l"),
+    }
+    out = trust.handle(node, trust.ENROLL_USER, request | {"op": "enroll"}, "dev")
+    assert out["principal"] == f"wd-{cid[:8]}" and out["user"] == "dev"
+    cert = subprocess.run(
+        ["ssh-keygen", "-L", "-f", "-"],
+        input=str(out["login_cert"]),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert f"wd-{cid[:8]}" in cert and "permit-pty" in cert and "port-forwarding" not in cert
+    assert (node.path("principals", "dev")).read_text() == f"wd-{cid[:8]}\n"
+    assert f'command="/usr/bin/wraithdock-node renew {cid}"' in node.path("renew_keys").read_text()
+
+    renewed = trust.handle(node, trust.RENEW_USER, {"op": "renew", "client_id": cid}, "dev")
+    assert renewed["login_cert"] != out["login_cert"]
+    with pytest.raises(PermissionError):
+        trust.handle(node, trust.ENROLL_USER, {"op": "renew", "client_id": cid}, "dev")
+    with pytest.raises(PermissionError):
+        trust.handle(node, "dev", request | {"op": "enroll"}, "dev")
+    with pytest.raises(ValueError, match="another login key"):
+        trust.enroll(node, request | {"login_pubkey": keypair(tmp_path, "l2")}, "dev")
+
+    trust.handle(node, trust.RENEW_USER, {"op": "revoke-self", "client_id": cid}, "dev")
+    assert trust.bindings(node) == {}
+    assert node.path("renew_keys").read_text() == ""
+    assert not node.path("principals", "dev").exists()
+    krl = subprocess.run(
+        ["ssh-keygen", "-Q", "-f", str(node.path("krl")), str(tmp_path / "l.pub")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert "REVOKED" in krl.stdout
+    with pytest.raises(LookupError):
+        trust.renew(node, cid)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"client_id": "x"}, {"client_name": "a\nb"}, {"login_pubkey": "ssh-rsa AAAA"}, {"extra": 1}],
+)
+def test_enrollment_requests_are_strict(tmp_path: Path, change: dict[str, object]) -> None:
+    good = {
+        "client_id": "a" * 32,
+        "client_name": "x",
+        "enrollment_pubkey": keypair(tmp_path, "e"),
+        "login_pubkey": keypair(tmp_path, "l"),
+    }
+    trust.validate_request(good)
+    with pytest.raises(ValueError):
+        trust.validate_request(good | change)
+
+
+# -- sessions (NODE-10, 11) and rpc ---------------------------------------------------------------
+
+
+def test_desktop_entries_and_exec_never_reach_a_shell(tmp_path: Path) -> None:
+    apps = tmp_path / "applications"
+    apps.mkdir()
+    (apps / "ed.desktop").write_text(
+        "[Desktop Entry]\nType=Application\nName=Ed\nExec=ed --x 'two words' %F ; rm -rf ~\n"
+    )
+    (apps / "hidden.desktop").write_text(
+        "[Desktop Entry]\nType=Application\nName=H\nNoDisplay=true\n"
+    )
+    found = sessions.desktop_entries([apps])
+    assert list(found) == ["ed.desktop"]
+    assert sessions.exec_argv(found["ed.desktop"]["exec"]) == [
+        "ed",
+        "--x",
+        "two words",
+        ";",
+        "rm",
+        "-rf",
+        "~",
+    ]
+
+
+def test_rpc_ping_and_unknown() -> None:
+    assert cli.rpc("ping", {})["pong"] is True  # type: ignore[index]
+    with pytest.raises(ValueError):
+        cli.rpc("format-disk", {})
+
+
+def test_init_is_idempotent(node: state.State) -> None:
+    (node.root / "etc/hostname").write_text("wd-forge\n")
+    (node.root / "etc/pam.d").mkdir(parents=True)
+    (node.root / "etc/pam.d/sshd").write_text("#%PAM-1.0\nauth include system-remote-login\n")
+    for _ in range(2):
+        cli.init(node.root, "dev", "")
+    pam = (node.root / "etc/pam.d/sshd").read_text()
+    assert pam.count("pam-verify") == 1 and pam.startswith("#%PAM-1.0\nauth [success=ignore")
+    assert (node.root / "etc/systemd/user/wraithdock-display@.service").exists()
+    assert (node.root / "var/lib/systemd/linger/dev").exists()
+    assert "TrustedUserCAKeys" in (node.root / trust.SSHD_BASE).read_text()
+
+
+def test_init_replaces_the_enrollment_pam_lines_of_older_nodes(node: state.State) -> None:
+    (node.root / "etc/pam.d").mkdir(parents=True)
+    (node.root / "etc/hostname").write_text("wd-forge\n")
+    sshd = node.root / "etc/pam.d/sshd"
+    for old in trust.OLD_PAM_LINES:
+        sshd.write_text("#%PAM-1.0\n" + old + "auth include system-remote-login\n")
+        cli.init(node.root, "dev", "")
+        text = sshd.read_text()
+        assert trust.PAM_LINES in text and old not in text and text.count("pam-verify") == 1
+
+
+def test_console_screen_lets_agetty_fill_in_live_addresses(node: state.State) -> None:
+    from wraithdock.node import cli
+
+    text = cli.status_text(node, for_agetty=True)
+    assert "addresses   \\4  \\6" in text and "sudo wraithdock-node pair" in text
+    assert "\\4" not in cli.status_text(node)
+
+
+def test_prebinding_at_creation_registers_a_bound_node(
+    node: state.State, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TRUST-20 end to end without a stick: client request, build-time signing, client import."""
+    from wraithdock.client import cli as client
+    from wraithdock.client import registry
+    from wraithdock.node import cli
+
+    for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"):
+        monkeypatch.setenv(name, str(tmp_path / name.lower()))
+    work = tmp_path / "work"
+    work.mkdir()
+    request = work / "req.json"
+    assert client.main(["prebind-request", str(request)]) == 0
+    reply = work / "req.reply.json"
+    cli.prebind(node.root, "dev", request.read_bytes(), reply)
+    assert reply.stat().st_mode & 0o777 == 0o600
+    assert client.main(["prebind-import", str(reply)]) == 0
+    bound = registry.Registry().get(str(node.node()["hostname"]))
+    assert bound.bound and bound.addresses == [f"{node.node()['hostname']}.local"]
+    assert bound.id == node.node()["id"] and "ssh-ed25519" in bound.host_key
+    assert len(trust.bindings(node)) == 1 and not reply.exists()
+
+
+class FakeRun:
+    """Records argv; answers npm/pacman queries from a script (clocks and inputs only, PRD-10)."""
+
+    def __init__(self, answers: dict[str, list[str]]) -> None:
+        self.answers, self.calls = answers, []  # type: ignore[var-annotated]
+
+    def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
+        self.calls.append(argv)
+        key = " ".join(argv[:2])
+        out = self.answers.get(key, [""])
+        text = out.pop(0) if len(out) > 1 else out[0]
+        return subprocess.CompletedProcess(argv, 0, text, "")
+
+
+AGENTS = {
+    "npm": ["@openai/codex"],
+    "installer": [
+        "claude=https://claude.ai/install.sh",
+        "agy=https://antigravity.google/cli/install.sh",
+    ],
+}
+
+
+def test_first_boot_installs_each_agent_its_vendors_way_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PROF-08: Codex from npm into the user prefix, Claude Code and agy from their official
+    installers, as the development user; nothing is reinstalled once present."""
+    from wraithdock.node import updates
+
+    monkeypatch.setattr(updates, "log", lambda message, run=None: None)
+    manifest = tmp_path / "first-boot.json"
+    manifest.write_text(json.dumps(AGENTS))
+    bin_ = tmp_path / ".local/bin"
+    run = FakeRun({f"{bin_}/{t} --version": [""] for t in ("codex", "claude", "agy")})
+    assert updates.first_boot(tmp_path, manifest, run) == 0
+    installs = [c for c in run.calls if "--version" not in c]
+    assert installs[0][:3] == ["npm", "install", "-g"] and installs[0][-1] == "@openai/codex"
+    assert installs[1][:2] == ["bash", "-c"] and installs[1][-1] == "https://claude.ai/install.sh"
+    assert installs[2][-1] == "https://antigravity.google/cli/install.sh"
+    assert "curl -fsSL" in installs[1][2] and "$1" in installs[1][2]  # the URL is never spliced
+    calls = len(run.calls)
+    assert updates.first_boot(tmp_path, manifest, run) == 0 and len(run.calls) == calls
+
+
+def test_agents_update_with_each_vendors_command_and_report_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PROF-09: before/after per tool; AC-3: a vendor error is reported verbatim."""
+    from wraithdock.node import updates
+
+    logged: list[str] = []
+    monkeypatch.setattr(updates, "log", lambda message, run=None: logged.append(message))
+    manifest = tmp_path / "first-boot.json"
+    manifest.write_text(json.dumps(AGENTS))
+    bin_ = tmp_path / ".local/bin"
+    run = FakeRun(
+        {
+            f"{bin_}/codex --version": ["codex-cli 1.0", "codex-cli 1.2"],
+            f"{bin_}/claude --version": ["2.1.89 (Claude Code)", "2.1.90 (Claude Code)"],
+            f"{bin_}/agy --version": ["agy 0.9"],
+        }
+    )
+    rows = updates.agents(tmp_path, manifest, run)
+    assert rows == [
+        ("codex", "codex-cli 1.0", "codex-cli 1.2"),
+        ("claude", "2.1.89 (Claude Code)", "2.1.90 (Claude Code)"),
+        ("agy", "agy 0.9", "agy 0.9"),
+    ]
+    updated = [c for c in run.calls if "--version" not in c]
+    assert updated[0][-1] == "@openai/codex@latest"
+    assert updated[1] == [f"{bin_}/claude", "update"] and updated[2] == [f"{bin_}/agy", "update"]
+
+
+def test_a_vendor_error_is_passed_on_verbatim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wraithdock.node import updates
+
+    logged: list[str] = []
+    monkeypatch.setattr(updates, "log", lambda message, run=None: logged.append(message))
+    manifest = tmp_path / "first-boot.json"
+    manifest.write_text(
+        json.dumps({"installer": ["agy=https://antigravity.google/cli/install.sh"]})
+    )
+
+    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        failed = argv[-1] == "update"
+        return subprocess.CompletedProcess(argv, int(failed), "agy 0.9", "E: quota exceeded")
+
+    updates.agents(tmp_path, manifest, run)
+    assert any("E: quota exceeded" in line for line in logged)
+
+
+def test_system_update_warns_about_kernel_xpra_and_systemd() -> None:
+    from wraithdock.node import updates
+
+    assert updates.watched(["linux", "vim", "xpra", "systemd-libs", "systemd"]) == [
+        "linux",
+        "xpra",
+        "systemd",
+    ]
+
+
+def test_workload_changes_are_recorded_in_the_manifest(tmp_path: Path) -> None:
+    from wraithdock.node import updates
+
+    path = tmp_path / "manifest.json"
+    path.write_text('{"schema": 1, "selected_workloads": ["core"]}')
+    updates.record("add", ["python", "rust"], path)
+    updates.record("remove", ["rust"], path)
+    assert json.loads(path.read_text())["selected_workloads"] == ["core", "python"]
+
+
+def test_remote_unlock_carries_no_node_secret_and_forces_the_agent(node: state.State) -> None:
+    """IMG-32: own host key, hash-free accounts, each key forced to the password agent."""
+    root = node.root
+    (root / "etc/passwd").write_text(
+        "root:x:0:0::/root:/bin/bash\ndev:x:1000:1000::/home/dev:/bin/bash\n"
+        "systemd-network:x:192:192::/:/usr/bin/nologin\n"
+    )
+    (root / "etc/group").write_text("root:x:0:\ndev:x:1000:\nsystemd-network:x:192:\n")
+    (root / "etc/shadow").write_text("root:$y$secret:20000::::::\ndev:$y$devsecret:20000::::::\n")
+    unlock.setup(root, chroot=("true",))
+    base = root / unlock.BASE
+    assert "dev" not in (base / "passwd").read_text() + (base / "shadow").read_text()
+    assert (base / "shadow").read_text().startswith("root:*:20000:")
+    assert (base / "passwd").read_text().startswith("root:x:0:0::/root:/bin/sh\n")
+    assert "$y$" not in (base / "shadow").read_text()
+    pin = unlock.authorize(root, "ssh-ed25519 AAAAC3client client@laptop")
+    assert pin != (root / "etc/ssh/ssh_host_ed25519_key.pub").read_text().strip()
+    unlock.authorize(root, "ssh-ed25519 AAAAC3client client@laptop")
+    (line,) = (base / "authorized_keys").read_text().splitlines()
+    assert line.startswith('command="') and "--query" in line and "no-port-forwarding" in line
+    unit = root / "etc/systemd/system/sysinit.target.wants" / unlock.UNIT
+    assert unit.is_symlink() and "/etc/ssh/" not in unlock.SERVICE
+
+
+# -- hardware prerequisites (PRD-08 PROF-20) -----------------------------------------------------
+
+
+def fake_root(tmp_path: Path, flags: str, workloads: list[str], kvm: bool = False) -> Path:
+    (tmp_path / "proc").mkdir(parents=True)
+    (tmp_path / "proc/cpuinfo").write_text(f"processor\t: 0\nflags\t\t: fpu {flags} sse2\n")
+    lib = tmp_path / "var/lib/wraithdock"
+    lib.mkdir(parents=True)
+    (lib / "manifest.json").write_text(json.dumps({"selected_workloads": workloads}))
+    if kvm:
+        (tmp_path / "dev").mkdir()
+        (tmp_path / "dev/kvm").touch()
+    return tmp_path
+
+
+def test_a_vm_workload_without_vtx_is_reported_not_fatal(tmp_path: Path) -> None:
+    from wraithdock.node import hardware
+
+    root = fake_root(tmp_path, "lm", ["core", "vms"])
+    missing = hardware.missing(root)
+    assert len(missing) == 1 and "VT-x/AMD-V" in missing[0] and "Virtual machines" in missing[0]
+
+
+def test_vtx_present_or_no_vm_workload_reports_nothing(tmp_path: Path) -> None:
+    from wraithdock.node import hardware
+
+    assert hardware.missing(fake_root(tmp_path / "a", "vmx lm", ["core", "vms"], kvm=True)) == []
+    assert hardware.missing(fake_root(tmp_path / "b", "lm", ["core", "python"])) == []
+
+
+def test_proton_wants_a_vulkan_driver(tmp_path: Path) -> None:
+    from wraithdock.node import hardware
+
+    root = fake_root(tmp_path, "lm", ["core", "windows"])
+    assert any("Vulkan" in m for m in hardware.missing(root))
+    (root / "usr/share/vulkan/icd.d").mkdir(parents=True)
+    (root / "usr/share/vulkan/icd.d/radeon_icd.x86_64.json").write_text("{}")
+    (root / "dev/dri").mkdir(parents=True)
+    (root / "dev/dri/renderD128").touch()
+    assert hardware.missing(root) == []
+
+
+def test_a_system_update_snapshots_the_root_first_when_snapshots_are_on() -> None:
+    """PROF-12: `@-pre-update-<ts>` on the @snapshots subvolume, before pacman -Su."""
+    from wraithdock.node import updates
+
+    calls: list[list[str]] = []
+
+    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(argv)
+        out = "btrfs\n" if argv[0] == "findmnt" else ""
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    name = updates.pre_update_snapshot(run, now=lambda: 1_765_000_000.0)
+    assert name == "/.snapshots/@-pre-update-20251206T054640Z"
+    assert calls[-1] == ["btrfs", "subvolume", "snapshot", "-r", "/", name]
+
+    def plain(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 0, "ext4\n" if argv[0] == "findmnt" else "", "")
+
+    assert updates.pre_update_snapshot(plain) == ""  # an Arch host without the subvolume
+
+    def broken(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        failed = argv[0] == "btrfs"
+        return subprocess.CompletedProcess(argv, int(failed), "btrfs\n", "no space")
+
+    with pytest.raises(RuntimeError, match="no space"):
+        updates.pre_update_snapshot(broken)
+
+
+def test_a_desktop_session_is_its_own_display_with_a_quoted_child() -> None:
+    """CMP-04: the fallback for apps that do not work seamlessly; argv stays one argv."""
+    argv = sessions.desktop_argv(201, ["xsetroot", "-solid", "red; rm -rf ~"])
+    assert argv[:5] == ["systemd-run", "--user", "--collect", "--unit=wd-desktop-201", "--"]
+    assert argv[5:7] == ["xpra", "start-desktop"] and ":201" in argv
+    assert "--start-child=xsetroot -solid 'red; rm -rf ~'" in argv
+    assert "--exit-with-children=yes" in argv
+    assert sessions.free_display({200, 201, 203}) == 202
+
+
+def test_the_pairing_screen_shows_at_once_and_sigterm_closes_the_window(
+    node: state.State, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Read through a pipe (ssh, a script) the code must not wait for the window to end, and a
+    closed session must not leave the window open (TRUST-03)."""
+    import io
+    import os
+    import signal
+    import sys
+
+    events: list[str] = []
+
+    class Console(io.StringIO):
+        def flush(self) -> None:
+            events.append("flush")
+
+    window = trust.Window(code="ABCDEFGHJKLM", token="t" * 32, expires=0.0)
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(state.State, "boot_identity", lambda self, serial: "")
+    monkeypatch.setattr(state, "root_disk_serial", lambda: "")
+    monkeypatch.setattr(trust, "open_window", lambda st, run, seconds: window)
+    monkeypatch.setattr(trust, "window_open", lambda run: True)
+    (tmp_path / "pairing.json").write_text("{}")
+    monkeypatch.setattr(trust, "window_path", lambda run: tmp_path / "pairing.json")
+    monkeypatch.setattr(trust, "close_window", lambda st, run: events.append("closed"))
+    monkeypatch.setattr(trust, "pair_uri", lambda *a: "wraithdock://x")
+    monkeypatch.setattr(trust, "qr", lambda uri: "")
+    monkeypatch.setattr(cli, "publish", lambda st: None)
+    monkeypatch.setattr(cli, "host_fingerprint", lambda: "SHA256:x")
+    monkeypatch.setattr(cli, "Path", lambda p: mock_key(p))
+    monkeypatch.setattr(time, "sleep", lambda s: os.kill(os.getpid(), signal.SIGTERM))
+    monkeypatch.setattr(sys, "stdout", Console())
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        assert cli.pair(node, 2) == 0
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    assert events[:2] == ["flush", "closed"]
+
+
+def mock_key(path: str) -> Path:
+    class Key:
+        def read_text(self) -> str:
+            return "ssh-ed25519 AAAA host"
+
+    return Key()  # type: ignore[return-value]
+
+
+def test_init_on_the_running_system_starts_what_it_enabled(tmp_path: Path) -> None:
+    """The enrollment helper's socket must exist right after init on a live node (TRUST-03);
+    for a stick being built the units start at its first boot instead."""
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_: object) -> None:
+        calls.append(argv)
+
+    cli.start_now(tmp_path, run)
+    assert calls == []
+    cli.start_now(Path("/"), run)
+    assert ["systemctl", "start", "wraithdock-sign.socket", "wraithdock-node.service"] in calls
+    assert calls[0] == ["systemctl", "daemon-reload"]
+
+
+def test_the_code_works_as_the_console_shows_it(node: state.State, tmp_path: Path) -> None:
+    """TRUST-03: the console groups the code as XXXX-XXXX-XXXX; typed that way at a plain ssh
+    prompt (the client strips the dashes itself) it is the same code."""
+    runtime = tmp_path / "run"
+    w = trust.open_window(node, runtime, reload=False)
+    shown = f"{w.code[:4]}-{w.code[4:8]}-{w.code[8:]}"
+    assert trust.pam_verify(node, runtime, shown.encode() + b"\0")
+
+
+def test_a_restarted_container_is_a_new_boot(tmp_path: Path) -> None:
+    """NODE-03: a node in a container keeps the host kernel's boot_id across its own restart, but
+    every session ended all the same. The start of its init joins the kernel's boot ID."""
+    (tmp_path / "proc/sys/kernel/random").mkdir(parents=True)
+    (tmp_path / "proc/sys/kernel/random/boot_id").write_text("b0b0\n")
+    (tmp_path / "proc/1").mkdir(parents=True)
+    stat = "1 (systemd) S 0 1 1 0 -1 4194560 " + " ".join(["0"] * 12) + " 4242 0 0\n"
+    (tmp_path / "proc/1/stat").write_text(stat)
+    first = state.boot_id(tmp_path)
+    (tmp_path / "proc/1/stat").write_text(stat.replace(" 4242 ", " 9999 "))
+    assert first != state.boot_id(tmp_path) and first.startswith("b0b0")
+
+
+def test_the_node_service_never_holds_the_boot_for_a_network() -> None:
+    """A stick boots on PCs without network; network-online would stall the boot for minutes."""
+    from importlib.resources import files
+
+    unit = (files("wraithdock.node") / "units" / "wraithdock-node.service").read_text()
+    settings = [line for line in unit.splitlines() if not line.startswith("#")]
+    assert not [line for line in settings if "network-online" in line]
+
+
+XPRA_LIST = """Found the following xpra sessions:
+/run/user/1000/xpra/200:
+\tUNKNOWN session at :200
+/run/user/1000/xpra/100:
+\tLIVE session at :100
+/run/user/1000/xpra:
+\tLIVE session at :100
+\tUNKNOWN session at :200
+/home/dev/.xpra:
+\tLIVE session at :100
+\tDEAD session at :101
+"""
+
+
+def test_sessions_list_each_display_once_and_only_this_boots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-5: after a reboot the old display is not listed. `xpra list` names a display once per
+    socket directory and keeps sockets of earlier boots, whose instance file (in the runtime
+    directory) is gone; a display that is not live and has none is no display of this boot."""
+    (tmp_path / "wd-display-100.id").write_text("i-100\n")
+    monkeypatch.setattr(sessions, "_run", lambda *argv: XPRA_LIST if argv[0] == "xpra" else "")
+    displays = sessions.sessions(tmp_path)["displays"]
+    assert displays == [{"display": 100, "state": "live", "instance": "i-100"}]

@@ -1,0 +1,10 @@
+schema = 1
+name = "C / C++"
+description = "GCC, Clang, CMake, Ninja, debuggers."
+packages = ["base-devel", "gcc", "clang", "lld", "cmake", "ninja", "meson", "gdb", "lldb", "valgrind", "ccache"]
+optional = ["boost"]
+aur = []
+aur_optional = []
+services = []
+services_disabled = []
+requires = []

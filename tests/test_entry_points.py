@@ -29,8 +29,30 @@ def test_version(prog: str, main: Main, capsys: pytest.CaptureFixture[str]) -> N
 
 
 @pytest.mark.parametrize(("prog", "main"), ENTRY_POINTS)
-def test_no_arguments_prints_help(
-    prog: str, main: Main, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert main([]) == 0
+def test_help(prog: str, main: Main, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exited:
+        main(["--help"])
+    assert exited.value.code == 0
     assert capsys.readouterr().out.startswith(f"usage: {prog}")
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        "wraithdock.client.cli",
+        "wraithdock.node.cli",
+        "wraithdock.stick.cli",
+        "wraithdock.client.ui",
+        "wraithdock.stick.wizard",
+    ],
+)
+def test_runs_as_a_module(module: str) -> None:
+    """The stick build runs `python -m wraithdock.<x>.cli`; without a __main__ guard that imports
+    the module and exits 0 having done nothing, which once left a stick with no node at all."""
+    import subprocess
+    import sys
+
+    done = subprocess.run(
+        [sys.executable, "-m", module, "--help"], capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0 and done.stdout.startswith("usage: "), done.stdout + done.stderr

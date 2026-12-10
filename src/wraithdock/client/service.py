@@ -1,0 +1,290 @@
+"""The client user service (PRD-05 CLI-07, 13; PRD-06 DESK-01..06; checklist 4.2..4.4, 4.9).
+
+`wraithdock serve` probes every bound node with backoff, keeps launchers in step with each node's
+apps and state, and answers JSON lines on `$XDG_RUNTIME_DIR/wraithdock/wraithdock.sock`:
+`{"verb": ["nodes"]}` runs that CLI verb with `--json`; `{"subscribe": true}` streams state
+changes. The socket is the user's own (0600 directory), so no authentication beyond that.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import random
+import re
+import select
+import shutil
+import socket
+import subprocess
+import sys
+import termios
+import threading
+import time
+from pathlib import Path
+
+from wraithdock.client import machine, registry, ssh
+
+APPS = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "applications"
+SAFE = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def socket_path() -> Path:
+    """CLI-13's Unix-socket form: `$XDG_RUNTIME_DIR/wraithdock.sock`, JSON lines."""
+    base = Path(os.environ.get("XDG_RUNTIME_DIR", ssh.runtime_dir()))
+    return base / "wraithdock.sock"
+
+
+# -- launchers (DESK-08..12) ---------------------------------------------------------------------
+
+MANAGED = "X-WraithDock-Managed=true"
+WARN = "dialog-warning"
+ICONS = {
+    "online": "network-server",
+    "auth-failed": WARN,
+    "host-key-mismatch": WARN,
+    "clock-skew": WARN,
+}
+
+
+def _text(value: str) -> str:
+    """A desktop-entry value from untrusted text: printable, one line, no field codes."""
+    return "".join(c for c in value if c.isprintable()).replace("%", "%%")[:80]
+
+
+def launchers(node: registry.Node, favourites: list[dict[str, str]]) -> dict[str, str]:
+    """{file name: content}. Exec lines carry only the UUID and a sanitised desktop id (AC-2)."""
+    icon = ICONS.get(node.state, "network-offline")
+    state = "" if node.state == "online" else f" ({node.state})"
+    head = f"[Desktop Entry]\nType=Application\nIcon={icon}\nCategories=Network;\n{MANAGED}\n"
+    files = {
+        f"wraithdock-node-{node.id}.desktop": head
+        + f"Name={_text(node.name)}{state}\nComment=Terminal on {_text(node.name)}\n"
+        + f"Exec=wraithdock terminal --node-id {node.id}\n"
+    }
+    for app in favourites:
+        app_id = SAFE.sub("", app.get("id", "")).removesuffix(".desktop")[:120]
+        if app_id:
+            files[f"wraithdock-node-{node.id}-{app_id}.desktop"] = (
+                head + f"Name={_text(app.get('name', app_id))} on {_text(node.name)}{state}\n"
+                f"Exec=wraithdock run --node-id {node.id} --app {app_id}\n"
+            )
+    return files
+
+
+def write_launchers(
+    node: registry.Node, favourites: list[dict[str, str]], base: Path = APPS
+) -> int:
+    """Atomic writes; stale files of this node go, but only ones that carry our key (DESK-11)."""
+    from wraithdock.client import settings
+
+    chosen = settings.load()
+    base.mkdir(parents=True, exist_ok=True)
+    wanted = launchers(node, favourites) if node.bound and chosen.menu_entries else {}
+    desktop = desktop_dir() if base == APPS and chosen.desktop_icons else None
+    if desktop:
+        remove_launchers(node, desktop, keep=set(wanted))
+    remove_launchers(node, base, keep=set(wanted))
+    for name, entry in wanted.items():
+        path = base / name
+        if not path.exists() or path.read_text() != entry:
+            partial = base / f".{name}.partial"
+            partial.write_text(entry)
+            partial.replace(path)
+        if desktop:
+            (desktop / name).write_text(entry)
+            if shutil.which("gio"):
+                trust = ["gio", "set", str(desktop / name), "metadata::trusted", "true"]
+                subprocess.run(trust, capture_output=True, check=False)
+    if wanted and shutil.which("update-desktop-database"):  # optional: desktop-file-utils
+        subprocess.run(["update-desktop-database", str(base)], capture_output=True, check=False)
+    return len(wanted)
+
+
+def desktop_dir() -> Path | None:
+    if not shutil.which("xdg-user-dir"):
+        return None
+    done = subprocess.run(["xdg-user-dir", "DESKTOP"], capture_output=True, text=True, check=False)
+    path = Path(done.stdout.strip()) if done.returncode == 0 and done.stdout.strip() else None
+    return path if path and path.is_dir() and path != Path.home() else None
+
+
+def remove_launchers(node: registry.Node, base: Path = APPS, keep: set[str] | None = None) -> None:
+    for path in base.glob(f"wraithdock-node-{node.id}*.desktop"):
+        if path.name not in (keep or set()) and MANAGED in path.read_text().splitlines():
+            path.unlink()
+
+
+# -- the probe loop ------------------------------------------------------------------------------
+
+
+def restore(reg: registry.Registry, nodes: list[registry.Node]) -> list[str]:
+    """Starts the relay of every bound node whose display is wanted and not suspended."""
+    from wraithdock.client import attachments
+    from wraithdock.client.cli import attach
+
+    wanted = set(attachments.restorable([n.id for n in nodes if n.bound]))
+    started = []
+    for node in nodes:
+        if node.id in wanted and attachments.running(node.id) is None:
+            attach(node)
+            started.append(node.id)
+    return started
+
+
+class Service:
+    def __init__(self) -> None:
+        self.subscribers: list[socket.socket] = []
+        self.lock = threading.Lock()
+        self.rng = random.SystemRandom()
+        self.attempts: dict[str, int] = {}
+        self.due: dict[str, float] = {}
+
+    def broadcast(self, event: dict[str, object]) -> None:
+        line = (json.dumps(event) + "\n").encode()
+        with self.lock:
+            for s in list(self.subscribers):
+                try:
+                    s.sendall(line)
+                except OSError:
+                    self.subscribers.remove(s)
+
+    def revoke_pending(self, reg: registry.Registry, now: float) -> None:
+        """Unbinds that could not reach their node: retried with backoff until the node confirms
+        the revocation, then the last key and the entry go (TRUST-17)."""
+        for node in reg.nodes():
+            if not node.pending_revocation or now < self.due.get(node.id, 0):
+                continue
+            if ssh.revoke_self(reg, node):
+                shutil.rmtree(reg.keys(node.id), ignore_errors=True)
+                reg.delete(node)
+                self.attempts.pop(node.id, None)
+                self.due.pop(node.id, None)
+            else:
+                n = self.attempts[node.id] = self.attempts.get(node.id, 0) + 1
+                self.due[node.id] = now + machine.backoff(n, random.SystemRandom(), cap=3600)
+
+    def tick(self, now: float) -> None:
+        from wraithdock.client import settings
+        from wraithdock.client.cli import probe  # the CLI owns the probe/renew sequence
+
+        cap = settings.load().retry_cap
+        reg = registry.Registry()
+        self.revoke_pending(reg, now)
+        for node in reg.nodes():
+            if (
+                not node.bound
+                or now < self.due.get(node.id, 0)
+                or not (machine.wants_probe(node.state) or node.state == "probing")
+            ):
+                continue
+            before = node.state
+            probe(reg, node)
+            if node.state == "online":
+                self.attempts[node.id] = 0
+                self.due[node.id] = now + 30
+            else:
+                n = self.attempts[node.id] = self.attempts.get(node.id, 0) + 1
+                self.due[node.id] = now + machine.backoff(n, self.rng, cap=cap)
+            if node.state == "online":
+                restore(reg, [node])  # a relay that gave up before its first session
+            write_launchers(node, node.favourites)  # icons follow the state (DESK-09)
+            if node.state != before:
+                self.broadcast(
+                    {
+                        "event": "state",
+                        "node": node.name,
+                        "state": node.state,
+                        "error": node.last_error,
+                    }
+                )
+
+    def network_changed(self) -> None:
+        """NetworkManager connectivity or resume from sleep: probe everything now (CLI-07)."""
+        self.due.clear()
+        self.attempts.clear()
+
+    def handle(self, conn: socket.socket) -> None:
+        from wraithdock.client.cli import main
+
+        with conn, conn.makefile("rwb") as f:
+            for raw in f:
+                request = json.loads(raw[:65536])
+                if request.get("subscribe"):
+                    with self.lock:
+                        self.subscribers.append(conn)
+                    threading.Event().wait()  # held open; broadcast() writes to it
+                verb = [str(v) for v in request.get("verb", [])]
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = main(["--json", *verb])
+                f.write(
+                    (json.dumps({"code": code, "output": out.getvalue().strip()}) + "\n").encode()
+                )
+                f.flush()
+
+    def serve(self) -> None:
+        reg = registry.Registry()
+        restore(reg, list(reg.nodes()))  # RLY-08: reachable or not; placeholders meanwhile
+        path = socket_path()
+        path.unlink(missing_ok=True)
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(path))
+        path.chmod(0o600)
+        server.listen(8)
+        # logind's PrepareForSleep(false) means "resumed": probe everything at once (CLI-07)
+        watcher = subprocess.Popen(
+            ["gdbus", "monitor", "--system", "--dest", "org.freedesktop.login1"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        assert watcher.stdout is not None  # noqa: S101 - narrowing: stdout=PIPE
+        events = watcher.stdout
+        while True:
+            ready, _, _ = select.select([server.fileno(), events.fileno()], [], [], 1.0)
+            if server.fileno() in ready:
+                conn, _ = server.accept()
+                threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
+            if events.fileno() in ready and "PrepareForSleep (false" in events.readline():
+                self.network_changed()
+            self.tick(time.monotonic())
+
+
+# -- the terminal bridge (DESK-07..09) -----------------------------------------------------------
+
+
+def terminal(reg: registry.Registry, node: registry.Node, session: str = "main") -> int:
+    """`ssh -t … tmux new-session -A -s <session>`, supervised (DESK-13, 14). The window stays
+    open on loss with a status line; keys typed while offline are discarded, never replayed."""
+    from wraithdock.client.cli import ssh_argv_tty
+
+    session = SAFE.sub("", session) or "main"
+    rng = random.SystemRandom()
+    attempt, since = 0, ""
+    name = SAFE.sub("", node.name)
+    while True:
+        sys.stdout.write(f"\x1b]2;{name}\x07")  # the window title; tmux may refine it
+        sys.stdout.flush()
+        argv = ssh_argv_tty(node, ["tmux", "new-session", "-A", "-s", session], True)
+        started = time.monotonic()
+        code = subprocess.call(argv)
+        if code != 255:  # tmux detached or exited, so the user ended it; 255 is ssh's own
+            return 0
+        if time.monotonic() - started > 10:
+            attempt, since = 0, ""  # it was up a while: a fresh outage
+        attempt += 1
+        since = since or time.strftime("%H:%M")
+        delay = machine.backoff(attempt, rng)
+        sys.stdout.write(f"\x1b]2;{name} (offline)\x07")  # DESK-15: the VTE window greys out
+        sys.stdout.write(f"\r\x1b[2K[{name} offline since {since} - retrying]")
+        sys.stdout.flush()
+        try:
+            time.sleep(delay)
+        except KeyboardInterrupt:
+            print()
+            return ssh.EXIT_OFFLINE
+        if sys.stdin.isatty():
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+        node = reg.get(node.id)

@@ -1,0 +1,9 @@
+# The node's tmux server (PRD-03 NODE-13), under the user manager so logouts do not end it.
+[Unit]
+Description=WraithDock tmux session
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/tmux new-session -d -s wd
+ExecStop=/usr/bin/tmux kill-server
+Restart=no

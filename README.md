@@ -15,7 +15,7 @@
 
 > Your machine. Your workspace. Any hardware. WraithDock turns bootable USB drives and existing Linux machines into portable development nodes, bringing their terminals, applications and computing power into your local desktop without making their lifetime depend on your network connection.
 
-<!-- Bootstrap only: add the real main-window screenshot here when the client exists. Do not fabricate a product screenshot. Enable the GUI README gate once the full generated screenshot set exists. -->
+![The WraithDock node manager: bound nodes with their state, hardware and certificate, and a discovered node waiting to be bound](docs/screenshots/manager.png)
 
 ## 🧭 Vision
 
@@ -41,7 +41,7 @@ The following are **target capabilities**, not claims about an existing release.
 
 ## 🧩 Support matrix
 
-All rows describe intended support. Experimental entries must not be advertised as working until their integration tests pass.
+All rows describe intended support. Experimental entries must not be advertised as working until their integration tests pass. The measured status of every row, with its evidence, is in [docs/compatibility](docs/compatibility/README.md).
 
 | Workload / environment | Target | Notes | Reference |
 | --- | --- | --- | --- |
@@ -63,13 +63,25 @@ All rows describe intended support. Experimental entries must not be advertised 
 
 ## 📦 Installation
 
-**Project status: design / pre-alpha. No WraithDock packages or images are published yet.** The following describes the release installation contract, not an available installer.
+**Project status: pre-release.** Everything below is implemented and tested in CI (unit tests, a container lab with real OpenSSH, Avahi, tmux and Xpra, and sticks booted in QEMU). Nightly builds are published as dated prereleases; there is no stable release yet, and the physical hardware matrix is still being filled in. Install from a checkout until the AUR packages exist:
+
+```bash
+git clone https://github.com/Hawkynt/WraithDock.git
+cd WraithDock/packaging/arch
+makepkg -si          # pick wraithdock-stick, wraithdock-node and/or wraithdock-client
+```
 
 - **Node:** x86-64 PC, USB boot support, wired Ethernet or configured Wi-Fi, sufficient RAM for the chosen workload. UEFI first; legacy BIOS support follows. Use a quality USB 3.x SSD or high-end flash drive, preferably 128 GB or larger for the full development profile. ARM64 and arbitrary GPU hardware are not initial guarantees.
 - **Client:** Arch Linux with a graphical session, OpenSSH, a local terminal emulator and a supported launcher integration. Other Linux distributions can follow without changing the protocols.
-- **Stick:** install the future `wraithdock-stick` package on an Arch machine and run the wizard. It asks for the stick's encryption passphrase, users and passwords, root policy, hostname, locale and Wi-Fi, workloads and tuning, then writes exactly one encrypted stick (this erases that device). Profiles without secrets can be saved and reused for the next stick. No generic node image is published; every stick has its own secrets and identity. A stick never installs onto or mounts internal disks.
-- **Existing Arch host:** install the future `wraithdock-node` package, initialize identity, enable node services and configure access. No reinstallation required.
-- **Client package:** future `wraithdock-client` package enables a graphical-session user service and installs the launcher, CLI and display integration.
+- **Stick:** install the `wraithdock-stick` package on an Arch machine and run the wizard. It asks for the stick's encryption passphrase, users and passwords, root policy, hostname, locale and Wi-Fi, workloads and tuning, then writes exactly one encrypted stick (this erases that device). Profiles without secrets can be saved and reused for the next stick. No generic node image is published; every stick has its own secrets and identity. A stick never installs onto or mounts internal disks.
+- **Existing Arch host:** install the `wraithdock-node` package, initialize identity, enable node services and configure access. No reinstallation required.
+- **Client package:** the `wraithdock-client` package enables a graphical-session user service and installs the launcher, CLI and display integration.
+
+**Verifying a download:** every release file comes with a minisign signature, and `SHA256SUMS` lists them all. The public key is [`minisign.pub`](minisign.pub), also in the pinned "Release signing key" issue:
+
+```sh
+minisign -Vm wraithdock-<version>.tar.gz -P RWS7+k8O/Dd5RxJYAg0sOYlVI+p6urrJUT7HDRGLWpH34q36uAMEXLs1
+```
 
 ### Why a writable image instead of a conventional live ISO?
 
@@ -116,6 +128,7 @@ wraithdock terminal forge
 wraithdock run forge --gui -- firefox
 wraithdock run forge --tui -- htop
 wraithdock run forge --job -- dotnet build -c Release
+wraithdock run forge --desktop -- xfce4-session   # a whole desktop, for programs that need one
 wraithdock sessions forge
 wraithdock disconnect forge
 wraithdock reconnect forge
@@ -130,17 +143,59 @@ ssh wd-forge
 
 ## 🖼️ Screenshots
 
-No production UI exists yet. The initial client must provide deterministic demo scenarios using its real UI controls and view models. Generate and commit the hero (main node manager) and the following distinct surfaces through `generate.yml` before enabling `repo-readme-gui: true`:
+Every image here is rendered by `wraithdock-ui --screenshot-demo=<scenario>:<file.png>`: the real
+GTK window over a fixed demo backend (no network, no secrets), regenerated by `generate.yml` on
+every branch push.
 
-| Scenario | Required content |
+| Binding | Application catalog |
 | --- | --- |
-| Node manager | Bound online/offline nodes, discovered unbound node, CPU/RAM/GPU/OS, last seen and authentication state |
-| Binding | Node identity, manual pairing input, verification, expired/invalid code state |
-| Node console | Node information and a synthetic, non-secret QR and enrollment code |
-| Application catalog | Remote desktop entries, terminal/TUI launch and selected node |
-| Disconnected window | Real remote-window surface with last frame, noninteractive overlay and connection status |
-| Reconciliation / recovery | Reconnect success and server-reboot/session-ended distinction |
-| Settings | Discovery, retry policy, desktop integration, security and updates |
+| ![Binding a discovered node: identity, the host-key fingerprint to compare with the node's console, and the pairing code or a photo of the QR code](docs/screenshots/binding.png) | ![The application catalog of one node: search, open as GUI or terminal app, and favourite for a launcher](docs/screenshots/catalog.png) |
+
+| Sessions | Settings |
+| --- | --- |
+| ![Sessions on a node: tmux terminals, Xpra displays and background jobs with hide, reattach and stop](docs/screenshots/sessions.png) | ![Settings: discovery, reconnect policy, launchers, certificate display, preview cache, updates and terminal](docs/screenshots/settings.png) |
+
+The other end of a binding is the node's own console, where `sudo wraithdock-node pair` shows the
+host-key fingerprint, the one-time code and the same as a QR code (synthetic values here):
+
+![The node console while pairing: host-key fingerprint, one-time code and QR code](docs/screenshots/console.png)
+
+Remote windows outlive their connection. While a node is unreachable its windows stay where they
+are, greyed, with the last picture, why, and when the next attempt comes; input is paused, never
+queued (`python -m wraithdock.relay.demo --screenshot-demo=<scenario>:<file.png>`, the relay's own
+painting over a stand-in window):
+
+![A remote editor window frozen during an outage: greyed last picture, node name, last live time, the reason, the reconnect countdown and that input is paused](docs/screenshots/relay-disconnected.png)
+
+After the reconnect the same windows are live again; a window whose display restarted meanwhile
+is marked Ended instead of being mapped onto a new one, and after a reboot of this computer the
+windows of a node that is still unreachable wait as placeholders:
+
+![Three windows after a reconnect: one live again, one marked Ended because the display restarted, one grey placeholder after a client reboot](docs/screenshots/relay-reconciled.png)
+
+The stick wizard (`wraithdock-stick`), from drive selection to the summary that wants the
+drive's serial typed before it erases anything:
+
+| Target stick | Security |
+| --- | --- |
+| ![Choosing the target: removable drives offered, the system disk listed with the reason it is refused](docs/screenshots/wizard-target.png) | ![The full-disk-encryption passphrase with strength check, diceware generator and root policy](docs/screenshots/wizard-security.png) |
+
+| Workloads | Tuning |
+| --- | --- |
+| ![Workloads and individual packages, with the installed size checked against the stick](docs/screenshots/wizard-workloads.png) | ![Tuning presets and the swap, /tmp, CPU scheduler and kernel choices](docs/screenshots/wizard-tuning.png) |
+
+Individual packages: every package with the workloads that chose it, unchecked to remove, plus
+additions from the Arch repositories, the AUR, a Git URL or a PKGBUILD directory, which are built
+on this machine in a clean chroot:
+
+![The Individual packages tab: a search over the repositories and the AUR, the Git or PKGBUILD entry, and the package list with the user's additions and removal first, each with the workload that chose it](docs/screenshots/wizard-packages.png)
+
+| Locale and network | Summary |
+| --- | --- |
+| ![Locale, keymap and timezone, and Wi-Fi networks with their keys imported from this machine](docs/screenshots/wizard-locale.png) | ![The summary before creation: everything chosen, secrets masked, and the serial confirmation](docs/screenshots/wizard-summary.png) |
+
+Still to come, with the Relay (PRD-07): the disconnected window and the reconciliation after a
+reconnect.
 
 No screenshot-only fake UI, live credentials or network dependencies in the deterministic screenshot suite. A local launcher error is tested but does not require a separate image if it is only a trivial message box.
 
@@ -162,7 +217,7 @@ Keep `/run` and transient sockets in tmpfs; bound logs and package caches to red
 
 Stick creation generates a fresh node UUID, `/etc/machine-id`, SSH host keys, node user CA and node signing key, written only into the encrypted root; the creating client may pre-bind itself to the new node. Images are never distributed. The UUID and keys persist on the stick across reboots and hardware changes; a new IP/MAC address is not a new node. A copied initialized stick is a cloned identity and must be detected or explicitly reinitialized. No stick contains default passwords, AI tokens or a universal pairing secret.
 
-Every stick is LUKS2-encrypted with its own passphrase. It is unlocked at the node's console, from a bound client over SSH in the initramfs (for headless PCs), or optionally by a TPM2 keyslot enrolled for a specific PC. USB removal while running is not a supported disconnect operation. Use shutdown/eject and backups; a portable drive is still a single point of failure.
+Every stick is LUKS2-encrypted with its own passphrase. It is unlocked at the node's console, from a bound client over SSH in the initramfs (for headless PCs; a revoked client can still reach that prompt until the next initramfs rebuild, but needs the passphrase there), or optionally by a TPM2 keyslot enrolled for a specific PC. USB removal while running is not a supported disconnect operation. Use shutdown/eject and backups; a portable drive is still a single point of failure.
 
 ### Workloads and updates
 
@@ -180,11 +235,19 @@ Workloads are package manifests in the repository, chosen in the wizard like Vis
 | DOS / BASIC | PB-Compiler (`pbc`), DOSBox-X; optional DOSBox-staging, FreeDOS tools, QB64 |
 | Archives | 7-Zip, zstd, xz, lz4, brotli, lzip, zip, cabextract |
 | Office | LibreOffice with explicit VBA compatibility limitations |
-| Containers | Docker Engine, Compose, Buildx; optional rootless configuration, Podman |
+| Containers | Docker Engine, Compose, Buildx on the `@docker` subvolume, no TCP socket; optional rootless mode, Podman |
 | Virtual machines | QEMU/KVM, libvirt, virt-manager; optional VirtualBox and VMware Workstation |
 | Windows apps | Wine, winetricks; optional Proton (umu-launcher), DXVK/VKD3D-Proton |
 | Web server / Databases | nginx or Apache with PHP; SQLite, PostgreSQL, optional MariaDB, Redis — installed disabled, localhost-only when enabled |
 | AI agents | Codex, Claude Code, Google Antigravity CLI (`agy`), each selectable |
+
+The Desktop session workload is independent of remote windows: a stick without it still serves single windows, and one with it still forwards them. Under the workload the wizard picks the default session (tileWin, KDE Plasma, GNOME or Xfce) and the display manager (SDDM, GDM or LightDM). More sessions can sit side by side via the packages tab, and any file manager goes with any session. tileWin is built from its upstream PKGBUILD; failBrauwser, which has none, from one that ships with the stick tool (`wd:failbrauwser`).
+
+Containers come in two modes. The default runs the system Docker daemon and puts the development user into the `docker` group. Anyone in that group can start a container that mounts `/` and so has root on the node, without a password. Rootless mode (`wraithdock-stick profile new --docker-rootless`, or the checkbox under Containers in the wizard) runs a daemon per user from `docker-rootless-extras`, with subordinate IDs and `DOCKER_HOST` set for every session. In that mode there is no system daemon and no `docker` group. Rootless mode has the usual limits: no ports below 1024 without extra configuration, and overlay storage and cgroup limits depend on the kernel. Neither mode opens a TCP socket.
+
+Server workloads (Web server, Databases) are installed with their services disabled. Under each one the wizard offers "start at boot" per service (`start_services` in the profile). nginx, Apache and MariaDB are bound to 127.0.0.1 at creation; PostgreSQL, Valkey and PHP-FPM already listen only locally. nginx hands `*.php` to PHP-FPM. To reach a service from the client, use an SSH tunnel, or edit the listen line yourself to open it.
+
+The wizard names each workload's hardware needs: virtual machines need VT-x/AMD-V, and Proton/DXVK need a Vulkan driver. Because the stick moves between PCs, the node checks again at every boot and reports anything missing in `wraithdock-node status`. A missing capability never stops the node from booting. Proprietary or non-free components (VMware Workstation, unrar, the AI agents workload) show their licence terms when selected and stay selected only after you accept them. Accepted terms are recorded in `accepted_licences`, and no default or preset selects such a component. Your own workloads are TOML manifests in `~/.config/wraithdock/workloads/`, shown in the wizard next to the built-in ones. A built-in workload of the same name takes precedence.
 
 Resolve actual Arch package names at image build time and record a manifest with versions, sources and checksums where available. Provision vendor tools with documented, versioned sources; if redistribution is not permitted, stage an authenticated first-boot installer rather than shipping an unauthorized binary. The AI agents workload is not ready until the selected agents are installed and `--version` checks pass. Use user-local locations (e.g. `~/.local/bin`, user npm prefix) and persist their settings. No vendor login or token is baked into the image; interactive enrollment happens on the node. Cloud AI calls require the node's Internet access and the user's vendor account.
 
@@ -367,7 +430,7 @@ Only two WraithDock-specific services need to be continuously running: the node 
 
 Use Python 3 for the thin node/client integration and GTK/PyGObject UI, following the Arch system Python version; use type annotations and small typed models. This keeps the core close to Xpra's Python implementation and avoids maintaining two UI runtimes. Shell scripts are appropriate for image assembly and package provisioning, not certificate policy or complex state machines. Use standard-library SQLite for atomic persistent client records and a local Unix socket or D-Bus for GUI/CLI communication. Use subprocess argument arrays and bounded/versioned JSON for node metadata over SSH exec. No new network daemon protocol or serialized application objects; standard SSH carries control traffic. No mandatory server database, broker, container orchestrator, web frontend or duplicated SSH implementation.
 
-Repository layout (planned; keep one monorepo until proven otherwise):
+Repository layout (one monorepo):
 
 ```text
 WraithDock/
@@ -409,9 +472,11 @@ Use existing template CI conventions, but replace .NET-only build jobs with Pyth
 | [qrencode](https://fukuchi.org/works/qrencode/) | Pairing QR generation; use maintained decoding tools for scan support |
 | [QEMU](https://www.qemu.org/) / OVMF | Boot and end-to-end testing |
 
+Licences: the Xpra Relay is also under the GPL, and a stick is built from Arch packages under their own licences. [docs/licences.md](docs/licences.md) has the review, including the components that need your acceptance.
+
 ## ⚠️ Limitations
 
-- This is a pre-implementation README, not a claim that the system exists. CLI contracts, component paths and supported hardware need validation during implementation.
+- Pre-release: CLI contracts may still change before 1.0, and physical hardware has been checked on fewer machines than the hardware matrix asks for. [docs/compatibility](docs/compatibility/README.md) says what has been measured.
 - Client reboot is recoverable while the node stays alive; node power loss, USB removal, display-server crash or application crash can destroy process state. Stored files and identities are not equivalent to a RAM snapshot.
 - Xpra's native Wayland server is experimental; OpenGL/EGL and GPU passthrough/acceleration depend on backend, drivers and application. XWayland/local desktop compatibility, exact window identity reuse and offline overlay integration require a real implementation spike. Do not promise arbitrary Vulkan, DRM/KMS or GPU workloads in the first release.
 - Native GUI widget appearance comes from the remote toolkit and theme; desktop decoration, input and positioning are local where supported. Some Wayland compositors do not permit arbitrary global window placement or desktop icons.
@@ -423,28 +488,16 @@ Use existing template CI conventions, but replace .NET-only build jobs with Pyth
 
 ## 🛠️ Building
 
-### Bootstrap the repository
+### Build interface
 
-Create a repository from the existing template (private initially; choose public explicitly if desired):
-
-```bash
-gh repo create Hawkynt/WraithDock --template Hawkynt/RepositoryTemplate --private --clone
-cd WraithDock
-git switch -c feat/wraithdock-bootstrap
-```
-
-Copy this README into the root. Update `AGENTS.md`, `CONTRIBUTING.md`, package metadata, and the CI/generation workflows to remove .NET-only assumptions. Keep the template's signed generated commits, smoke/full split, merge train, file-derived versioning and LGPL license. Remove unused NuGet publishing. Do not enable the strict GUI README gate before the generated screenshots exist; this bootstrap README intentionally has no fabricated hero or screenshots and is not yet a passing GUI README check.
-
-### Planned build interface
-
-With the Python package (bootstrapped; see CONTRIBUTING.md), the standard entry points are:
+The standard entry points:
 
 ```bash
 python -m venv --system-site-packages .venv
 source .venv/bin/activate
 python -m pip install -e '.[test]'
-python -m pytest -m 'not integration and not image'
-python -m pytest -m integration
+python -m pytest -m 'not (slow or end_to_end or os_integration or external_interop or polyglot_interop or performance)'
+python -m pytest                                   # everything; the lab and QEMU tiers need Docker and KVM
 python -m build
 ```
 
@@ -456,7 +509,7 @@ sudo wraithdock-stick create --profile worker.wdstick.toml --device /dev/sdX
 sudo wraithdock-stick create --profile test.wdstick.toml --image-file dist/test-node.img
 ```
 
-Use Linux/Arch build runners or disposable Arch VMs/containers with the required privileges; never run destructive disk tests against runner host drives. Publish Arch packages, SHA-256 sums and signatures; no node image is published. Keep full image build and boot tests in the full CI tier, quick unit tests and static checks in smoke; perform a smaller integration smoke where practical. The template's shared README checker, release notes, versioning and branch-generated screenshot workflows should be reused rather than copied.
+Use Linux/Arch build runners or disposable Arch VMs/containers with the required privileges; never run destructive disk tests against runner host drives. Releases publish the Python packages, the relay source, `SHA256SUMS` and minisign signatures; no node image is published. Smoke runs the fast tier and static checks, the merge train the full battery, and `integration.yml` the container lab and the QEMU stick tests.
 
 ## 🤝 Contributing
 

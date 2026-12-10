@@ -1,0 +1,8 @@
+name: wd-smoke
+services:
+  keeper:
+    image: busybox:1.37
+    volumes:
+      - keep:/data
+volumes:
+  keep: {}

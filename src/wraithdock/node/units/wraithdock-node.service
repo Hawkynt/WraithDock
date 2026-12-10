@@ -1,0 +1,14 @@
+# The node service (PRD-03): identity check, DNS-SD record and console screen at boot.
+# Not after network-online.target: a stick boots on PCs without any network, where waiting for it
+# holds the whole boot for minutes, and Avahi follows interfaces that come up later by itself.
+[Unit]
+Description=WraithDock node: publish identity and discovery record
+After=avahi-daemon.service sshd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/wraithdock-node publish
+
+[Install]
+WantedBy=multi-user.target

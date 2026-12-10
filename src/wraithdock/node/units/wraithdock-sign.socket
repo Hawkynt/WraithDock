@@ -1,0 +1,13 @@
+# The signing helper's socket (PRD-04 TRUST-07): every account may connect, the helper checks
+# the peer's uid (SO_PEERCRED) and allows each account only its own operations.
+[Unit]
+Description=WraithDock certificate signing helper socket
+
+[Socket]
+ListenStream=/run/wraithdock-sign.sock
+SocketMode=0666
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

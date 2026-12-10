@@ -1,0 +1,725 @@
+"""The GTK node manager (PRD-06 DESK-01..07, 17, 18): a view over the client service only.
+
+Every action is a CLI verb sent to the service socket (CLI-13); the window keeps no state of its
+own. `--screenshot-demo=<scenario>:<file.png>` opens the same widgets over `DemoBackend`, a
+deterministic stand-in for the service, and writes the image without network or secrets.
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import socket
+import sys
+import time
+from collections.abc import Callable, Sequence
+from contextlib import redirect_stdout
+from dataclasses import fields
+from pathlib import Path
+from typing import Any
+from xml.sax.saxutils import escape
+
+from wraithdock.client import service, ssh
+from wraithdock.client import settings as prefs
+
+Row = dict[str, Any]
+Action = Callable[[], None]
+GIB = 1024 * 1024  # KiB per GiB
+
+
+# -- backends ------------------------------------------------------------------------------------
+
+
+def _in_process(argv: Sequence[str]) -> tuple[int, str]:
+    from wraithdock.client.cli import main
+
+    out = io.StringIO()
+    with redirect_stdout(out):
+        code = main(["--json", *argv])
+    return code, out.getvalue().strip()
+
+
+class Backend:
+    """The client service over its socket; in-process when the service is not running."""
+
+    def verb(self, *argv: str) -> tuple[int, str]:
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.connect(str(service.socket_path()))
+                s.sendall((json.dumps({"verb": list(argv)}) + "\n").encode())
+                reply = json.loads(s.makefile().readline())
+                return int(reply["code"]), str(reply["output"])
+        except OSError:
+            return _in_process(argv)
+
+    def fingerprint(self, address: str, port: int) -> str:
+        """The host key the network shows now, for the user to compare (TRUST-06); the bind
+        then refuses any other key, so a key swapped in between is caught there."""
+        try:
+            return ssh.fingerprint(ssh.scan(address, port))
+        except (OSError, RuntimeError, ValueError) as e:
+            return f"unavailable: {e}"
+
+    def bind(self, argv: list[str], code: str) -> tuple[int, str]:
+        """In-process, so the code travels through a pipe and nowhere else (TRUST-09)."""
+        r, w = os.pipe()
+        os.write(w, code.encode() + b"\n")
+        os.close(w)
+        return _in_process([*argv, "--code-fd", str(r)])
+
+    def rows(self, *argv: str) -> list[Row]:
+        code, out = self.verb(*argv)
+        data = json.loads(out) if code == 0 and out else []
+        return data if isinstance(data, list) else []
+
+    def nodes(self) -> list[Row]:
+        return self.rows("nodes")
+
+    def discovered(self) -> list[Row]:
+        bound = {n["id"] for n in self.nodes() if n.get("client_id")}
+        return [d for d in self.rows("discover") if d.get("id") not in bound]
+
+    def apps(self, node_id: str) -> list[Row]:
+        return self.rows("apps", "--node-id", node_id)
+
+    def sessions(self, node_id: str) -> Row:
+        code, out = self.verb("sessions", "--node-id", node_id)
+        data = json.loads(out) if code == 0 and out else {}
+        return data if isinstance(data, dict) else {}
+
+    def preferences(self) -> prefs.Settings:
+        return prefs.load()
+
+    def save(self, value: prefs.Settings) -> None:
+        prefs.save(value)
+
+
+def _node(name: str, state: str, hw: tuple[str, int, str], seen: str, **kw: Any) -> Row:
+    cpu, ram_gib, gpu = hw
+    return {
+        "id": f"0b6f{sum(map(ord, name)):04d}-1c2d-4e5f-8a9b-0c1d2e3f4a5b",
+        "name": name,
+        "state": state,
+        "client_id": "c",
+        "last_error": kw.get("error", ""),
+        "last_seen": seen,
+        "cert_expiry": kw.get("cert", "2026-12-10T09:30:00"),
+        "addresses": [kw.get("ip", "192.168.1.20")],
+        "inventory": {
+            "os": {"NAME": "Arch Linux"},
+            "cpu_model": cpu,
+            "memory_kib": ram_gib * GIB,
+            "gpu": gpu,
+        },
+        "favourites": kw.get("favourites", []),
+    }
+
+
+def _app(desktop_id: str, name: str, categories: str, terminal: bool = False) -> Row:
+    return {
+        "id": desktop_id,
+        "name": name,
+        "categories": categories,
+        "terminal": "true" if terminal else "false",
+    }
+
+
+class DemoBackend(Backend):
+    """Fixed, plausible data for the screenshot scenarios (DESK-17): no clock, no network."""
+
+    NODES = [
+        _node(
+            "forge",
+            "online",
+            ("AMD Ryzen 9 7950X (32)", 64, "Radeon RX 7900 XT"),
+            "2026-12-09 14:02",
+            favourites=[{"id": "code", "name": "Code"}],
+        ),
+        _node(
+            "build-box",
+            "offline",
+            ("Intel Core i7-12700 (20)", 32, "llvmpipe"),
+            "2026-12-08 22:17",
+            ip="192.168.1.31",
+            error="No route to host",
+        ),
+        _node(
+            "travel",
+            "auth-failed",
+            ("Intel Core Ultra 7 155H (22)", 16, "Intel Arc"),
+            "2026-12-01 08:45",
+            ip="10.0.0.12",
+            cert="2026-12-02T08:45:00",
+            error="certificate expired; renewal refused: binding revoked",
+        ),
+    ]
+    DISCOVERED = [
+        {
+            "name": "wd-hawk-test",
+            "address": "192.168.1.44",
+            "port": 22,
+            "id": "5f3c2a1e-8d4b-4f6a-9c7e-2b1d0a9f8e7d",
+            "txt": {"enroll": "open", "v": "1"},
+        },
+    ]
+    APPS = [
+        _app("code.desktop", "Code - OSS", "Development"),
+        _app("org.gnome.Nautilus.desktop", "Files", "System"),
+        _app("gimp.desktop", "GNU Image Manipulation Program", "Graphics"),
+        _app("btop.desktop", "btop++", "System", terminal=True),
+        _app("dosbox-x.desktop", "DOSBox-X", "Emulator"),
+        _app("org.kde.krita.desktop", "Krita", "Graphics"),
+        _app("nvim.desktop", "Neovim", "Development", terminal=True),
+    ]
+    SESSIONS = {
+        "tmux": [{"name": "main", "attached": "1"}, {"name": "build", "attached": "0"}],
+        "displays": [{"display": 100, "state": "live", "instance": "a41c"}],
+        "jobs": [
+            {"Id": "wd-job-cargo-test.service", "ActiveState": "active", "Result": "success"},
+            {"Id": "wd-job-nightly-backup.service", "ActiveState": "failed", "Result": "exit-code"},
+        ],
+    }
+
+    def verb(self, *argv: str) -> tuple[int, str]:
+        return 0, "[]"
+
+    def fingerprint(self, address: str, port: int) -> str:
+        return "SHA256:9rV1o2hQm8xYw3Kc5dTzL7pN0eJbF4uAsG6iHyWqE2M"
+
+    def bind(self, argv: list[str], code: str) -> tuple[int, str]:
+        return 0, "{}"
+
+    def nodes(self) -> list[Row]:
+        return self.NODES
+
+    def discovered(self) -> list[Row]:
+        return self.DISCOVERED
+
+    def apps(self, node_id: str) -> list[Row]:
+        return self.APPS
+
+    def sessions(self, node_id: str) -> Row:
+        return self.SESSIONS
+
+    def preferences(self) -> prefs.Settings:
+        return prefs.Settings(desktop_icons=True)
+
+    def save(self, value: prefs.Settings) -> None:
+        pass
+
+
+# -- the window ----------------------------------------------------------------------------------
+
+
+def _gtk() -> Any:
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+
+    return Gtk
+
+
+GREY = "#757575"
+BADGE = {
+    "online": "#2e7d32",
+    "probing": "#1565c0",
+    "offline": GREY,
+    "unknown": GREY,
+    "disconnected": GREY,
+}
+BIND_ERRORS = {
+    3: "node unreachable",
+    4: "code wrong, expired or throttled",
+    5: "fingerprint mismatch: do not bind",
+}
+SETTING_LABELS = {
+    "discovery": "Look for nodes on the local network",
+    "retry_cap": "Longest wait between reconnect attempts (seconds)",
+    "menu_entries": "Launchers in the application menu",
+    "desktop_icons": "Launchers on the desktop as well",
+    "show_cert_validity": "Show certificate validity",
+    "preview_cache": "Keep window previews on disk (protected cache)",
+    "frame_cap_node": "Frozen window pictures per node (MiB)",
+    "frame_cap_total": "Frozen window pictures for all nodes (MiB)",
+    "check_updates": "Check nodes for updates",
+    "terminal": "Terminal emulator (empty: first one found; vte: built in)",
+}
+
+SETTING_RANGES = {"frame_cap_node": (16, 4096, 16), "frame_cap_total": (64, 16384, 64)}
+
+
+def hardware(node: Row) -> str:
+    inv = node.get("inventory") or {}
+    cpu = inv.get("cpu_model") or _lscpu_model(inv.get("cpu"))
+    ram = f"{round(int(inv['memory_kib']) / GIB)} GiB RAM" if inv.get("memory_kib") else ""
+    gpu = str(inv.get("gpu", "")).split("renderer string:")[-1].split("\n")[0].strip()
+    os_name = (inv.get("os") or {}).get("NAME", "")
+    return "  ·  ".join(p for p in (cpu, ram, gpu, os_name) if p) or "no inventory yet"
+
+
+def _lscpu_model(lscpu: Any) -> str:
+    for item in (lscpu or {}).get("lscpu", []):
+        if item.get("field") == "Model name:":
+            return str(item.get("data", ""))
+    return ""
+
+
+def later(fn: Callable[..., Any], *args: Any) -> Action:
+    """A button callback bound to its row's values now, not to the loop's last ones."""
+
+    def call() -> None:
+        fn(*args)
+
+    return call
+
+
+def _clicked(_button: Any, action: Action) -> None:
+    action()
+
+
+def _hide(holder: list[Any]) -> None:
+    holder[0].get_parent().destroy()
+
+
+def _esc(text: object) -> str:
+    return escape(str(text))
+
+
+class Manager:
+    def __init__(self, backend: Backend) -> None:
+        gtk = self.Gtk = _gtk()
+        self.backend = backend
+        self.win = gtk.Window(title="WraithDock")
+        self.win.set_default_size(980, 640)
+        bar = gtk.HeaderBar(show_close_button=True, title="WraithDock")
+        self.win.set_titlebar(bar)
+        self.stack = gtk.Stack(transition_type=gtk.StackTransitionType.NONE)
+        bar.set_custom_title(gtk.StackSwitcher(stack=self.stack))
+        self.stack.add_titled(self.nodes_page(), "nodes", "Nodes")
+        self.stack.add_titled(self.apps_page(), "apps", "Apps")
+        self.stack.add_titled(self.sessions_page(), "sessions", "Sessions")
+        self.stack.add_titled(self.settings_page(), "settings", "Settings")
+        self.win.add(self.stack)
+        self.win.connect("destroy", lambda *_: gtk.main_quit())
+
+    # building blocks -------------------------------------------------------------------------
+
+    def page(self) -> tuple[Any, Any]:
+        gtk = self.Gtk
+        box = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=12, margin=18)
+        scroll = gtk.ScrolledWindow(hscrollbar_policy=gtk.PolicyType.NEVER)
+        scroll.add(box)
+        return scroll, box
+
+    def heading(self, box: Any, text: str) -> Any:
+        label = self.Gtk.Label(xalign=0)
+        label.set_markup(f"<b>{_esc(text)}</b>")
+        box.pack_start(label, False, False, 0)
+        return label
+
+    def listbox(self, box: Any) -> Any:
+        lb = self.Gtk.ListBox(selection_mode=self.Gtk.SelectionMode.NONE)
+        lb.get_style_context().add_class("frame")
+        box.pack_start(lb, False, False, 0)
+        return lb
+
+    def row(
+        self,
+        lb: Any,
+        title: str,
+        subtitle: str,
+        badge: str = "",
+        buttons: Sequence[tuple[str, Action]] = (),
+    ) -> Any:
+        gtk = self.Gtk
+        line = gtk.Box(spacing=12, margin=10)
+        text = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=2)
+        head = gtk.Label(xalign=0)
+        colour = BADGE.get(badge, "#c62828")
+        tag = f'  <span foreground="{colour}"><b>● {_esc(badge)}</b></span>' if badge else ""
+        head.set_markup(f"<b>{_esc(title)}</b>{tag}")
+        sub = gtk.Label(label=subtitle, xalign=0, wrap=True)
+        sub.get_style_context().add_class("dim-label")
+        text.pack_start(head, False, False, 0)
+        text.pack_start(sub, False, False, 0)
+        line.pack_start(text, True, True, 0)
+        for label, action in buttons:
+            b = gtk.Button(label=label, valign=gtk.Align.CENTER)
+            b.connect("clicked", _clicked, action)
+            line.pack_start(b, False, False, 0)
+        lb.add(line)
+        return line
+
+    def node_picker(self, box: Any, on_change: Callable[[str], None]) -> Any:
+        combo = self.Gtk.ComboBoxText()
+        for n in self.backend.nodes():
+            combo.append(n["id"], n["name"])
+        combo.connect("changed", lambda c: on_change(c.get_active_id() or ""))
+        box.pack_start(combo, False, False, 0)
+        return combo
+
+    # pages (DESK-01, 03, 04, 05) -------------------------------------------------------------
+
+    def nodes_page(self) -> Any:
+        scroll, box = self.page()
+        self.heading(box, "Bound nodes")
+        lb = self.listbox(box)
+        for n in self.backend.nodes():
+            nid = n["id"]
+            seen = f"last seen {n.get('last_seen') or 'never'}"
+            seen += f"  ·  certificate until {n.get('cert_expiry') or '-'}"
+            err = f"\n{n['last_error']}" if n.get("last_error") else ""
+            actions = [
+                ("Terminal", later(self.act, "terminal", "--node-id", nid)),
+                ("Apps", later(self.show, "apps", nid)),
+                ("Sessions", later(self.show, "sessions", nid)),
+            ]
+            self.row(lb, n["name"], f"{hardware(n)}\n{seen}{err}", n.get("state", "?"), actions)
+        if self.backend.preferences().discovery:
+            self.heading(box, "Discovered on this network, not bound")
+            lb = self.listbox(box)
+            for d in self.backend.discovered():
+                open_ = d.get("txt", {}).get("enroll") == "open"
+                hint = "pairing window open" if open_ else "pairing window closed"
+                where = f"{d['address']}:{d['port']}  ·  {hint}"
+                self.row(lb, d["name"], where, "", [("Bind…", later(self.run_bind, d))])
+        return scroll
+
+    def apps_page(self) -> Any:
+        gtk = self.Gtk
+        scroll, box = self.page()
+        top = gtk.Box(spacing=12)
+        box.pack_start(top, False, False, 0)
+        search = gtk.SearchEntry(placeholder_text="Search applications")
+        lb = self.listbox(box)
+
+        def fill(node_id: str) -> None:
+            for child in lb.get_children():
+                lb.remove(child)
+            needle = search.get_text().lower()
+            for a in self.backend.apps(node_id):
+                if needle and needle not in f"{a['name']} {a['id']}".lower():
+                    continue
+                kind = "--tui" if a.get("terminal") == "true" else "--gui"
+                run = later(self.act, "run", "--node-id", node_id, kind, "--app", a["id"])
+                star = later(self.act, "favourite", "--node-id", node_id, a["id"])
+                info = f"{a['id']}  ·  {a.get('categories', '')}"
+                self.row(lb, a["name"], info, "", [("Open", run), ("☆", star)])
+            lb.show_all()
+
+        self.apps_combo = self.node_picker(top, fill)
+        top.pack_start(search, True, True, 0)
+        search.connect("search-changed", lambda _s: fill(self.apps_combo.get_active_id() or ""))
+        return scroll
+
+    def sessions_page(self) -> Any:
+        scroll, box = self.page()
+        shown: list[Any] = []
+
+        def fill(node_id: str) -> None:
+            for old in shown:
+                box.remove(old)
+            shown.clear()
+            s = self.backend.sessions(node_id)
+            terminals = [
+                (t["name"], "attached" if t.get("attached") == "1" else "detached", "terminal")
+                for t in s.get("tmux", [])
+            ]
+            displays = [(f":{d['display']}", d.get("state", ""), "") for d in s.get("displays", [])]
+            jobs = [
+                (j["Id"], f"{j.get('ActiveState')} ({j.get('Result')})", "")
+                for j in s.get("jobs", [])
+            ]
+            for title, items in (
+                ("Terminals (tmux)", terminals),
+                ("Displays (Xpra)", displays),
+                ("Jobs", jobs),
+            ):
+                shown.append(self.heading(box, title))
+                lb = self.listbox(box)
+                shown.append(lb)
+                for name, state, kind in items:
+                    holder: list[Any] = []  # the row, once built: "hide" removes it here only
+                    actions = [("Hide locally", later(_hide, holder))]
+                    if kind == "terminal":
+                        again = later(self.act, "terminal", "--node-id", node_id, "--session", name)
+                        actions.append(("Reattach", again))
+                    actions.append(("Stop remotely…", later(self.confirm_stop, node_id, name)))
+                    holder.append(self.row(lb, name, state, "", actions))
+            box.show_all()
+
+        self.sessions_combo = self.node_picker(box, fill)
+        return scroll
+
+    def settings_page(self) -> Any:
+        gtk = self.Gtk
+        scroll, box = self.page()
+        current = self.backend.preferences()
+        grid = gtk.Grid(column_spacing=24, row_spacing=12)
+        box.pack_start(grid, False, False, 0)
+        widgets: dict[str, Any] = {}
+        for i, f in enumerate(fields(prefs.Settings)):
+            initial = getattr(current, f.name)
+            grid.attach(gtk.Label(label=SETTING_LABELS[f.name], xalign=0), 0, i, 1, 1)
+            if isinstance(initial, bool):
+                w = gtk.Switch(active=initial, halign=gtk.Align.START)
+            elif isinstance(initial, int):
+                w = gtk.SpinButton.new_with_range(*SETTING_RANGES.get(f.name, (5, 600, 5)))
+                w.set_value(initial)
+            else:
+                w = gtk.Entry(text=initial, placeholder_text="kgx, konsole, foot, …")
+            widgets[f.name] = w
+            grid.attach(w, 1, i, 1, 1)
+
+        def value(w: Any) -> Any:
+            if isinstance(w, gtk.Switch):
+                return w.get_active()
+            if isinstance(w, gtk.SpinButton):
+                return int(w.get_value())
+            return w.get_text()
+
+        def save(_b: Any) -> None:
+            self.backend.save(prefs.Settings(**{k: value(w) for k, w in widgets.items()}))
+
+        apply = gtk.Button(label="Save", halign=gtk.Align.END)
+        apply.connect("clicked", save)
+        box.pack_start(apply, False, False, 0)
+        return scroll
+
+    # dialogs and actions (DESK-02) -----------------------------------------------------------
+
+    def bind_dialog(self, found: Row) -> Any:
+        """Identity first, fingerprint to compare, then the code or a QR image."""
+        gtk = self.Gtk
+        d = gtk.Dialog(title=f"Bind {found['name']}", transient_for=self.win, modal=True)
+        d.add_buttons("Cancel", gtk.ResponseType.CANCEL, "Bind", gtk.ResponseType.OK)
+        body = d.get_content_area()
+        body.set_spacing(10)
+        for side in ("start", "end", "top"):
+            getattr(body, f"set_margin_{side}")(18)
+        intro = gtk.Label(xalign=0, wrap=True)
+        intro.set_markup(
+            f"<b>{_esc(found['name'])}</b> at {_esc(found['address'])}:{found['port']}\n"
+            f"node {_esc(found['id'])}"
+        )
+        body.add(intro)
+        fp = self.backend.fingerprint(str(found["address"]), int(found["port"]))
+        fpl = gtk.Label(xalign=0, selectable=True)
+        fpl.set_markup(f"Compare with the node's console:\n<tt><b>{_esc(fp)}</b></tt>")
+        body.add(fpl)
+        code = gtk.Entry(placeholder_text="pairing code, e.g. K7QM-4XTR-92PD", visibility=False)
+        body.add(code)
+        qr = gtk.FileChooserButton(title="QR code image", action=gtk.FileChooserAction.OPEN)
+        line = gtk.Box(spacing=8)
+        line.pack_start(gtk.Label(label="or a photo of the QR code:"), False, False, 0)
+        line.pack_start(qr, True, True, 0)
+        body.add(line)
+        error = gtk.Label(xalign=0, wrap=True)
+        body.add(error)
+        body.show_all()
+
+        def respond(_d: Any, response: int) -> None:
+            if response != gtk.ResponseType.OK:
+                d.destroy()
+                return
+            image = qr.get_filename()
+            argv = ["bind", "--fingerprint", fp]  # compared again by bind (TRUST-06)
+            argv += ["--qr-image", image] if image else [found["address"]]
+            if not (image or code.get_text()):
+                status, out = 2, "enter the code or choose a QR image"
+            else:
+                status, out = self.backend.bind(argv, code.get_text())
+            if status == 0:
+                d.destroy()
+            else:
+                text = _esc(BIND_ERRORS.get(status, out))
+                error.set_markup(f'<span foreground="#c62828">{text}</span>')
+
+        d.connect("response", respond)
+        return d
+
+    def run_bind(self, found: Row) -> None:
+        self.bind_dialog(found).run()
+
+    def confirm_stop(self, node_id: str, session: str) -> None:
+        gtk = self.Gtk
+        d = gtk.MessageDialog(
+            transient_for=self.win,
+            modal=True,
+            message_type=gtk.MessageType.QUESTION,
+            buttons=gtk.ButtonsType.OK_CANCEL,
+            text=f"Stop {session} on the node?",
+        )
+        d.format_secondary_text("Programs in it end. This cannot be undone.")
+        if d.run() == gtk.ResponseType.OK:
+            self.act("stop", "--node-id", node_id, session)
+        d.destroy()
+
+    def act(self, *argv: str) -> None:
+        self.backend.verb(*argv)
+
+    def show(self, page: str, node_id: str) -> None:
+        self.stack.set_visible_child_name(page)
+        (self.apps_combo if page == "apps" else self.sessions_combo).set_active_id(node_id)
+
+
+# -- the tray (DESK-06) ---------------------------------------------------------------------------
+
+
+def indicator_module() -> Any:
+    import gi
+
+    for name in ("AyatanaAppIndicator3", "AppIndicator3"):
+        try:
+            gi.require_version(name, "0.1")
+            return __import__("gi.repository", fromlist=[name]).__dict__[name]
+        except (ValueError, ImportError, KeyError):
+            continue
+    return None
+
+
+def tray_menu(backend: Backend, gtk: Any, menu: Any) -> None:
+    """Node states and a terminal per online node; rebuilt from the service every few seconds."""
+    for child in menu.get_children():
+        menu.remove(child)
+    for n in backend.nodes():
+        item = gtk.MenuItem(label=f"{n['name']}: {n.get('state', '?')}")
+        if n.get("state") == "online":
+            sub = gtk.Menu()
+            term = gtk.MenuItem(label="Terminal")
+            term.connect(
+                "activate", _clicked, later(backend.verb, "terminal", "--node-id", n["id"])
+            )
+            sub.append(term)
+            item.set_submenu(sub)
+        else:
+            item.set_sensitive(False)
+        menu.append(item)
+    menu.append(gtk.SeparatorMenuItem())
+    manager = gtk.MenuItem(label="Open WraithDock")
+    manager.connect("activate", _clicked, later(_spawn_manager))
+    menu.append(manager)
+    leave = gtk.MenuItem(label="Quit tray")
+    leave.connect("activate", lambda *_: gtk.main_quit())
+    menu.append(leave)
+    menu.show_all()
+
+
+def _spawn_manager() -> None:
+    import subprocess
+
+    subprocess.Popen([sys.executable, "-m", "wraithdock.client.ui"], start_new_session=True)
+
+
+def tray(backend: Backend) -> int:
+    from gi.repository import GLib
+
+    gtk = _gtk()
+    module = indicator_module()
+    if module is None:
+        print("no AppIndicator/StatusNotifierItem support on this desktop", file=sys.stderr)
+        return 1
+    ind = module.Indicator.new(
+        "wraithdock", "network-server", module.IndicatorCategory.APPLICATION_STATUS
+    )
+    ind.set_status(module.IndicatorStatus.ACTIVE)
+    menu = gtk.Menu()
+    tray_menu(backend, gtk, menu)
+    ind.set_menu(menu)
+
+    def refresh() -> bool:
+        tray_menu(backend, gtk, menu)
+        return True
+
+    GLib.timeout_add_seconds(10, refresh)
+    gtk.main()
+    return 0
+
+
+# -- screenshots (DESK-17, 18) -------------------------------------------------------------------
+
+SCENARIOS = ("manager", "binding", "console", "catalog", "sessions", "settings")
+
+
+def console_window() -> Any:
+    """The node's VT while pairing, from the node's own screen code with synthetic values: a
+    made-up host key and code, and a QR that points at nothing (DESK-18 "node console")."""
+    from wraithdock.node import cli as node_cli
+    from wraithdock.node import trust
+
+    gtk = _gtk()
+    key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyForTheScreenshotOnly0000000000 x"
+    uri = trust.pair_uri("0b6f3c2e-demo", "wd-hawk-test", 22, key, "DEMO" * 8)
+    text = node_cli.pair_screen(
+        "wd-hawk-test",
+        10,
+        "SHA256:Zm9yLXRoZS1zY3JlZW5zaG90LW9ubHktbm90LWEta2V5",
+        "7KQ2M9XW4HPD",
+        uri,
+    )
+    win = gtk.Window(title="wd-hawk-test - tty1")
+    view = gtk.TextView(editable=False, cursor_visible=False, left_margin=16, top_margin=12)
+    view.get_buffer().set_text("wd-hawk-test login: dev\n$ sudo wraithdock-node pair" + text)
+    css = gtk.CssProvider()
+    css.load_from_data(b"textview, textview text { background: #000; color: #ddd; "
+                       b"font-family: 'DejaVu Sans Mono'; font-size: 11pt; }")  # fmt: skip
+    view.get_style_context().add_provider(css, gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    win.add(view)
+    win.set_default_size(760, 720)
+    return win
+
+
+def screenshot(scenario: str, output: Path) -> None:
+    if scenario not in SCENARIOS:
+        raise ValueError(f"unknown scenario {scenario!r}; one of {', '.join(SCENARIOS)}")
+    os.environ["LANGUAGE"] = "C"  # the same words on every machine
+    gtk = _gtk()
+    m = Manager(DemoBackend())
+    node = DemoBackend.NODES[0]["id"]
+    m.win.show_all()  # a GtkStack only switches to children that are shown
+    target: Any = m.win
+    if scenario in ("catalog", "sessions"):
+        m.show("apps" if scenario == "catalog" else "sessions", node)
+    elif scenario == "settings":
+        m.stack.set_visible_child_name("settings")
+    elif scenario == "binding":
+        target = m.bind_dialog(DemoBackend.DISCOVERED[0])
+    elif scenario == "console":
+        m.win.hide()
+        target = console_window()
+    target.show_all()
+    target.set_focus(None)
+    deadline = time.monotonic() + 1.5
+    while time.monotonic() < deadline:
+        while gtk.events_pending():
+            gtk.main_iteration_do(False)
+        time.sleep(0.02)
+    from gi.repository import Gdk
+
+    window = target.get_window()
+    pixbuf = Gdk.pixbuf_get_from_window(window, 0, 0, window.get_width(), window.get_height())
+    output.parent.mkdir(parents=True, exist_ok=True)
+    pixbuf.savev(str(output), "png", [], [])
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="wraithdock-ui", description="the WraithDock node manager")
+    p.add_argument("--screenshot-demo", metavar="SCENARIO:FILE.png")
+    p.add_argument("--tray", action="store_true", help="a tray icon with node states (DESK-06)")
+    args = p.parse_args(argv)
+    if args.tray:
+        return tray(Backend())
+    if args.screenshot_demo:
+        scenario, _, out = args.screenshot_demo.partition(":")
+        screenshot(scenario, Path(out or f"{scenario}.png"))
+        return 0
+    Manager(Backend()).win.show_all()
+    _gtk().main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

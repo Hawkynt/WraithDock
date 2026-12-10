@@ -3,7 +3,7 @@ name: Build artifacts
 # Shared build block. Called by release.yml (manual dispatch) and nightly.yml (after a landing). The
 # single place that turns a commit into shippable artifacts, so release and nightly never diverge.
 #
-# Today: the Python sdist and wheel of the `wraithdock` package. The Arch packages (packaging/arch)
+# Today: the Python sdist and wheel of the `wraithdock` package, and the Relay's GPL source archive. The Arch packages (packaging/arch)
 # and the stick tool join here as they arrive (specs/PRD-09-packaging-ci-release.md, REL-11/REL-12).
 # There is no node image to publish: every stick is created locally (specs/PRD-02).
 on:
@@ -53,7 +53,32 @@ jobs:
           echo "$VERSION" > VERSION
           python -m pip install --upgrade build
           python -m build --outdir dist
+          # REL-12, X-07: the GPL part (the Xpra Relay) as its own source archive (docs/relay.md)
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='1970-01-01' -czf \
+            "dist/wraithdock-relay-source-$VERSION.tar.gz" src/wraithdock/relay/xpra_6.py \
+            src/wraithdock/relay/THIRD-PARTY-NOTICE.Xpra.txt docs/relay.md
           ls -l dist
+
+      # IMG-22, PRD-09 AC-5: no key, password hash, machine-id or token in what ships. Gitleaks
+      # (pinned by checksum) for the generic patterns, wraithdock-stick scan for the node's own.
+      - name: Secret scan of the packages
+        env:
+          GITLEAKS: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          set -euo pipefail
+          archive="gitleaks_${GITLEAKS}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS}/$archive"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
+          unpacked="$RUNNER_TEMP/unpacked"
+          mkdir -p "$unpacked"
+          for f in dist/*.tar.gz; do tar -xzf "$f" -C "$unpacked"; done
+          for f in dist/*.whl; do python -m zipfile -e "$f" "$unpacked/$(basename "$f")"; done
+          "$RUNNER_TEMP/gitleaks" dir "$unpacked" --no-banner --redact
+          pip install --no-deps dist/*.whl
+          wraithdock-stick scan "$unpacked"
 
       - uses: actions/upload-artifact@v4
         with:

@@ -1,0 +1,258 @@
+"""Desired attachments, manual detach and the window placeholders (PRD-07 RLY-07, 08, 12)."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from wraithdock.client import attachments, registry
+from wraithdock.client.attachments import Window
+
+
+@pytest.fixture(autouse=True)
+def private_xdg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME"):
+        monkeypatch.setenv(name, str(tmp_path / name.lower()))
+
+
+def node(name: str = "alpha", id: str = "n1") -> registry.Node:
+    return registry.Node(id=id, name=name, addresses=[f"{name}.local"], client_id="c1")
+
+
+def test_an_attachment_is_wanted_until_disconnected_and_again_after_reconnect() -> None:
+    attachments.want("n1")
+    assert attachments.restorable(["n1", "n2"]) == ["n1"]
+    attachments.suspend("n1")  # RLY-12: manual detach
+    assert attachments.restorable(["n1"]) == []
+    attachments.resume("n1")
+    assert attachments.restorable(["n1"]) == ["n1"]
+    attachments.forget("n1")  # unbind
+    assert attachments.restorable(["n1"]) == []
+
+
+def test_suspending_a_node_never_touches_another() -> None:
+    """RLY-07: each node's attachment is its own record and its own process."""
+    attachments.want("n1")
+    attachments.want("n2")
+    attachments.suspend("n1")
+    assert attachments.restorable(["n1", "n2"]) == ["n2"]
+    assert attachments.path("n1") != attachments.path("n2")
+
+
+def test_the_record_is_versioned_and_a_foreign_one_is_ignored() -> None:
+    attachments.want("n1")
+    data = json.loads(attachments.path("n1").read_text())
+    assert data["v"] == attachments.VERSION
+    attachments.path("n1").write_text(json.dumps({"v": 99, "wanted": True}))
+    assert attachments.restorable(["n1"]) == []
+    attachments.path("n1").write_text("not json")
+    assert attachments.restorable(["n1"]) == []
+
+
+def test_windows_round_trip_with_their_geometry() -> None:
+    shown = [Window(3, "editor", 10, 20, 640, 480), Window(7, "term", -5, 0, 80, 24)]
+    attachments.save_windows("n1", shown)
+    assert attachments.load_windows("n1") == shown
+    assert attachments.load_windows("n2") == []
+
+
+def test_stored_windows_reject_hostile_values() -> None:
+    attachments.windows_path("n1").parent.mkdir(parents=True, exist_ok=True)
+    attachments.windows_path("n1").write_text(
+        json.dumps(
+            {
+                "v": 1,
+                "windows": [
+                    {"wid": "x"},
+                    [1],
+                    {"wid": 1, "title": "t" * 5000, "x": 0, "y": 0, "w": 10**9, "h": 5},
+                ],
+            }
+        )  # fmt: skip
+    )
+    got = attachments.load_windows("n1")
+    assert len(got) == 1
+    assert len(got[0].title) <= attachments.TITLE_MAX
+    assert got[0].w <= attachments.SIZE_MAX
+
+
+def test_files_are_private() -> None:
+    attachments.want("n1")
+    attachments.save_windows("n1", [Window(1, "secret title", 0, 0, 10, 10)])
+    for file in (attachments.path("n1"), attachments.windows_path("n1")):
+        assert file.stat().st_mode & 0o077 == 0
+
+
+def test_a_node_id_cannot_escape_the_directory() -> None:
+    with pytest.raises(ValueError):
+        attachments.path("../x")
+
+
+def test_relay_argv_names_the_node_and_its_alias() -> None:
+    argv, env = attachments.relay_argv(node(), Path("/c/ssh_config"))
+    assert argv[:3] == [sys.executable, "-m", "wraithdock.relay.xpra_6"]
+    assert "ssh://wd-alpha/100" in argv
+    assert "--ssh=ssh -F /c/ssh_config" in argv
+    assert env["WRAITHDOCK_NODE"] == "alpha" and env["WRAITHDOCK_NODE_ID"] == "n1"
+
+
+def test_the_relay_runs_under_xwayland_on_a_wayland_desktop() -> None:
+    """README support matrix: Wayland desktops are served through XWayland. GNOME and KWin put
+    WAYLAND_DISPLAY in the session's environment, and GTK would pick it up."""
+    _, env = attachments.relay_argv(node(), Path("/c/ssh_config"))
+    assert env["GDK_BACKEND"] == "x11"
+
+
+def test_a_stale_pidfile_is_not_a_running_relay(tmp_path: Path) -> None:
+    attachments.pidfile("n1").parent.mkdir(parents=True, exist_ok=True)
+    attachments.pidfile("n1").write_text(str(os.getpid()))  # alive, but not a relay
+    assert attachments.running("n1") is None
+    attachments.pidfile("n1").write_text("2147483646")
+    assert attachments.running("n1") is None
+
+
+def test_stop_ends_only_that_nodes_relay(tmp_path: Path) -> None:
+    """A real process standing in for the relay: its command line carries the module name."""
+    script = tmp_path / "wraithdock.relay.xpra_6"
+    script.write_text("import time\nwhile True: time.sleep(1)\n")
+    relays = {}
+    for nid in ("n1", "n2"):
+        relays[nid] = subprocess.Popen([sys.executable, str(script)])
+        attachments.pidfile(nid).parent.mkdir(parents=True, exist_ok=True)
+        attachments.pidfile(nid).write_text(str(relays[nid].pid))
+    try:
+        assert attachments.running("n1") == relays["n1"].pid
+        assert attachments.stop("n1")
+        assert relays["n1"].wait(5) is not None
+        assert relays["n2"].poll() is None
+        assert attachments.running("n1") is None
+    finally:
+        for p in relays.values():
+            p.kill()
+            p.wait()
+
+
+def test_placeholder_lines_say_what_is_known() -> None:
+    lines = attachments.placeholder_lines("alpha", time.time() - 60, 12)
+    assert lines[0] == "alpha"
+    assert any("not reachable" in line for line in lines)
+    assert any("12 s" in line for line in lines)
+
+
+def test_the_service_restores_only_wanted_unsuspended_bound_nodes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """RLY-08 after a client reboot, RLY-12 for the detached node."""
+    from wraithdock.client import cli, service
+
+    reg = registry.Registry()
+    nodes = [node("alpha", "n1"), node("beta", "n2"), node("gamma", "n3"),
+             registry.Node(id="n4", name="delta")]  # fmt: skip
+    attachments.want("n1")
+    attachments.want("n2")
+    attachments.suspend("n2")
+    attachments.want("n4")  # not bound (any more)
+    started: list[str] = []
+    monkeypatch.setattr(cli, "attach", lambda n: started.append(n.id))
+    assert service.restore(reg, nodes) == ["n1"]
+    assert started == ["n1"]
+
+
+def test_disconnect_suspends_and_stops_reconnect_resumes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from wraithdock.client import cli
+
+    reg = registry.Registry()
+    reg.save(node())
+    attachments.want("n1")
+    stopped: list[str] = []
+    started: list[str] = []
+
+    def stop(node_id: str) -> bool:
+        stopped.append(node_id)
+        return True
+
+    monkeypatch.setattr(attachments, "stop", stop)
+    monkeypatch.setattr(cli, "attach", lambda n: started.append(n.id))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0))
+    assert cli.main(["disconnect", "alpha"]) == 0
+    assert stopped == ["n1"] and attachments.restorable(["n1"]) == []
+    assert cli.main(["reconnect", "alpha"]) == 0
+    assert started == ["n1"] and attachments.restorable(["n1"]) == ["n1"]
+
+
+MIB = 1024 * 1024
+
+
+def test_eviction_takes_the_oldest_frames_until_the_node_fits() -> None:
+    """RLY-09: (wid, bytes, last frame time); per-node cap first."""
+    frames = [(1, 100 * MIB, 30.0), (2, 100 * MIB, 10.0), (3, 100 * MIB, 20.0)]
+    assert attachments.evictions(frames, 256 * MIB, 0, 1024 * MIB) == [2]
+    assert attachments.evictions(frames, 300 * MIB, 0, 1024 * MIB) == []
+    assert attachments.evictions(frames, 50 * MIB, 0, 1024 * MIB) == [2, 3, 1]
+
+
+def test_eviction_respects_the_global_cap_given_the_other_relays() -> None:
+    frames = [(1, 100 * MIB, 30.0), (2, 100 * MIB, 10.0)]
+    assert attachments.evictions(frames, 256 * MIB, 900 * MIB, 1024 * MIB) == [2]
+    assert attachments.evictions(frames, 256 * MIB, 1024 * MIB, 1024 * MIB) == [2, 1]
+
+
+def test_memory_reports_of_dead_relays_do_not_count(tmp_path: Path) -> None:
+    script = tmp_path / "wraithdock.relay.xpra_6"
+    script.write_text("import time\nwhile True: time.sleep(1)\n")
+    other = subprocess.Popen([sys.executable, str(script)])
+    try:
+        attachments.record_pid("n2", other.pid)
+        attachments.report_memory("n2", 300 * MIB)
+        attachments.report_memory("n3", 500 * MIB)  # no relay runs for n3 any more
+        attachments.report_memory("n1", 7)
+        assert attachments.others_memory("n1") == 300 * MIB
+    finally:
+        other.kill()
+        other.wait()
+    assert attachments.others_memory("n1") == 0
+
+
+def test_previews_are_private_bounded_and_cleared(tmp_path: Path) -> None:
+    """RLY-10: 0600, size-bounded (oldest go first), cleared per node and on demand."""
+    for wid in range(5):
+        attachments.save_preview("n1", wid, b"x" * 1000, limit=3500)
+        time.sleep(0.01)
+    kept = sorted(p.name for p in attachments.preview_dir("n1").iterdir())
+    assert kept == ["2.png", "3.png", "4.png"]
+    assert all(p.stat().st_mode & 0o077 == 0 for p in attachments.preview_dir("n1").iterdir())
+    assert attachments.preview_dir("n1").stat().st_mode & 0o077 == 0
+    assert attachments.preview("n1", 4) == attachments.preview_dir("n1") / "4.png"
+    assert attachments.preview("n1", 0) is None
+    attachments.save_preview("n2", 1, b"y")
+    attachments.clear_previews("n1")
+    assert attachments.preview("n1", 4) is None and attachments.preview("n2", 1) is not None
+    attachments.clear_previews()
+    assert attachments.preview("n2", 1) is None
+
+
+def test_unbind_clears_the_previews(monkeypatch: pytest.MonkeyPatch) -> None:
+    from wraithdock.client import cli, ssh
+
+    reg = registry.Registry()
+    reg.save(node())
+    reg.keys("n1").mkdir(parents=True, exist_ok=True)
+    attachments.save_preview("n1", 1, b"x")
+    monkeypatch.setattr(ssh, "revoke_self", lambda reg, node: True)
+    monkeypatch.setattr(registry, "write_config", lambda *a: None)
+    assert cli.main(["unbind", "alpha"]) == 0
+    assert attachments.preview("n1", 1) is None
+
+
+def test_previews_clear_on_demand() -> None:
+    from wraithdock.client import cli
+
+    attachments.save_preview("n1", 1, b"x")
+    assert cli.main(["previews", "--clear"]) == 0
+    assert attachments.preview("n1", 1) is None

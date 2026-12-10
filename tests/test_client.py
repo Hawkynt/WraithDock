@@ -1,0 +1,367 @@
+"""Client registry, state machine, discovery parsing and binding helpers (PRD-05)."""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import random
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from wraithdock.client import cli, discovery, machine, registry, ssh
+
+
+@pytest.fixture(autouse=True)
+def private_xdg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reads or writes the developer's own registry, settings or launchers."""
+    for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME"):
+        monkeypatch.setenv(name, str(tmp_path / name.lower()))
+
+
+KEY = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0 " + bytes(32)).decode()
+
+
+@pytest.fixture
+def reg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> registry.Registry:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    return registry.Registry(tmp_path / "data")
+
+
+def bound(name: str = "forge") -> registry.Node:
+    return registry.Node(
+        id="0b1c" * 8,
+        name=name,
+        host_key=f"ssh-ed25519 {KEY}",
+        addresses=["192.0.2.7"],
+        user="dev",
+        client_id="ab" * 16,
+    )
+
+
+# -- registry (CLI-01..04, AC-6, AC-7) -----------------------------------------------------------
+
+
+def test_registry_round_trip_and_migrations(reg: registry.Registry, tmp_path: Path) -> None:
+    node = bound()
+    node.inventory = {"cores": 8}
+    reg.save(node)
+    assert reg.get("wd-forge") == node
+    assert reg.migrate() == len(registry.MIGRATIONS)
+    db = sqlite3.connect(tmp_path / "data/registry.db")
+    assert db.execute("PRAGMA user_version").fetchone()[0] == len(registry.MIGRATIONS)
+    assert oct(reg.keys(node.id).stat().st_mode & 0o777) == "0o700"
+    with pytest.raises(ValueError, match="unsafe node name"):
+        reg.save(registry.Node(id="x", name="evil; rm -rf"))
+
+
+def test_ssh_config_is_escaped_and_pins_by_uuid(reg: registry.Registry, tmp_path: Path) -> None:
+    reg.save(bound())
+    conf, known = registry.render(reg, tmp_path / "run")
+    assert "Host wd-forge\n" in conf and f"HostKeyAlias {'0b1c' * 8}" in conf
+    assert "StrictHostKeyChecking yes" in conf and "ControlMaster auto" in conf
+    assert known == f"{'0b1c' * 8} ssh-ed25519 {KEY}\n"
+    evil = bound("evil")
+    evil.addresses = ["host\n    ProxyCommand sh"]
+    reg.save(evil)
+    with pytest.raises(ValueError, match="refusing"):
+        registry.render(reg, tmp_path / "run")
+
+
+def test_include_is_added_once_and_keeps_other_entries(tmp_path: Path) -> None:
+    cfg = tmp_path / ".ssh/config"
+    cfg.parent.mkdir()
+    cfg.write_text("Host other\n  User me\n")
+    assert registry.add_include(cfg)
+    assert not registry.add_include(cfg)
+    text = cfg.read_text()
+    assert text.count("Include") == 1 and text.endswith("Host other\n  User me\n")
+
+
+# -- state machine (CLI-07, 09..12) --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("state", "event", "after"),
+    [
+        ("unknown", "probe", "probing"),
+        ("probing", "ok", "online"),
+        ("probing", "unreachable", "offline"),
+        ("probing", "auth", "auth-failed"),
+        ("probing", "host-key", "host-key-mismatch"),
+        ("probing", "skew", "clock-skew"),
+        ("online", "disconnect", "disconnected"),
+        ("disconnected", "reconnect", "unknown"),
+        ("offline", "probe", "probing"),
+        ("host-key-mismatch", "reconnect", "host-key-mismatch"),
+    ],
+)
+def test_legal_transitions(state: str, event: str, after: str) -> None:
+    assert machine.step(state, event) == after
+
+
+@pytest.mark.parametrize(
+    ("state", "event"),
+    [
+        ("disconnected", "probe"),
+        ("online", "ok"),
+        ("host-key-mismatch", "probe"),
+        ("probing", "probe"),
+        ("disconnected", "disconnect"),
+        ("unknown", "ok"),
+    ],
+)
+def test_illegal_transitions(state: str, event: str) -> None:
+    with pytest.raises(machine.IllegalTransition):
+        machine.step(state, event)
+
+
+def test_every_state_and_event_pair_is_decided() -> None:
+    for state in machine.STATES:
+        for event in machine.EVENTS:
+            with contextlib.suppress(machine.IllegalTransition):
+                assert machine.step(state, event) in machine.STATES
+    assert not machine.wants_probe("disconnected") and machine.wants_probe("offline")
+
+
+def test_backoff_is_jittered_and_capped() -> None:
+    rng = random.Random(7)  # noqa: S311 - a seeded fake, not a secret
+    delays = [machine.backoff(n, rng) for n in range(12)]
+    assert all(0 <= d <= 60 for d in delays) and max(delays[:2]) <= 2
+
+
+def test_generation_change_ends_sessions() -> None:
+    old = {"boot": "b1", "displays": {"100": "i1", "101": "i2"}}
+    assert machine.ended_sessions(old, {"boot": "b1", "displays": {"100": "i1", "101": "i3"}}) == [
+        "101"
+    ]
+    assert machine.ended_sessions(old, {"boot": "b2", "displays": {}}) == ["100", "101"]
+    assert machine.ended_sessions({}, old) == []
+
+
+# -- discovery (CLI-05) --------------------------------------------------------------------------
+
+
+def test_avahi_output_is_untrusted() -> None:
+    uid = "123e4567-e89b-12d3-a456-426614174000"
+    good = (
+        f"=;eth0;IPv4;wd-forge;_wraithdock._tcp;local;wd-forge.local;192.0.2.7;22;"
+        f'"id={uid}" "name=WD-Forge;x" "enroll=1" "evil=1" "cpu=\\101"'
+    )
+    bad = '=;eth0;IPv4;x;_wraithdock._tcp;local;x.local;192.0.2.8;22;"id=../../etc"'
+    found = discovery.parse("\n".join([good, bad, "garbage", good]))
+    assert len(found) == 1
+    s = found[0]
+    assert (s.id, s.name, s.address, s.port) == (uid, "wd-forgex", "192.0.2.7", 22)
+    assert "evil" not in s.txt and s.txt["enroll"] == "1" and s.txt["cpu"] == "e"
+
+
+# -- binding helpers (TRUST-06, 14; CLI-15, 17) --------------------------------------------------
+
+
+def test_pair_uri_and_fingerprint() -> None:
+    invite = ssh.parse_uri(f"wraithdock://pair?v=1&id=u1&h=wd-forge&p=2222&hk={KEY}&t=tok")
+    assert (invite.node_id, invite.host, invite.port, invite.host_key) == (
+        "u1",
+        "wd-forge",
+        2222,
+        KEY,
+    )
+    assert ssh.fingerprint(KEY).startswith("SHA256:") and "=" not in ssh.fingerprint(KEY)
+    with pytest.raises(ValueError):
+        ssh.parse_uri("https://pair?v=1")
+
+
+def test_ssh_errors_map_to_states() -> None:
+    assert ssh.classify("Host key verification failed.") == "host-key"
+    assert ssh.classify("Permission denied (publickey).") == "auth"
+    assert ssh.classify("ssh: connect to host x port 22: No route to host") == "unreachable"
+
+
+def test_renewal_after_half_the_validity() -> None:
+    import time
+
+    expiry = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() + 20 * 3600))
+    assert not ssh.renewal_due(expiry)
+    soon = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() + 3 * 3600))
+    assert ssh.renewal_due(soon) and ssh.renewal_due("")
+
+
+def test_launchers_carry_only_the_uuid_and_follow_state(tmp_path: Path) -> None:
+    from wraithdock.client import service
+
+    node = registry.Node(id="0b6f", name="hawk", client_id="c", state="online")
+    favs = [{"id": "org.gnome.gedit.desktop", "name": "Text Editor"},
+            {"id": "x;rm -rf ~ %f", "name": "Evil\nExec=boom %f"}]  # fmt: skip
+    (tmp_path / "wraithdock-node-0b6f-mine.desktop").write_text("[Desktop Entry]\nName=mine\n")
+    assert service.write_launchers(node, favs, tmp_path) == 3
+    main = (tmp_path / "wraithdock-node-0b6f.desktop").read_text().splitlines()
+    assert "Exec=wraithdock terminal --node-id 0b6f" in main and service.MANAGED in main
+    evil = (tmp_path / "wraithdock-node-0b6f-xrm-rff.desktop").read_text().splitlines()
+    assert [x for x in evil if x.startswith("Exec=")] == [
+        "Exec=wraithdock run --node-id 0b6f --app xrm-rff"
+    ]
+    assert "Name=EvilExec=boom %%f on hawk" in evil
+    node.state = "offline"
+    service.write_launchers(node, favs[:1], tmp_path)
+    assert "Icon=network-offline" in (tmp_path / "wraithdock-node-0b6f.desktop").read_text()
+    assert not (tmp_path / "wraithdock-node-0b6f-xrm-rff.desktop").exists()
+    node.state = "auth-failed"
+    service.write_launchers(node, [], tmp_path)
+    assert "Icon=dialog-warning" in (tmp_path / "wraithdock-node-0b6f.desktop").read_text()
+    service.remove_launchers(node, tmp_path)
+    left = [p.name for p in tmp_path.glob("wraithdock-*")]
+    assert left == ["wraithdock-node-0b6f-mine.desktop"]  # DESK-11: only files we manage
+
+
+def test_registry_migrates_to_favourites(tmp_path: Path) -> None:
+    db = sqlite3.connect(tmp_path / "registry.db")
+    db.execute(registry.MIGRATIONS[0])
+    db.execute("INSERT INTO nodes (id, name) VALUES ('n', 'old')")
+    db.execute("PRAGMA user_version = 1")
+    db.commit()
+    reg = registry.Registry(tmp_path)
+    assert reg.get("old").favourites == []
+    assert int(reg.db.execute("PRAGMA user_version").fetchone()[0]) == len(registry.MIGRATIONS)
+
+
+def test_service_answers_cli_verbs_as_json_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import socket
+    import threading
+
+    from wraithdock.client import service
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    registry.Registry().save(registry.Node(id="n1", name="hawk"))
+    ours, theirs = socket.socketpair()
+    threading.Thread(target=service.Service().handle, args=(theirs,), daemon=True).start()
+    ours.sendall(b'{"verb": ["nodes"]}\n')
+    reply = json.loads(ours.makefile().readline())
+    assert reply["code"] == 0 and json.loads(reply["output"])[0]["name"] == "hawk"
+    ours.close()
+
+
+def test_settings_round_trip_and_switch_launchers_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wraithdock.client import service, settings
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    assert settings.load() == settings.Settings()
+    settings.save(settings.Settings(menu_entries=False, retry_cap=30))
+    assert settings.load().retry_cap == 30
+    node = registry.Node(id="n9", name="hawk", client_id="c", state="online")
+    assert service.write_launchers(node, [], tmp_path / "apps") == 0
+    (tmp_path / "cfg/wraithdock/settings.json").write_text('{"v": 1, "retry_cap": "x"}')
+    assert settings.load().retry_cap == 60  # a wrong type falls back, never crashes
+
+
+def test_alias_does_not_double_the_prefix() -> None:
+    assert registry.Node(id="1", name="wd-hawk-test").alias == "wd-hawk-test"
+    assert registry.Node(id="2", name="forge").alias == "wd-forge"
+
+
+def test_embedded_terminal_greys_out_exactly_while_the_bridge_says_offline() -> None:
+    from wraithdock.client import vte
+
+    assert vte.offline("forge (offline)") and not vte.offline("forge")
+    assert vte.grey(1.0, 0.0, 0.0) == pytest.approx((0.2126 * 0.6,) * 3)
+    assert vte.grey(1.0, 1.0, 1.0)[0] < 1.0  # dimmed, not merely grey
+
+
+def test_every_verb_with_a_node_parses_without_node_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`bind <address>` has a node argument but no --node-id; main must not assume one."""
+    seen: list[str] = []
+
+    def bind(args: object, reg: object) -> int:
+        seen.append(getattr(args, "node"))  # noqa: B009 - args is an argparse namespace
+        return 0
+
+    monkeypatch.setattr(cli, "bind", bind)
+    assert cli.main(["bind", "wd-node.local", "--fingerprint", "SHA256:x"]) == 0
+    assert seen == ["wd-node.local"]
+
+
+def test_update_and_workloads_run_on_the_node_in_an_interactive_sudo() -> None:
+    """PROF-09..11, PROF-15: `wraithdock update <node> --agents`, `wraithdock workloads <node>`."""
+    p = cli.parser()
+    assert p.parse_args(["update", "forge", "--agents"]).what == "agents"
+    assert p.parse_args(["update", "forge"]).what == "all"
+    with pytest.raises(SystemExit):
+        p.parse_args(["update", "forge", "--agents", "--system"])
+    assert cli.update_command("system") == ["sudo", "wraithdock-node", "update", "--system"]
+    args = p.parse_args(["workloads", "forge", "add", "rust", "go"])
+    assert cli.workloads_command(args.action, args.names) == [
+        "sudo", "wraithdock-node", "workloads", "add", "--", "rust", "go"
+    ]  # fmt: skip
+    assert cli.workloads_command("list", []) == ["wraithdock-node", "workloads", "list"]
+    for hostile in ("rust;reboot", "$(id)", "-rf", "a b"):
+        with pytest.raises(ValueError):
+            cli.workloads_command("add", [hostile])
+
+
+def test_offline_unbind_removes_only_ours_and_reports_the_pending_revocation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """README acceptance: unbind drops the alias and launchers, keeps unrelated user files, and
+    an offline unbind says that the revocation is pending (TRUST-17, DESK-11)."""
+    from wraithdock.client import service
+
+    reg = registry.Registry()
+    node = bound()
+    reg.save(node)
+    reg.keys(node.id).mkdir(parents=True, exist_ok=True)
+    apps = tmp_path / "apps"
+    service.write_launchers(registry.Node(**{**vars(node), "state": "online"}), [], apps)
+    (apps / "wraithdock-node-0b1c-mine.desktop").write_text("[Desktop Entry]\nName=mine\n")
+    (apps / "unrelated.desktop").write_text("[Desktop Entry]\nName=other\n")
+    registry.write_config(reg, ssh.runtime_dir())
+    assert "forge" in (registry.config_home() / "ssh_config").read_text()
+    remove = service.remove_launchers
+    monkeypatch.setattr(service, "remove_launchers", lambda n: remove(n, apps))
+    monkeypatch.setattr(ssh, "revoke_self", lambda _reg, _node: False)  # the node is offline
+    assert cli.main(["unbind", "forge"]) == 0
+    assert "revocation pending" in capsys.readouterr().out
+    assert sorted(p.name for p in apps.glob("*.desktop")) == [
+        "unrelated.desktop", "wraithdock-node-0b1c-mine.desktop"
+    ]  # fmt: skip
+    assert list((reg.base / "keys" / node.id).iterdir()) == []  # only an enrollment key stays
+    assert reg.get(node.id).pending_revocation == 1
+    assert "forge" not in (registry.config_home() / "ssh_config").read_text()
+
+
+def test_a_probe_left_behind_by_a_dead_process_is_taken_up_again(
+    reg: registry.Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The client service killed mid-probe leaves `probing` in the registry; nobody holds the
+    probe lock any more, so the next probe runs instead of waiting for one that never ends."""
+    node = bound()
+    node.state = "probing"
+    reg.save(node)
+    monkeypatch.setattr(ssh, "renewal_due", lambda _expiry: False)
+    monkeypatch.setattr(ssh, "rpc", lambda _node, op: {"boot": "b1"} if op == "generation" else {})
+    assert cli.probe(reg, node) == 0
+    assert node.state == "online"
+
+
+def test_a_running_probe_is_not_doubled(
+    reg: registry.Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    node = bound()
+    reg.save(node)
+    calls: list[str] = []
+
+    def rpc(_node: registry.Node, op: str) -> dict[str, object]:
+        calls.append(op)
+        if op == "generation":
+            assert cli.probe(reg, registry.Node(**{**node.__dict__})) == 0  # a second prober
+        return {"boot": "b1"} if op == "generation" else {}
+
+    monkeypatch.setattr(ssh, "renewal_due", lambda _expiry: False)
+    monkeypatch.setattr(ssh, "rpc", rpc)
+    assert cli.probe(reg, node) == 0
+    assert calls.count("generation") == 1
