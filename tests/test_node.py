@@ -617,3 +617,25 @@ def test_the_code_works_as_the_console_shows_it(node: state.State, tmp_path: Pat
     w = trust.open_window(node, runtime, reload=False)
     shown = f"{w.code[:4]}-{w.code[4:8]}-{w.code[8:]}"
     assert trust.pam_verify(node, runtime, shown.encode() + b"\0")
+
+
+def test_a_restarted_container_is_a_new_boot(tmp_path: Path) -> None:
+    """NODE-03: a node in a container keeps the host kernel's boot_id across its own restart, but
+    every session ended all the same. The start of its init joins the kernel's boot ID."""
+    (tmp_path / "proc/sys/kernel/random").mkdir(parents=True)
+    (tmp_path / "proc/sys/kernel/random/boot_id").write_text("b0b0\n")
+    (tmp_path / "proc/1").mkdir(parents=True)
+    stat = "1 (systemd) S 0 1 1 0 -1 4194560 " + " ".join(["0"] * 12) + " 4242 0 0\n"
+    (tmp_path / "proc/1/stat").write_text(stat)
+    first = state.boot_id(tmp_path)
+    (tmp_path / "proc/1/stat").write_text(stat.replace(" 4242 ", " 9999 "))
+    assert first != state.boot_id(tmp_path) and first.startswith("b0b0")
+
+
+def test_the_node_service_never_holds_the_boot_for_a_network() -> None:
+    """A stick boots on PCs without network; network-online would stall the boot for minutes."""
+    from importlib.resources import files
+
+    unit = (files("wraithdock.node") / "units" / "wraithdock-node.service").read_text()
+    settings = [line for line in unit.splitlines() if not line.startswith("#")]
+    assert not [line for line in settings if "network-online" in line]

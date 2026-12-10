@@ -108,8 +108,11 @@ def test_enroll_account_gives_no_shell_pty_or_forwarding(lab: Lab) -> None:
             f"printf '#!/bin/sh\\necho {code}\\n' > /tmp/ap; chmod +x /tmp/ap",
         )
         out = lab.user(lab.client, "sh", "-c", f"{script} </dev/null 2>&1", check=False)
-        assert "SHELL" not in out
-        assert "not a JSON" in out or "refused" in out or "error" in out.lower()
+        assert "SHELL" not in out, out  # the forced command ran, never the requested shell
+        # the PTY that -tt asks for is refused (PermitTTY no), or the forced command rejects the
+        # empty request; either way nothing but the enrollment exchange is on offer
+        refusals = ("PTY allocation request failed", "not JSON", "refused", "error")
+        assert any(r.lower() in out.lower() for r in refusals), out
 
 
 def test_codes_are_single_use_and_throttled(lab: Lab) -> None:

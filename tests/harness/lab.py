@@ -200,9 +200,6 @@ class Lab:
                            "wraithdock", "--json", "nodes"]),
             (self.node, ["sh", "-c", "systemctl is-system-running; systemctl list-jobs "
                          "--no-pager | head -15; systemctl --failed --no-pager | head -10"]),
-            (self.node, ["runuser", "-u", "dev", "--", "env", "XDG_RUNTIME_DIR=/run/user/1000",
-                         "sh", "-c", "systemctl --user status --no-pager -n 25 wd-xpra; "
-                         "xpra list 2>&1 | tail -5"]),
             (self.node, ["sh", "-c", "journalctl -u sshd --no-pager | "
                          "grep -iE 'refused|principal|owner|penalty' | tail -8"]),
             (self.client, ["runuser", "-u", "dev", "--", "sh", "-c",
@@ -213,6 +210,11 @@ class Lab:
         for name, argv in probes:
             text = docker("exec", name, "timeout", "10", *argv, check=False)
             out.append(f"$ [{name}] {' '.join(argv)}\n{text}")
+        display = ("systemctl --user status --no-pager -n 5 wd-xpra; xpra list; "
+                   "journalctl --user -u wd-xpra -n 40 --no-pager") + " 2>&1"  # fmt: skip
+        out.append(f"$ [{self.node}] {display}\n"
+                   + self.user(self.node, "sh", "-c", f"timeout 20 sh -c '{display}'",
+                               check=False))  # fmt: skip
         return "\n".join(out) + "\n" + self.sshd_state()
 
     # -- the client's Xpra session ----------------------------------------------------------------
