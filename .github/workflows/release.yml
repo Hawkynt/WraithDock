@@ -141,9 +141,12 @@ jobs:
             sha256sum | cut -d' ' -f1)
           mkdir -p aur
           python3 packaging/aur/render.py "$REL" "$sum" > aur/PKGBUILD
-          docker run --rm -v "$PWD/aur:/aur" archlinux:base sh -c \
-            'pacman -Sy --noconfirm --needed base-devel >/dev/null && useradd -m b && chown -R b /aur &&
-             su b -c "cd /aur && makepkg --printsrcinfo > .SRCINFO"'
+          # read-only mount: makepkg runs as a user of the container's own, whose files the runner
+          # could not write back; .SRCINFO comes out on stdout
+          docker run --rm -v "$PWD/aur:/aur:ro" archlinux:base sh -c \
+            'pacman -Sy --noconfirm --needed base-devel >/dev/null && useradd -m b &&
+             install -o b -m 644 /aur/PKGBUILD /home/b/PKGBUILD &&
+             su b -c "cd /home/b && makepkg --printsrcinfo"' > aur/.SRCINFO
           cp aur/.SRCINFO aur/wraithdock.SRCINFO && cp aur/PKGBUILD aur/wraithdock.PKGBUILD
           gh release upload "$REL" aur/wraithdock.PKGBUILD aur/wraithdock.SRCINFO
           [ -n "$AUR_SSH_KEY" ] || { echo "::notice::AUR_SSH_KEY is not set: push aur/ by hand"; exit 0; }
