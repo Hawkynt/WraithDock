@@ -56,3 +56,35 @@ def test_works_is_backed_by_evidence() -> None:
 
 def test_every_cmp_01_desktop_is_covered() -> None:
     assert {r[0] for r in table(compat(), "Desktop")} >= DESKTOPS
+
+
+# -- the hardware matrix (PRD-10 TEST-07, PRD-02 AC-10) ------------------------------------------
+
+MATRIX = ["Machine", "Firmware", "Boot result", "Wi-Fi", "GPU", "Compositor", "Tester", "Date",
+          "WraithDock"]  # fmt: skip
+CREATION = ["Medium", "Builder", "Command", "Result", "Tester", "Date"]
+
+
+def hardware() -> str:
+    return (ROOT / "docs/compatibility/hardware.md").read_text()
+
+
+def header(text: str, first: str) -> list[str]:
+    line = next(line for line in text.splitlines() if line.startswith(f"| {first} |"))
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def test_the_hardware_matrix_has_every_test_07_column() -> None:
+    assert header(hardware(), "Machine") == MATRIX
+    assert header(hardware(), "Medium") == CREATION
+
+
+def test_every_hardware_record_is_complete_and_dated() -> None:
+    text = hardware()
+    for first, columns in (("Machine", MATRIX), ("Medium", CREATION)):
+        for row in table(text, first):
+            assert len(row) == len(columns) and all(row), row
+            date = dict(zip(columns, row, strict=True))["Date"]
+            assert re.fullmatch(r"20\d\d-[01]\d-[0-3]\d", date), row
+    for row in table(text, "Machine"):
+        assert re.match(r"\d+\.\d+\.\d+", row[-1]), row  # the version the stick was made with
