@@ -240,9 +240,53 @@ def parser() -> argparse.ArgumentParser:
     wl = sub.add_parser("workloads", help="add or remove workloads on this node (PROF-15)")
     wl.add_argument("action", choices=["add", "remove", "list"])
     wl.add_argument("names", nargs="*")
+    mo = sub.add_parser("models", help="local models for opencode (PROF-29)")
+    mo.add_argument("action", choices=["list", "use", "tune", "stop", "status"])
+    mo.add_argument("model", nargs="?", default="")
+    mo.add_argument("--context", default="256k", help="256k, 512k or 1m")
     rpc = sub.add_parser("rpc", help="one JSON request on stdin, one reply on stdout")
     rpc.add_argument("op", nargs="?", default="")
     return p
+
+
+def models_command(
+    action: str, model_id: str, ctx: str
+) -> int:  # pragma: no cover - drives the engine; models.py's parts are tested
+    """PROF-29: pick, fetch, serve and tune a local model for opencode, as the user."""
+    from wraithdock.node import models
+
+    home = Path.home()
+    try:
+        if action == "list":
+            hw = models.detect()
+            gpu = f"{hw.gpu.name} {hw.gpu.vram_mib // 1024} GB" if hw.gpu else "none"
+            print(f"{hw.cores} cores, {hw.ram_gb:.0f} GB RAM, GPU: {gpu}")
+            print("\n".join(models.listing(hw, models.context(ctx))))
+            return 0
+        if action == "use":
+            return models.use(home, model_id, ctx)
+        if action == "stop":
+            return subprocess.run(
+                ["systemctl", "--user", "disable", "--now", models.UNIT], check=False
+            ).returncode
+        st = models.state(home)
+        if action == "status":
+            print(f"model {st.get('model', '-')} at {st.get('context', '-')}; "
+                  f"tuned: {', '.join(st.get('tuned', {})) or '-'}")  # fmt: skip
+            return 0
+        m, hw = models.find(model_id or str(st.get("model", ""))), models.detect()
+        root = home / models.STATE
+        server = models.install_runtime(models.runtime_for(m, hw.vendor), root)
+        models.download_model(m, root)
+        blocks = models.gguf_block_count(m.path(root)) or 48
+        best = models.tune(m, hw, blocks, models.llama_bench(server.parent / "llama-bench", m,
+                                                               root, hw))  # fmt: skip
+        models.save_state(home, {**st, "tuned": {**st.get("tuned", {}), m.id: best}})
+        print(f"{m.id}: {best}; `wraithdock-node models use {m.id}` applies it")
+        return 0
+    except (ValueError, RuntimeError) as e:
+        print(e, file=sys.stderr)
+        return 2
 
 
 def update(what: str, unattended: bool = False) -> int:
@@ -367,6 +411,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return update(args.what or "all", args.unattended)
         case "first-boot":
             return updates.first_boot(Path.home())
+        case "models":
+            return models_command(args.action, args.model, args.context)
         case "identity":
             if os.geteuid() != 0:
                 print(
