@@ -1,0 +1,15 @@
+schema = 1
+name = "Local models"
+description = "Run a coding model on this PC for opencode: `wraithdock-node models list` shows what fits, `models use <id> --context 256k|512k|1m` downloads it on first use and serves it with llama.cpp, `models tune` finds the fastest settings. No model ships on the stick."
+packages = ["opencode", "curl", "vulkan-icd-loader", "pciutils"]
+optional = []
+aur = []
+aur_optional = []
+services = []
+services_disabled = []
+requires = []
+skill = """
+`wraithdock-node models status` names the served model; it answers on http://127.0.0.1:8081/v1
+(OpenAI-compatible) and opencode's provider `wraithdock` points there. Switch with
+`wraithdock-node models use <id> --context 512k`; stop it with `wraithdock-node models stop`.
+"""

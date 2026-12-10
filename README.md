@@ -244,6 +244,7 @@ Workloads are package manifests in the repository, chosen in the wizard like Vis
 | 3D | Blender, FreeCAD, OpenSCAD; optional PrusaSlicer, F3D, MeshLab |
 | Reverse engineering | Ghidra (with headless `analyzeHeadless`), radare2, rizin with Cutter, jadx, CFR and Procyon for Java, ILSpy for .NET, binwalk, capstone, GDB, strace/ltrace, Polypiler; optional ImHex, RetDec, YARA, UPX |
 | AI agents | Codex, Claude Code, GitHub Copilot CLI, Google Antigravity CLI (`agy`), opencode, each selectable |
+| Local models | `wraithdock-node models`: pick a model that fits (Bonsai, Qwen4, Qwen3.8, GLM, DeepSeek, Inkling, Flint, …), quant and context (256k/512k/1M); downloaded on first use, served by llama.cpp for opencode, auto-tuned |
 
 The Desktop session workload is independent of remote windows: a stick without it still serves single windows, and one with it still forwards them. Under the workload the wizard picks the default session (tileWin, KDE Plasma, GNOME or Xfce) and the display manager (SDDM, GDM or LightDM). More sessions can sit side by side via the packages tab, and any file manager goes with any session. tileWin is built from its upstream PKGBUILD; failBrauwser, which has none, from one that ships with the stick tool (`wd:failbrauwser`).
 

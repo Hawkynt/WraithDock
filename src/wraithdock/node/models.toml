@@ -1,0 +1,191 @@
+# Local models for opencode (PROF-29): llama.cpp GGUF builds from Hugging Face. The entries, sizes,
+# KV-cache costs and engine flags are carried over from ClaudeLocal's catalog, where each was measured
+# (kv_kb: KiB of KV cache per token). Quant variants of one model share a family; the user picks one.
+schema = 1
+
+[runtimes]  # llama.cpp release builds, pinned
+vulkan = ["https://github.com/ggml-org/llama.cpp/releases/download/b10488/llama-b10488-bin-ubuntu-vulkan-x64.tar.gz"]
+cuda = [
+  "https://github.com/ggml-org/llama.cpp/releases/download/b12995/llama-b12995-bin-ubuntu-cuda-13.5-x64.tar.gz",
+  "https://github.com/ggml-org/llama.cpp/releases/download/b12995/cudart-llama-b12995-bin-ubuntu-cuda-13.5-x64.tar.gz",
+]
+prism = [
+  "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12303-ba8becb/llama-prism-b12303-ba8becb-bin-linux-cuda-13.3-x64.tar.gz",
+  "https://github.com/ggml-org/llama.cpp/releases/download/b12995/cudart-llama-b12995-bin-ubuntu-cuda-13.5-x64.tar.gz",
+]
+prism-vulkan = ["https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12303-ba8becb/llama-prism-b12303-ba8becb-bin-ubuntu-vulkan-x64.tar.gz"]
+
+[[models]]
+id = "bonsai"
+name = "Ternary Bonsai 2.5 27B"
+origin = "PrismML"
+repo = "prism-ml/Ternary-Bonsai-2.5-27B-GGUF"
+files = ["Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf"]
+size_gb = 6.23
+alias = "ternary-bonsai-2.5-27b"
+native = 262144
+family = "qwen38"
+kv_kb = 25.5
+runtime = "prism"
+vram_need_gb = 15
+slots = 1
+cache_k = "q8_0"
+cache_v = "q4_0"
+gpu_only = true
+batch = 2048
+ubatch = 512
+extra = ["--spec-type", "draft-mtp", "--cache-type-k-draft", "q4_0", "--cache-type-v-draft", "q4_0"]
+
+[[models]]
+id = "qwen4"
+name = "Qwen4-35B-A3B Q4"
+origin = "Alibaba Qwen (Unsloth)"
+repo = "unsloth/Qwen4-35B-A3B-GGUF"
+dir = "Qwen4-35B-A3B"
+files = ["UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf", "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf"]
+size_gb = 36.24
+ram_size_gb = 24.72
+alias = "qwen4-35b-a3b"
+native = 1048576
+family = "qwen4"
+kv_kb = 10
+runtime = "cuda"
+batch = 2048
+ubatch = 1024
+gpu_only = true
+vram_need_gb = 15
+extra = ["--load-mode", "mmap", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU", "--n-cpu-moe", "99", "--moe-cache-mib", "3500", "--moe-cache-cpu-share", "0", "--spec-type", "draft-mtp", "--spec-draft-n-max", "2"]
+
+[[models]]
+id = "q38"
+name = "Qwen3.8-27B Q4"
+origin = "Alibaba Qwen"
+repo = "unsloth/Qwen3.8-27B-GGUF"
+files = ["Qwen3.8-27B-UD-Q4_K_XL.gguf"]
+mmproj = "mmproj-F16.gguf"
+size_gb = 17.92
+alias = "qwen3.8-27b"
+native = 262144
+family = "qwen38"
+kv_kb = 35.1
+
+[[models]]
+id = "q38-lite"
+name = "Qwen3.8-27B Q3"
+origin = "Alibaba Qwen"
+repo = "unsloth/Qwen3.8-27B-GGUF"
+files = ["Qwen3.8-27B-UD-Q3_K_XL.gguf"]
+mmproj = "mmproj-F16.gguf"
+size_gb = 13.44
+alias = "qwen3.8-27b"
+native = 262144
+family = "qwen38"
+kv_kb = 35.1
+
+[[models]]
+id = "inkling"
+name = "Inkling 2 Mini IQ3_S"
+origin = "Thinking Machines"
+repo = "ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF"
+files = ["Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf"]
+size_gb = 11.43
+alias = "inkling-2-mini"
+native = 262144
+family = "inkling"
+kv_kb = 17.5
+runtime = "cuda"
+
+[[models]]
+id = "next"
+name = "Qwen3-Coder-Next Q4"
+origin = "Alibaba Qwen"
+repo = "unsloth/Qwen3-Coder-Next-GGUF"
+files = ["Qwen3-Coder-Next-UD-Q4_K_XL.gguf"]
+size_gb = 49.61
+alias = "qwen3-coder-next"
+native = 262144
+family = "qwen3next"
+kv_kb = 13.1
+
+[[models]]
+id = "next-lite"
+name = "Qwen3-Coder-Next Q3"
+origin = "Alibaba Qwen"
+repo = "unsloth/Qwen3-Coder-Next-GGUF"
+files = ["Qwen3-Coder-Next-UD-Q3_K_XL.gguf"]
+size_gb = 36.28
+alias = "qwen3-coder-next"
+native = 262144
+family = "qwen3next"
+kv_kb = 13.1
+
+[[models]]
+id = "coder30"
+name = "Qwen3-Coder-30B-A3B Q4"
+origin = "Alibaba Qwen"
+repo = "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF"
+files = ["Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf"]
+size_gb = 17.67
+alias = "qwen3-coder-30b"
+native = 262144
+family = "qwen3moe"
+kv_kb = 52.6
+
+[[models]]
+id = "flint"
+name = "Flint 1.1 Q4"
+origin = "Recursive"
+repo = "unsloth/flint-v1.1-GGUF"
+files = ["flint-v1.1-UD-Q4_K_XL.gguf"]
+size_gb = 25.11
+alias = "flint-v1.1"
+native = 262144
+family = "flint"
+kv_kb = 29.8
+runtime = "cuda"
+cache_k = "f16"
+cache_v = "f16"
+
+[[models]]
+id = "glm-flash"
+name = "GLM-5.3-Flash Q2"
+origin = "Zhipu Z.ai"
+repo = "unsloth/GLM-5.3-Flash-GGUF"
+dir = "GLM-5.3-Flash"
+files = ["UD-Q2_K_XL/GLM-5.3-Flash-UD-Q2_K_XL-00001-of-00004.gguf", "UD-Q2_K_XL/GLM-5.3-Flash-UD-Q2_K_XL-00002-of-00004.gguf", "UD-Q2_K_XL/GLM-5.3-Flash-UD-Q2_K_XL-00003-of-00004.gguf", "UD-Q2_K_XL/GLM-5.3-Flash-UD-Q2_K_XL-00004-of-00004.gguf"]
+size_gb = 108.72
+alias = "glm-5.3-flash"
+native = 1048576
+family = "glm"
+kv_kb = 16
+runtime = "cuda"
+
+[[models]]
+id = "deepseek-flash"
+name = "DeepSeek-V4-Flash Q3"
+origin = "DeepSeek"
+repo = "unsloth/DeepSeek-V4-Flash-0731-GGUF"
+dir = "DeepSeek-V4-Flash-0731"
+files = ["UD-IQ3_XXS/DeepSeek-V4-Flash-0731-UD-IQ3_XXS-00001-of-00004.gguf", "UD-IQ3_XXS/DeepSeek-V4-Flash-0731-UD-IQ3_XXS-00002-of-00004.gguf", "UD-IQ3_XXS/DeepSeek-V4-Flash-0731-UD-IQ3_XXS-00003-of-00004.gguf", "UD-IQ3_XXS/DeepSeek-V4-Flash-0731-UD-IQ3_XXS-00004-of-00004.gguf"]
+size_gb = 104.21
+alias = "deepseek-v4-flash"
+native = 1048576
+family = "deepseek4"
+kv_kb = 6
+runtime = "cuda"
+
+[[models]]
+id = "deepseek41-coder"
+name = "DeepSeek-V4.1-Flash Coder IQ2_XXS"
+origin = "DeepSeek / ISTA"
+repo = "ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-Coder-GGUF"
+dir = "DeepSeek-V4.1-Flash-Coder"
+files = ["IQ2_XXS/DeepSeek-V4.1-Flash-1017-GSQ-RCO-Coder-IQ2_XXS-00001-of-00006.gguf", "IQ2_XXS/DeepSeek-V4.1-Flash-1017-GSQ-RCO-Coder-IQ2_XXS-00002-of-00006.gguf", "IQ2_XXS/DeepSeek-V4.1-Flash-1017-GSQ-RCO-Coder-IQ2_XXS-00003-of-00006.gguf", "IQ2_XXS/DeepSeek-V4.1-Flash-1017-GSQ-RCO-Coder-IQ2_XXS-00004-of-00006.gguf", "IQ2_XXS/DeepSeek-V4.1-Flash-1017-GSQ-RCO-Coder-IQ2_XXS-00005-of-00006.gguf", "DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf"]
+links = { "DeepSeek-V4.1-Flash-1017-GSQ-RCO-Coder-IQ2_XXS-00006-of-00006.gguf" = "DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf" }
+size_gb = 182.72
+ram_size_gb = 72.12
+alias = "deepseek-v4.1-flash-coder"
+native = 1048576
+family = "deepseek41"
+kv_kb = 6
+runtime = "cuda"
