@@ -108,6 +108,14 @@ class Host:
 
         cli.prebind_import(registry.Registry(), reply)
 
+    def install(self, packages: list[str]) -> tuple[int, str]:  # pragma: no cover - needs root
+        """Install what the builder lacks (pkexec asks for the password); code and output."""
+        prefix = [] if os.geteuid() == 0 else ["pkexec"]
+        done = subprocess.run(
+            [*prefix, *build.install_argv(packages)], capture_output=True, text=True, check=False
+        )
+        return done.returncode, (done.stderr or done.stdout).strip()
+
     def create(
         self, argv: list[str], secret: bytes, line: Callable[[str], None]
     ) -> int:  # pragma: no cover - needs root and a stick; the CLI it runs is tested
@@ -265,10 +273,64 @@ class Wizard:
         self.pages: dict[str, Any] = {}
         for name in PAGES:
             getattr(self, f"page_{name}")()
+        self.creating = False
         self.a.connect("cancel", lambda *_: Gtk.main_quit())
         self.a.connect("close", lambda *_: Gtk.main_quit())
+        # GtkAssistant ignores the close button on an unfinished progress page, a failed
+        # creation included; only a creation still running keeps the window open
+        self.a.connect("delete-event", lambda *_: self.closing())
+        self.a.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.a.connect("button-press-event", lambda _w, e: self.sidebar_clicked(e.x, e.y))
         self.a.connect("prepare", self.on_prepare)
         self.refresh()  # the suggested or loaded values count before the first edit
+
+    def closing(self) -> bool:
+        if self.creating:
+            self.progress.set_text("still creating: the stick would be left half-written")
+            return True
+        self.Gtk.main_quit()
+        return True
+
+    def sidebar(self) -> list[tuple[Any, str]]:
+        """The assistant's sidebar labels with the page each names (GTK offers no API for it)."""
+        titles = {self.a.get_page_title(box): name for name, box in self.pages.items()}
+        ours = set(self.pages.values())
+        found: list[tuple[Any, str]] = []
+
+        def walk(widget: Any) -> None:
+            if widget in ours:
+                return
+            if (
+                isinstance(widget, self.Gtk.Label)
+                and widget.get_mapped()  # the header's titles of other pages are hidden
+                and widget.get_text() in titles
+            ):
+                found.append((widget, titles[widget.get_text()]))
+            if isinstance(widget, self.Gtk.Container):
+                widget.forall(walk)
+
+        walk(self.a)
+        return found
+
+    def reachable(self, name: str) -> bool:
+        """Back to any earlier page; forward when every page before the target is complete.
+        Never during a creation, and the Create and Done pages only through their buttons."""
+        if self.creating or name in ("create", "done"):
+            return False
+        order, here = list(self.pages), self.a.get_current_page()
+        if order.index(name) <= here:
+            return True
+        return all(self.a.get_page_complete(self.pages[n]) for n in order[: order.index(name)])
+
+    def sidebar_clicked(self, x: float, y: float) -> bool:
+        for label, name in self.sidebar():
+            lx, ly = self.a.translate_coordinates(label, int(x), int(y)) or (-1, -1)
+            size = label.get_allocation()
+            if 0 <= lx < size.width and 0 <= ly < size.height:
+                if self.reachable(name):
+                    self.a.set_current_page(list(self.pages).index(name))
+                return True
+        return False
 
     # building blocks -------------------------------------------------------------------------
 
@@ -844,6 +906,10 @@ class Wizard:
         box = self.add("summary", "Summary", gtk.AssistantPageType.CONFIRM, complete=False)
         self.summary = gtk.Label(xalign=0, wrap=True)
         box.pack_start(self.summary, False, False, 0)
+        self.install_button = gtk.Button(label="Install them now", halign=gtk.Align.START)
+        self.install_button.connect("clicked", lambda *_: self.install_missing())
+        self.install_button.set_no_show_all(True)
+        box.pack_start(self.install_button, False, False, 0)
         save = gtk.Button(label="Save profile…", halign=gtk.Align.START)
         save.connect("clicked", lambda *_: self.save_profile())
         box.pack_start(save, False, False, 0)
@@ -1152,6 +1218,7 @@ class Wizard:
                 + "\n\n<b>Install on this machine first:</b> "
                 + _esc(", ".join(self.missing))
             )
+        self.install_button.set_visible(bool(self.missing_packages))
         drive = f"{d.model} ({d.serial}, {d.size / GIB:.0f} GiB)" if d else "the selected drive"
         self.erase_note.set_markup(
             f"Everything on <b>{_esc(drive)}</b> will be erased. Type <b>{WIPE}</b> to confirm:"
@@ -1159,14 +1226,39 @@ class Wizard:
 
     def host_missing(self, c: model.StickConfig) -> list[str]:
         """What this machine lacks to run the plan, so creation stops here, not after the wipe."""
+        self.missing_packages: list[str] = []
         try:
             selection = workloads.resolve(c, self.catalog)
         except ValueError:
             return []
         target = build.Target("stick.img", 2**35, image=True)
-        return build.missing_tools(
-            build.host_commands(build.plan(c, selection, target, build.Ids()))
-        )
+        needed = build.host_commands(build.plan(c, selection, target, build.Ids()))
+        self.missing_packages = build.missing_packages(needed)
+        return build.missing_tools(needed)
+
+    def install_missing(self) -> None:
+        """One click instead of a terminal: pacman installs the builder's missing packages."""
+        packages = list(self.missing_packages)
+        self.install_button.set_sensitive(False)
+        self.install_button.set_label(f"Installing {', '.join(packages)}…")
+
+        def work() -> None:
+            code, out = self.host.install(packages)
+            self.GLib.idle_add(self.installed, code, out)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def installed(self, code: int, out: str) -> bool:
+        self.install_button.set_sensitive(True)
+        self.install_button.set_label("Install them now")
+        self.summarise()
+        if code:
+            self.summary.set_markup(
+                self.summary.get_label()
+                + f"\n\n<b>Installing failed ({code}):</b> {_esc(out[-300:])}"
+            )
+        self.refresh()
+        return False
 
     def package_count(self, c: model.StickConfig) -> int:
         try:

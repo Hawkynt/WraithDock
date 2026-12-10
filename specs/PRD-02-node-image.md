@@ -17,6 +17,8 @@ No generic node image is published. Every stick is created locally, so no two st
 
 ## Wizard pages
 
+Any page already passed, and any later one whose predecessors are complete, opens with a click on its name in the sidebar. The window closes at any time except while a creation is running.
+
 | # | Page | Content |
 | --- | --- | --- |
 | 1 | Profile | Start empty, from a saved profile, or from "this machine" (imports locale, keymap, timezone, Wi-Fi) |
@@ -28,7 +30,7 @@ No generic node image is published. Every stick is created locally, so no two st
 | 7 | Workloads · Individual packages | Two tabs, as in the Visual Studio Installer (PRD-08). **Workloads:** catalog with recommended and optional components, per-item size, running total against stick capacity. **Individual packages:** every package the workloads preselected, shown checked with the workload that brought it, plus search over the Arch repositories, the AUR and user-supplied Git/PKGBUILD sources to add or remove single packages |
 | 8 | Tuning (advanced) | Swap, `/tmp`, zram, CPU scheduler, CPU governor, I/O scheduler, kernel flavour. Each option has a description, the recommended default and a "when to change this" hint; presets such as *Balanced*, *Build worker*, *Memory-hungry worker*, *Low-latency GUI* fill them in |
 | 9 | Pairing | Pre-bind this client (default on when `wraithdock-client` runs for this user), certificate validity |
-| 10 | Summary | Everything chosen, except secrets shown masked; size check; "Save profile…"; destructive-action confirmation: the device's model, serial and size, and the word `wipe` typed |
+| 10 | Summary | Everything chosen, except secrets shown masked; size check; "Save profile…"; destructive-action confirmation: the device's model, serial and size, and the word `wipe` typed; the build tools this machine lacks, with "Install them now" |
 | 11 | Create | Progress per phase (partition, encrypt, install, configure, identity, verify); cancellable until the device is wiped |
 | 12 | Done | Hostname, SSH host key fingerprint, QR for binding other clients, recovery-key reminder, "Eject" |
 

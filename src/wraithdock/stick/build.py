@@ -822,6 +822,19 @@ def missing_tools(
     ]
 
 
+def missing_packages(
+    commands: set[str], which: Callable[[str], str | None] = shutil.which
+) -> list[str]:
+    """The packages that bring what the builder lacks, each once; a command no known package
+    provides stays for the user to resolve (`missing_tools` names it)."""
+    return sorted({TOOL_PACKAGES[c] for c in commands if c in TOOL_PACKAGES and which(c) is None})
+
+
+def install_argv(packages: list[str]) -> list[str]:
+    """pacman installing them on the builder; the names come from TOOL_PACKAGES, never input."""
+    return ["pacman", "-S", "--needed", "--noconfirm", *packages]
+
+
 def describe(steps: list[Step]) -> Iterator[str]:
     for n, step in enumerate(steps, 1):
         what = f"write {step.file}" if step.file else " ".join(step.argv)
