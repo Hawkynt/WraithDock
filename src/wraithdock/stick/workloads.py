@@ -71,6 +71,8 @@ class Workload:
     assets: tuple[Asset, ...] = ()
     first_boot: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     repositories: tuple[str, ...] = ()  # extra Arch repositories it needs, e.g. multilib
+    mcp: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # server -> argv (PROF-27)
+    skill: str = ""  # what an agent should know beyond the package list (PROF-27)
 
 
 REPOSITORIES = ("multilib",)
@@ -83,11 +85,17 @@ def parse(workload_id: str, text: str) -> Workload:
     assets = tuple(Asset(**a) for a in data.pop("assets", []))
     first_boot = {k: tuple(v) for k, v in data.pop("first_boot", {}).items()}
     licences = dict(data.pop("licences", {}))
+    mcp = {name: tuple(argv) for name, argv in data.pop("mcp", {}).items()}
     lists = {k: tuple(v) for k, v in data.items() if isinstance(v, list)}
     if bad := set(lists.get("repositories", ())) - set(REPOSITORIES):
         raise ValueError(f"workload {workload_id}: unknown repositories {sorted(bad)}")
     return Workload(
-        id=workload_id, **(data | lists), assets=assets, first_boot=first_boot, licences=licences
+        id=workload_id,
+        **(data | lists),
+        assets=assets,
+        first_boot=first_boot,
+        licences=licences,
+        mcp=mcp,
     )
 
 
@@ -126,6 +134,37 @@ class Selection:
     first_boot: Mapping[str, tuple[str, ...]]
     licences: Mapping[str, str]  # what is selected -> its terms (PROF-21)
     repositories: tuple[str, ...] = ()
+    mcp: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # server -> argv
+    skills: Mapping[str, str] = field(default_factory=dict)  # workload -> SKILL.md
+
+
+def skill(
+    w: Workload, packages: list[str], mcp: Mapping[str, tuple[str, ...]], assets: list[str]
+) -> str:
+    """The Agent Skill that tells an agent what this workload put on the node (PROF-27)."""
+    summary = f"What the {w.name} workload installed on this WraithDock node: {w.description}"
+    lines = [
+        "---",
+        f"name: wraithdock-{w.id}",
+        "description: " + " ".join(summary.split()),
+        "---",
+        "",
+        f"# {w.name}",
+        "",
+        "Installed packages (use `pacman -Ql <package>` for their commands): "
+        + (", ".join(f"`{p}`" for p in packages) or "none"),
+    ]
+    if assets:
+        lines += [
+            "",
+            "Tools from release assets, under /opt: " + ", ".join(f"`{a}`" for a in assets),
+        ]
+    if mcp:
+        lines += ["", "MCP servers (registered with the agents when their command is installed):"]
+        lines += [f"- `{n}` MCP server: `{' '.join(argv)}`" for n, argv in mcp.items()]
+    if w.skill.strip():
+        lines += ["", w.skill.strip()]
+    return "\n".join(lines) + "\n"
 
 
 def resolve(config: StickConfig, workloads: Mapping[str, Workload]) -> Selection:
@@ -175,7 +214,7 @@ def resolve(config: StickConfig, workloads: Mapping[str, Workload]) -> Selection
         assets=tuple(a for w in chosen for a in w.assets),
         services=tuple(services),
         services_disabled=tuple(disabled),
-        first_boot={k: tuple(v) for w in chosen for k, v in w.first_boot.items()},
+        first_boot=_first_boot(chosen),
         licences={
             (w.id if key == "*" else key): terms
             for w in chosen
@@ -183,7 +222,26 @@ def resolve(config: StickConfig, workloads: Mapping[str, Workload]) -> Selection
             if key == "*" or key in packages or key in aur
         },
         repositories=tuple(sorted({r for w in chosen for r in w.repositories})),
+        mcp={n: argv for w in chosen for n, argv in w.mcp.items()},
+        skills={
+            w.id: skill(
+                w,
+                [p for p, ws in sorted({**packages, **aur}.items()) if w.id in ws],
+                w.mcp,
+                [a.name for a in w.assets],
+            )
+            for w in chosen
+        },
     )
+
+
+def _first_boot(chosen: list[Workload]) -> dict[str, tuple[str, ...]]:
+    """Each kind of first-boot install from every workload, in order, each item once."""
+    out: dict[str, list[str]] = {}
+    for w in chosen:
+        for kind, items in w.first_boot.items():
+            out.setdefault(kind, []).extend(i for i in items if i not in out.get(kind, []))
+    return {k: tuple(v) for k, v in out.items()}
 
 
 def unaccepted(config: StickConfig, workloads: Mapping[str, Workload]) -> dict[str, str]:

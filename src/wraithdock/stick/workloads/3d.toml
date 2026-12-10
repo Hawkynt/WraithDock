@@ -4,7 +4,17 @@ description = "3D modelling, CAD and printing: Blender, FreeCAD, OpenSCAD and a 
 packages = ["blender", "freecad", "openscad"]
 optional = ["prusa-slicer", "f3d"]
 aur = []
-aur_optional = ["meshlab"]
+aur_optional = ["meshlab", "mcp-for-blender"]
 services = []
 services_disabled = []
 requires = []
+skill = """
+Headless rendering and scripting: `blender -b file.blend -P script.py` (Python API `bpy`), `blender -b
+file.blend -o //out_#### -a` renders. `openscad -o part.stl part.scad` builds models from code;
+`freecadcmd script.py` runs FreeCAD's Python without the GUI; `f3d --output shot.png model.glb` renders
+a preview. The `blender` MCP server talks to a running Blender with its add-on enabled
+(/usr/share/mcp-for-blender/addon.py).
+"""
+
+[mcp]  # PROF-27
+blender = ["mcp-for-blender"]
