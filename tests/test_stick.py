@@ -331,6 +331,15 @@ def test_wizard_demo_host_offers_only_the_removable_drives() -> None:
     assert cli.parser().parse_args([]).command is None  # no command opens the wizard
 
 
+def test_the_identity_page_accepts_the_suggested_hostname_and_explains_refusals() -> None:
+    suggested = replace(DEV, hostname=cli.suggest_hostname())
+    assert wizard.identity(suggested, set()) == (True, "")  # "Next" without editing it
+    ok, why = wizard.identity(replace(DEV, hostname="Stick1"), set())
+    assert not ok and "lowercase" in why
+    ok, why = wizard.identity(replace(DEV, hostname="forge"), {"forge"})
+    assert ok and "already called forge" in why  # a warning, not a refusal (IMG-28)
+
+
 def test_plan_prebinds_after_the_node_identity_exists() -> None:
     selection = workloads.resolve(DEV, workloads.catalog())
     target = build.Target("x.img", 16 * 2**30, image=True)

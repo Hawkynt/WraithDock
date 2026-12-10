@@ -108,7 +108,13 @@ def validate(config: StickConfig, ram_gib: float = 8.0) -> list[Problem]:
     """Every conflict, explained, none fixed silently (IMG-42)."""
     t, out = config.tuning, []
     if not HOSTNAME.match(config.hostname):
-        out.append(Problem("hostname", "RFC 1123: 1-63 of a-z, 0-9, '-', not at either end"))
+        out.append(
+            Problem(
+                "hostname",
+                "use 1-63 lowercase letters, digits or '-', not starting or ending "
+                "with '-' (RFC 1123)",
+            )
+        )
     if not config.users:
         out.append(Problem("users", "a development user is required"))
     if config.docker_rootless and "containers" not in config.workloads:
