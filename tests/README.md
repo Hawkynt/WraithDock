@@ -3,7 +3,8 @@
 The tiers, markers and harness are described in CONTRIBUTING.md. This page maps each of the
 README's required acceptance cases to the tests that prove it (PRD-10 TEST-08). A case counts as
 covered when every listed test passes in the merge train's full battery; hardware rows also need
-their dated manual record in [docs/compatibility](../docs/compatibility/README.md).
+their dated manual record in [docs/compatibility](../docs/compatibility/README.md) and the
+[hardware matrix](../docs/compatibility/hardware.md).
 
 | # | README acceptance case | Tests |
 | --- | --- | --- |
