@@ -148,7 +148,8 @@ def _verify(state: State, runtime: Path, path: Path, offered: bytes) -> bool:
     if not path.exists():  # closed while this attempt waited for its turn
         return False
     w = json.loads(path.read_text())
-    given = offered.rstrip(b"\0\n").upper()
+    # the code as the console groups it (XXXX-XXXX-XXXX) is the same code; the token is hex
+    given = offered.rstrip(b"\0\n").upper().replace(b"-", b"").replace(b" ", b"")
     matches = [hmac.compare_digest(given, w[k].upper().encode()) for k in ("code", "token")]
     ok = time.time() < w["expires"] and any(matches)  # the typed code or the QR's token
     if ok:

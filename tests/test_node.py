@@ -608,3 +608,12 @@ def test_init_on_the_running_system_starts_what_it_enabled(tmp_path: Path) -> No
     cli.start_now(Path("/"), run)
     assert ["systemctl", "start", "wraithdock-sign.socket", "wraithdock-node.service"] in calls
     assert calls[0] == ["systemctl", "daemon-reload"]
+
+
+def test_the_code_works_as_the_console_shows_it(node: state.State, tmp_path: Path) -> None:
+    """TRUST-03: the console groups the code as XXXX-XXXX-XXXX; typed that way at a plain ssh
+    prompt (the client strips the dashes itself) it is the same code."""
+    runtime = tmp_path / "run"
+    w = trust.open_window(node, runtime, reload=False)
+    shown = f"{w.code[:4]}-{w.code[4:8]}-{w.code[8:]}"
+    assert trust.pam_verify(node, runtime, shown.encode() + b"\0")
