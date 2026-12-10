@@ -1,0 +1,10 @@
+schema = 1
+name = "Repositories"
+description = "Version control: Git with LFS, Mercurial, Subversion and CVS. On by default."
+packages = ["git", "git-lfs", "mercurial", "subversion", "cvs"]
+optional = ["tig", "git-filter-repo"]
+aur = []
+aur_optional = []
+services = []
+services_disabled = []
+requires = []

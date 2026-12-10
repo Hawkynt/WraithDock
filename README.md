@@ -221,11 +221,13 @@ Every stick is LUKS2-encrypted with its own passphrase. It is unlocked at the no
 
 ### Workloads and updates
 
-Workloads are package manifests in the repository, chosen in the wizard like Visual Studio workloads, with recommended and optional components and size estimates. As in the Visual Studio Installer, a workload only preselects packages: an *Individual packages* tab lets you remove any of them and add any package from the Arch repositories, the AUR or your own Git/PKGBUILD sources, all preinstalled and prebuilt on the stick; components without an Arch package (AUR, Git, DKMS) are built at creation time. Use `pacman -Syu` for full Arch upgrades, never partial upgrades. Selecting every workload installs all runtimes in the support matrix and the three agent CLIs. Version-specific SDKs remain selectable per project; use native package managers or supported vendor installers rather than a custom language manager.
+Workloads are package manifests in the repository, chosen in the wizard like Visual Studio workloads, with recommended and optional components and size estimates. As in the Visual Studio Installer, a workload only preselects packages: an *Individual packages* tab lets you remove any of them and add any package from the Arch repositories, the AUR or your own Git/PKGBUILD sources, all preinstalled and prebuilt on the stick; components without an Arch package (AUR, Git, DKMS) are built at creation time. Use `pacman -Syu` for full Arch upgrades, never partial upgrades. Selecting every workload installs all runtimes in the support matrix and every agent CLI. Version-specific SDKs remain selectable per project; use native package managers or supported vendor installers rather than a custom language manager.
 
 | Workload | Contents |
 | --- | --- |
-| Core | Arch, firmware, network, SSH, Avahi, tmux, Git, basic tools, WraithDock node (always) |
+| Core | Arch, firmware, network, SSH, Avahi, tmux, basic tools, WraithDock node (always) |
+| Repositories | Git, Git LFS, Mercurial, Subversion, CVS; optional tig, git-filter-repo (selected by default) |
+| Editors | Neovim, Vim, NotepadNext, Visual Studio Code; optional Emacs, Helix |
 | Remote GUI apps | Xpra, virtual display, xterm, DBus, fonts, GTK/Qt runtime, Mesa, optional GPU tooling; file managers such as failBrauwser, Thunar, Dolphin, Nautilus |
 | Desktop session | Optional local session for PCs with a screen: tileWin, KDE Plasma, GNOME or Xfce |
 | Languages | Python, Node/TypeScript, Rust, C/C++, .NET (side-by-side SDKs), Java/Kotlin, Perl, Go, embedded cross toolchains — each its own workload |
@@ -239,7 +241,9 @@ Workloads are package manifests in the repository, chosen in the wizard like Vis
 | Virtual machines | QEMU/KVM, libvirt, virt-manager; optional VirtualBox and VMware Workstation |
 | Windows apps | Wine, winetricks; optional Proton (umu-launcher), DXVK/VKD3D-Proton |
 | Web server / Databases | nginx or Apache with PHP; SQLite, PostgreSQL, optional MariaDB, Redis — installed disabled, localhost-only when enabled |
-| AI agents | Codex, Claude Code, Google Antigravity CLI (`agy`), each selectable |
+| 3D | Blender, FreeCAD, OpenSCAD; optional PrusaSlicer, F3D, MeshLab |
+| Reverse engineering | Ghidra (with headless `analyzeHeadless`), radare2, rizin with Cutter, jadx, CFR and Procyon for Java, ILSpy for .NET, binwalk, capstone, GDB, strace/ltrace, Polypiler; optional ImHex, RetDec, YARA, UPX |
+| AI agents | Codex, Claude Code, GitHub Copilot CLI, Google Antigravity CLI (`agy`), opencode, each selectable |
 
 The Desktop session workload is independent of remote windows: a stick without it still serves single windows, and one with it still forwards them. Under the workload the wizard picks the default session (tileWin, KDE Plasma, GNOME or Xfce) and the display manager (SDDM, GDM or LightDM). More sessions can sit side by side via the packages tab, and any file manager goes with any session. tileWin is built from its upstream PKGBUILD; failBrauwser, which has none, from one that ships with the stick tool (`wd:failbrauwser`).
 

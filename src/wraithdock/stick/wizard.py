@@ -1408,7 +1408,16 @@ DEMO = model.StickConfig(
     keymap="de-latin1",
     timezone="Europe/Berlin",
     wifi=("home-5g",),
-    workloads=("core", "remote-gui", "python", "rust", "containers", "desktop", "web"),
+    workloads=(
+        "core",
+        "repositories",
+        "remote-gui",
+        "python",
+        "rust",
+        "containers",
+        "desktop",
+        "web",
+    ),
     desktop_session="tilewin",
     start_services=("nginx", "php-fpm"),
 )

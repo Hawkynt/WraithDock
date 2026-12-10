@@ -80,6 +80,26 @@ def test_catalog_loads_every_workload() -> None:
     assert "nginx" in catalog["web"].services_disabled
 
 
+def test_version_control_3d_and_reverse_engineering_are_workloads_of_their_own() -> None:
+    catalog = workloads.catalog()
+    assert {"git", "git-lfs", "mercurial", "subversion", "cvs"} <= set(
+        catalog["repositories"].packages
+    )
+    assert "git" not in catalog["core"].packages  # a stick may carry no VCS at all
+    assert "repositories" in model.StickConfig("x", (model.User("dev"),)).workloads
+    assert "blender" in catalog["3d"].packages
+    rev = catalog["reverse-engineering"]
+    assert {"ghidra", "jadx", "radare2"} <= set(rev.packages)  # Ghidra brings analyzeHeadless
+    assert "ilspycmd-git" in rev.aur  # .NET
+    assert [a.repo for a in rev.assets] == ["Hawkynt/Polypiler"]
+    editors = catalog["editors"]
+    assert {"notepadnext", "visual-studio-code-bin"} <= set(editors.aur)
+    assert "visual-studio-code-bin" in editors.licences  # Microsoft's build, PROF-21
+    agents = catalog["ai-agents"]
+    assert "opencode" in agents.packages
+    assert "@github/copilot" in agents.first_boot["npm"]
+
+
 def test_resolution_keeps_provenance_and_applies_changes() -> None:
     config = replace(
         DEV,

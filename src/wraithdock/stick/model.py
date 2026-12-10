@@ -80,7 +80,7 @@ class StickConfig:
     keymap: str = "us"
     timezone: str = "UTC"
     wifi: tuple[str, ...] = ()  # network names; keys are secrets
-    workloads: tuple[str, ...] = ("core", "remote-gui")
+    workloads: tuple[str, ...] = ("core", "repositories", "remote-gui")
     add_packages: tuple[str, ...] = ()
     remove_packages: tuple[str, ...] = ()
     tuning: Tuning = field(default_factory=Tuning)
