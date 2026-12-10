@@ -53,9 +53,12 @@ or the profile adjusted.
 
 | Configuration | Status | Driver | Date | Evidence |
 | --- | --- | --- | --- | --- |
-| llvmpipe (software) | Untested | | | |
-| VirtualGL, NVIDIA | Untested | | | |
-| VirtualGL, AMD or Intel | Untested | | | |
+| llvmpipe (software) | Works | Mesa 26.3.1 (LLVM 23.1.5) | 2026-12-10 | [2026-12-10 record](https://github.com/Hawkynt/WraithDock/blob/main/docs/compatibility/evidence/gl-2026-12-10.md); `test_gl_lab.py::test_llvmpipe_renders_on_the_xpra_display` in the container lab |
+| VirtualGL, NVIDIA | Works | VirtualGL 3.1.5, NVIDIA 615.78.08 (RTX A5000 Laptop) | 2026-12-10 | [2026-12-10 record](https://github.com/Hawkynt/WraithDock/blob/main/docs/compatibility/evidence/gl-2026-12-10.md) |
+| VirtualGL, AMD or Intel | Works | VirtualGL 3.1.5, Mesa 26.3.1 (Intel UHD, TGL GT1) | 2026-12-10 | [2026-12-10 record](https://github.com/Hawkynt/WraithDock/blob/main/docs/compatibility/evidence/gl-2026-12-10.md) |
+
+`vglrun -d` takes the card node (`/dev/dri/card0`) or `egl0`; a render node (`renderD128`) is
+refused as "Invalid EGL device".
 
 GPU passthrough, Vulkan and DRM/KMS workloads are not supported in 1.0 (CMP-07).
 

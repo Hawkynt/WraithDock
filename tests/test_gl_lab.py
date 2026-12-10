@@ -1,9 +1,11 @@
 """OpenGL on the node's Xpra display (PRD-11 CMP-02): llvmpipe everywhere, VirtualGL on a GPU.
 
 The software baseline runs in every lab: `glxinfo` must name llvmpipe and `glxgears` must keep
-drawing until it is stopped. VirtualGL needs a render node, which only a lab on a host with a
-GPU has (the lab containers are privileged, so they see the host's /dev/dri); elsewhere that test
-reports the missing hardware. Each test writes what it measured to TEST_RESULTS_DIR.
+drawing until it is stopped. VirtualGL needs a GPU, which only a lab on a host with one has (the
+lab containers are privileged, so they see the host's /dev/dri); elsewhere that test reports the
+missing hardware. `vglrun -d` takes the card node (`/dev/dri/cardN`) or `eglN`: VirtualGL 3.1
+matches the EGL device's DRM device file, so a render node is refused as "Invalid EGL device".
+Each test writes what it measured to TEST_RESULTS_DIR.
 """
 
 from __future__ import annotations
@@ -38,10 +40,10 @@ def test_llvmpipe_renders_on_the_xpra_display(lab: Lab, results: Path) -> None:
 
 
 def test_virtualgl_renders_on_the_gpu(lab: Lab, results: Path) -> None:
-    devices = docker("exec", lab.node, "sh", "-c", "ls /dev/dri/renderD* 2>/dev/null",
+    devices = docker("exec", lab.node, "sh", "-c", "ls /dev/dri/card* 2>/dev/null",
                      check=False).split()  # fmt: skip
     if not devices:
-        pytest.skip("this lab host has no GPU render node (CMP-02 needs a GPU host)")
+        pytest.skip("this lab host has no GPU (CMP-02 needs a GPU host)")
     found = {}
     for device in devices:
         gid = docker("exec", lab.node, "stat", "-c", "%g", device)
