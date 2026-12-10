@@ -59,6 +59,12 @@ jobs:
       - name: room for a stick with every workload
         if: ${{ contains(fromJSON('["workloads", "desktop", "servers"]'), matrix.part) }}
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      - name: the runner's AppArmor profiles stay out of the lab's guests
+        # Ubuntu's profiles attach by path, also to a container's /usr/bin/ssh-keyscan and ssh,
+        # and deny them the guest's Avahi socket: every .local lookup the tests make then fails.
+        # The runner is thrown away after the job.
+        if: ${{ contains(fromJSON('["lab", "long-gap"]'), matrix.part) }}
+        run: sudo aa-teardown
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

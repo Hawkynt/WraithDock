@@ -151,3 +151,25 @@ def test_a_failed_key_scan_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: mock.Mock(stdout="", stderr=err))
     with pytest.raises(ConnectionError, match="Name or service not known"):
         ssh.scan("wd-node.local", 22, attempts=2, pause=0)
+
+
+def test_a_discovered_name_binds_through_the_address_avahi_reported(
+    spoofed: list[object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`bind wd-node.local` uses the address discovery saw: the system's own .local lookup can be
+    refused to ssh-keyscan (Ubuntu's AppArmor profile for it denies the Avahi socket)."""
+    seen: list[str] = []
+    found = discovery.Seen(NODE_ID, "wd-node", "192.0.2.9", 22)
+    monkeypatch.setattr(discovery, "browse", lambda: [found])
+
+    def scan(host: str, port: int) -> str:
+        seen.append(host)
+        return OTHER
+
+    monkeypatch.setattr(ssh, "scan", scan)
+    real = ssh.fingerprint(KEY)
+    for name in ("wd-node", "wd-node.local", "WD-Node.local"):
+        assert cli.main(["bind", name, "--fingerprint", real]) == ssh.EXIT_HOSTKEY
+    assert seen == ["192.0.2.9"] * 3 and spoofed == []
+    assert cli.main(["bind", "other.local", "--fingerprint", real]) == ssh.EXIT_HOSTKEY
+    assert seen[-1] == "other.local"

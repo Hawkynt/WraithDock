@@ -157,9 +157,12 @@ def bind(args: argparse.Namespace, reg: registry.Registry) -> int:
     elif args.node and args.node.startswith("wraithdock://"):
         invite = ssh.parse_uri(args.node)
     else:
-        seen = {s.name: s for s in discovery.browse()}
-        target = seen.get(args.node or "")
+        seen = {s.name.lower(): s for s in discovery.browse()}
         host, _, port = (args.node or "").partition(":")
+        # a discovered node binds through the address Avahi reported, not the system's .local
+        # lookup: that can be refused to ssh-keyscan (Ubuntu's AppArmor profile denies it the
+        # Avahi socket), and the host key is compared either way (TRUST-06)
+        target = None if port else seen.get(host.lower().removesuffix(".local"))
         invite = ssh.Invite(
             target.id if target else "",
             target.address if target else host,

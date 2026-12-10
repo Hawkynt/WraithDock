@@ -43,6 +43,12 @@ Window placement, desktop icons, tray and frozen-window rendering, per desktop.
 | Sway | Untested | | | |
 | Xfce (X11) | Untested | | | |
 
+Ubuntu's AppArmor profiles for `ssh` and `ssh-keyscan` (seen on the Ubuntu 26.04 CI runners,
+2026-12-10) deny those tools the Avahi socket, so their own lookup of a `.local` name fails with
+"Temporary failure in name resolution". `wraithdock bind <name>` avoids it by binding through the
+address discovery reported; plain `ssh <node>.local` on such a client needs the node's address,
+or the profile adjusted.
+
 ## GPU and OpenGL (CMP-02)
 
 | Configuration | Status | Driver | Date | Evidence |
