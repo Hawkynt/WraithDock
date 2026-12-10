@@ -63,7 +63,17 @@ def sshd_enroll() -> str:
     )
 
 
+# pam_setcred replays the path pam_authenticate took, and pam_exec answers setcred with
+# PAM_IGNORE: ending the stack there made the whole setcred PAM_IGNORE, which sshd treats as
+# fatal right after accepting the code. pam_exec only votes now; pam_permit ends the path and
+# succeeds for both calls. Every other user skips all three lines.
 PAM_LINES = (
+    f"auth [success=ignore default=2] pam_succeed_if.so quiet user = {ENROLL_USER}\n"
+    "auth [success=ok default=die] pam_exec.so quiet expose_authtok "
+    "/usr/bin/wraithdock-node pam-verify\n"
+    "auth [success=done default=die] pam_permit.so\n"
+)
+OLD_PAM_LINES = (
     f"auth [success=ignore default=1] pam_succeed_if.so quiet user = {ENROLL_USER}\n"
     "auth [success=done default=die] pam_exec.so quiet expose_authtok "
     "/usr/bin/wraithdock-node pam-verify\n"

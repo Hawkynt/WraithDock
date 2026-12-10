@@ -284,6 +284,26 @@ def test_init_is_idempotent(node: state.State) -> None:
     assert "TrustedUserCAKeys" in (node.root / trust.SSHD_BASE).read_text()
 
 
+def test_the_enrollment_pam_path_ends_in_a_module_that_answers_setcred(
+    node: state.State,
+) -> None:
+    """sshd calls pam_setcred after the code is accepted and dies on anything but success;
+    pam_exec answers setcred with PAM_IGNORE, so it must not end the path (TRUST-03)."""
+    rows = [line.split() for line in trust.PAM_LINES.splitlines()]
+    assert rows[0][1] == "[success=ignore" and rows[0][2] == f"default={len(rows) - 1}]"
+    exec_row = next(r for r in rows if "pam_exec.so" in r)
+    assert "success=done" not in exec_row[1] and rows[-1][3] == "pam_permit.so"
+    assert rows[-1][1] == "[success=done"
+    (node.root / "etc/pam.d").mkdir(parents=True)
+    (node.root / "etc/hostname").write_text("wd-forge\n")
+    sshd = node.root / "etc/pam.d/sshd"
+    sshd.write_text("#%PAM-1.0\n" + trust.OLD_PAM_LINES + "auth include system-remote-login\n")
+    cli.init(node.root, "dev", "")
+    text = sshd.read_text()
+    assert trust.PAM_LINES in text and trust.OLD_PAM_LINES not in text
+    assert text.count("pam-verify") == 1
+
+
 def test_console_screen_lets_agetty_fill_in_live_addresses(node: state.State) -> None:
     from wraithdock.node import cli
 
