@@ -1,7 +1,7 @@
 schema = 1
 name = "AI agents"
 description = "Codex, Claude Code, GitHub Copilot CLI, Antigravity CLI (agy) and opencode; the CLIs install at first boot as the development user; no credentials."
-packages = ["nodejs-lts-jod", "npm", "curl", "opencode"]
+packages = ["nodejs-lts-jod", "npm", "curl", "opencode", "uv"]  # uv: uvx runs Python MCP servers
 optional = []
 aur = []
 aur_optional = []

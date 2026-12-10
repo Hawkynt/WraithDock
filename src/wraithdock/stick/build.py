@@ -651,6 +651,24 @@ def plan(
                 mode=0o644,
             )
         )
+    if selection.mcp:  # PROF-27: the node registers them with each agent at first boot
+        steps.append(
+            Step(
+                "MCP servers for the agents",
+                file="usr/share/wraithdock/agents/mcp.json",
+                content=json.dumps({"schema": 1, "servers": selection.mcp}) + "\n",
+                mode=0o644,
+            )
+        )
+    for workload_id, text in selection.skills.items():
+        steps.append(
+            Step(
+                f"agent skill for {workload_id}",
+                file=f"usr/share/wraithdock/agents/skills/wraithdock-{workload_id}/SKILL.md",
+                content=text,
+                mode=0o644,
+            )
+        )
     for name, content in loader_entries(config, ids, serial_console).items():
         steps.append(Step(f"write /{name}", file=name, content=content))
     steps += [

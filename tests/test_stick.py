@@ -80,6 +80,36 @@ def test_catalog_loads_every_workload() -> None:
     assert "nginx" in catalog["web"].services_disabled
 
 
+def test_each_workload_brings_a_skill_and_its_mcp_servers_for_the_agents() -> None:
+    """PROF-27: a skill per selected workload naming what it installed, and the MCP servers
+    of the selected workloads, written where the node's first boot finds them."""
+    catalog = workloads.catalog()
+    assert catalog["reverse-engineering"].mcp["ghidra"] == ("bridge-mcp-ghidra",)
+    assert catalog["3d"].mcp["blender"] == ("mcp-for-blender",)
+    assert catalog["repositories"].mcp["git"] == ("uvx", "mcp-server-git")
+    config = replace(DEV, workloads=("core", "repositories", "reverse-engineering", "ai-agents"))
+    selection = workloads.resolve(config, catalog)
+    assert {"git", "ghidra"} <= set(selection.mcp) and "blender" not in selection.mcp
+    skill = selection.skills["reverse-engineering"]
+    assert skill.startswith("---\nname: wraithdock-reverse-engineering\ndescription: ")
+    assert "ghidra" in skill and "analyzeHeadless" in skill and "polypiler" in skill
+    assert "`ghidra` MCP server" in skill
+    target = build.Target("x.img", 2**35, image=True)
+    steps = build.plan(config, selection, target, build.Ids())
+    files = {s.file: s.content for s in steps if s.file}
+    assert json.loads(files["usr/share/wraithdock/agents/mcp.json"])["servers"]["ghidra"] == [
+        "bridge-mcp-ghidra"
+    ]
+    assert "usr/share/wraithdock/agents/skills/wraithdock-core/SKILL.md" in files
+    # two workloads with first-boot installs add up instead of the last one winning
+    first = workloads.parse("x", 'schema = 1\nname = "X"\ndescription = ""\n'
+                            '[first_boot]\nnpm = ["extra-cli"]\n')  # fmt: skip
+    both = workloads.resolve(
+        replace(DEV, workloads=("core", "ai-agents", "x")), {**catalog, "x": first}
+    )
+    assert {"@openai/codex", "extra-cli"} <= set(both.first_boot["npm"])
+
+
 def test_version_control_3d_and_reverse_engineering_are_workloads_of_their_own() -> None:
     catalog = workloads.catalog()
     assert {"git", "git-lfs", "mercurial", "subversion", "cvs"} <= set(

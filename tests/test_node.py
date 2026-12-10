@@ -374,6 +374,54 @@ def test_first_boot_installs_each_agent_its_vendors_way_once(
     assert updates.first_boot(tmp_path, manifest, run) == 0 and len(run.calls) == calls
 
 
+def test_first_boot_gives_every_agent_the_workloads_mcp_servers_and_skills(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PROF-27: each installed MCP server is registered with each agent CLI present, through
+    the agent's own `mcp add` where it has one, else merged into its configuration; the
+    workloads' skills are linked where each agent looks. What the user set stays."""
+    from wraithdock.node import updates
+
+    monkeypatch.setattr(updates, "log", lambda message, run=None: None)
+    root = tmp_path / "share"
+    skill = root / "skills/wraithdock-3d"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: wraithdock-3d\n---\n")
+    (root / "mcp.json").write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "servers": {"ghidra": ["bridge-mcp-ghidra"], "git": ["uvx", "mcp-server-git"]},
+            }
+        )
+    )
+    home = tmp_path / "home"
+    own = home / ".config/opencode/opencode.json"
+    own.parent.mkdir(parents=True)
+    own.write_text(json.dumps({"mcp": {"ghidra": {"type": "local", "command": ["mine"]}}}))
+    present = {"claude", "codex", "copilot", "opencode", "bridge-mcp-ghidra"}  # no uvx
+    run = FakeRun({})
+    updates.agent_context(
+        home, root, run, which=lambda c: f"/usr/bin/{c}" if c in present else None
+    )
+    assert ["claude", "mcp", "add", "--scope", "user", "ghidra", "--", "bridge-mcp-ghidra"] in (
+        run.calls
+    )
+    assert ["codex", "mcp", "add", "ghidra", "--", "bridge-mcp-ghidra"] in run.calls
+    assert not [c for c in run.calls if "mcp-server-git" in c]  # its runner is not installed
+    copilot = json.loads((home / ".copilot/mcp-config.json").read_text())["mcpServers"]
+    assert copilot["ghidra"] == {
+        "type": "local", "command": "bridge-mcp-ghidra", "args": [], "tools": ["*"]
+    }  # fmt: skip
+    assert json.loads(own.read_text())["mcp"]["ghidra"]["command"] == ["mine"]  # the user's own
+    for where in (".claude/skills", ".codex/skills", ".copilot/skills", ".config/opencode/skills"):
+        assert (home / where / "wraithdock-3d" / "SKILL.md").exists()
+    updates.agent_context(
+        home, root, run, which=lambda c: f"/usr/bin/{c}" if c in present else None
+    )
+    assert len(json.loads((home / ".copilot/mcp-config.json").read_text())["mcpServers"]) == 1
+
+
 def test_agents_update_with_each_vendors_command_and_report_versions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

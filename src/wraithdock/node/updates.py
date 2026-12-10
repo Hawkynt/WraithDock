@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -20,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 FIRST_BOOT = Path("/usr/share/wraithdock/first-boot.json")
+AGENT_CONTEXT = Path("/usr/share/wraithdock/agents")
 WATCHED = ("linux", "linux-lts", "linux-zen", "xpra", "systemd")
 Run = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
@@ -98,10 +100,85 @@ def first_boot(home: Path, manifest: Path = FIRST_BOOT, run: Run = _run) -> int:
             log(f"first boot: {tool.name}: {(done.stderr or done.stdout).strip()}", run)
     if failed:
         return 1
+    agent_context(home, run=run)
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text("ok\n")
     log("first boot: agents installed", run)
     return 0
+
+
+# -- what the agents know: the workloads' MCP servers and skills (PROF-27) ------------------------
+
+# Where each agent CLI looks for Agent Skills, relative to the user's home.
+SKILL_DIRS = {
+    "claude": ".claude/skills",
+    "codex": ".codex/skills",
+    "copilot": ".copilot/skills",
+    "opencode": ".config/opencode/skills",
+}
+
+
+def _merge_json(path: Path, key: str, entries: dict[str, object]) -> None:
+    """Adds the entries under `key` the file lacks; what the user configured stays."""
+    data = json.loads(path.read_text()) if path.exists() else {}
+    section = data.setdefault(key, {})
+    for name, entry in entries.items():
+        section.setdefault(name, entry)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def agent_context(
+    home: Path,
+    root: Path = AGENT_CONTEXT,
+    run: Run = _run,
+    which: Callable[[str], str | None] | None = None,
+) -> None:
+    """Registers the installed MCP servers with each agent CLI present and links the workloads'
+    skills where each looks. Through the agent's own `mcp add` where it has one (Claude Code,
+    Codex), else merged into its configuration (Copilot CLI, opencode). Idempotent; a failure
+    is logged and never blocks the first boot."""
+    local = home / ".local/bin"
+
+    def found(command: str) -> str | None:
+        if which is not None:
+            return which(command)
+        return str(local / command) if (local / command).exists() else shutil.which(command)
+
+    agents = [a for a in SKILL_DIRS if found(a)]
+    manifest = root / "mcp.json"
+    servers: dict[str, list[str]] = (
+        json.loads(manifest.read_text()).get("servers", {}) if manifest.exists() else {}
+    )
+    servers = {n: argv for n, argv in servers.items() if argv and found(argv[0])}
+    for agent in agents:
+        for name, argv in servers.items():
+            if agent == "claude":
+                done = run(["claude", "mcp", "add", "--scope", "user", name, "--", *argv])
+            elif agent == "codex":
+                done = run(["codex", "mcp", "add", name, "--", *argv])
+            else:
+                continue
+            out = (done.stderr or done.stdout).strip()
+            if done.returncode and "already exists" not in out:
+                log(f"first boot: {agent} mcp {name}: {out}", run)
+        if agent == "copilot" and servers:
+            entries: dict[str, object] = {
+                n: {"type": "local", "command": a[0], "args": a[1:], "tools": ["*"]}
+                for n, a in servers.items()
+            }
+            _merge_json(home / ".copilot/mcp-config.json", "mcpServers", entries)
+        if agent == "opencode" and servers:
+            entries = {
+                n: {"type": "local", "command": a, "enabled": True} for n, a in servers.items()
+            }
+            _merge_json(home / ".config/opencode/opencode.json", "mcp", entries)
+        skills = home / SKILL_DIRS[agent]
+        for skill in sorted((root / "skills").glob("*/SKILL.md")):
+            link = skills / skill.parent.name
+            if not link.exists() and not link.is_symlink():
+                skills.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(skill.parent)
 
 
 def agents(home: Path, manifest: Path = FIRST_BOOT, run: Run = _run) -> list[tuple[str, str, str]]:
@@ -115,6 +192,7 @@ def agents(home: Path, manifest: Path = FIRST_BOOT, run: Run = _run) -> list[tup
         after = version(tool, home, run)
         rows.append((tool.name, before, after))
         log(f"agents: {tool.name} {before} -> {after}", run)
+    agent_context(home, run=run)  # a workload added since may have brought servers and skills
     return rows
 
 

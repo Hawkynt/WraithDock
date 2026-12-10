@@ -8,3 +8,10 @@ aur_optional = []
 services = []
 services_disabled = []
 requires = []
+skill = """
+Mercurial is `hg`, Subversion `svn`, CVS `cvs`; `git svn` and `git cvsimport` bridge them to Git.
+`git lfs` for large files, `git filter-repo` to rewrite history.
+"""
+
+[mcp]  # PROF-27; uvx fetches the server on first use
+git = ["uvx", "mcp-server-git"]

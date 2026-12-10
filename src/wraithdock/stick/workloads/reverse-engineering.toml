@@ -4,13 +4,24 @@ description = "Ghidra (with its headless analyzer), radare2 and rizin with Cutte
 packages = ["ghidra", "radare2", "rizin", "cutter", "jadx", "cfr", "procyon-decompiler", "binwalk", "capstone", "gdb", "strace", "ltrace", "hexyl"]
 optional = ["iaito", "upx", "yara"]
 aur = ["ilspycmd-git"]
-aur_optional = ["avaloniailspy", "retdec", "imhex"]
+aur_optional = ["avaloniailspy", "retdec", "imhex", "ghidra-mcp"]
 services = []
 services_disabled = []
 requires = []
+skill = """
+Ghidra headless: `/opt/ghidra/support/analyzeHeadless <project-dir> <name> -import <binary> -postScript <script>`
+imports, auto-analyses and runs scripts without the GUI. Java bytecode: `jadx -d out app.jar` (or .apk),
+`cfr` and `procyon` for single classes. .NET: `ilspycmd -p -o out assembly.dll` decompiles to a project.
+Quick looks: `r2 -A`, `rizin`, `binwalk -e`, `hexyl`, `strace -f`, `ltrace`. `polypiler` lifts MSIL, JVM,
+WebAssembly and x86/ARM/6502 code back to source. The `ghidra` MCP server needs Ghidra running with the
+GhidraMCP extension enabled (File > Configure > Miscellaneous).
+"""
 
 [[assets]]
 name = "polypiler"
 repo = "Hawkynt/Polypiler"
 pattern = "Polypiler-linux-x64.tar.gz"
 source = "https://github.com/Hawkynt/Polypiler.git"
+
+[mcp]  # PROF-27: registered with each agent at first boot when its command is installed
+ghidra = ["bridge-mcp-ghidra"]
