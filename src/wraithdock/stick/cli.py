@@ -72,6 +72,11 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--dry-run", action="store_true", help="print the plan, change nothing")
     c.add_argument("--allow-fixed", action="store_true")
     c.add_argument("--yes", action="store_true", help="skip the wipe confirmation")
+    c.add_argument(
+        "--secrets-fd",
+        type=int,
+        help="every secret on one descriptor (0 for stdin), as the wizard sends them",
+    )
     c.add_argument("--passphrase-fd", type=int)
     c.add_argument("--password-fd", action="append", default=[], metavar="USER=FD")
     c.add_argument("--wifi-fd", action="append", default=[], metavar="SSID=FD")
@@ -106,13 +111,13 @@ def parser() -> argparse.ArgumentParser:
 
 
 def gather(config: model.StickConfig, args: argparse.Namespace) -> secrets.Secrets:
-    s = secrets.Secrets()
-    if args.generate_passphrase:
+    s = secrets.from_stream(args.secrets_fd) if args.secrets_fd is not None else secrets.Secrets()
+    if s.passphrase is None and args.generate_passphrase:
         s.passphrase = secrets.diceware()
         print(f"FDE passphrase (write it down, shown once): {s.passphrase.reveal().decode()}")
-    elif args.passphrase_fd is not None:
+    elif s.passphrase is None and args.passphrase_fd is not None:
         s.passphrase = secrets.from_fd(args.passphrase_fd)
-    elif not args.dry_run:
+    elif s.passphrase is None and not args.dry_run:
         s.passphrase = secrets.prompt(f"FDE passphrase for {config.hostname}")
     if s.passphrase is not None and not (verdict := secrets.strength(s.passphrase))[0]:
         raise SystemExit(f"passphrase rejected: {verdict[1]}")

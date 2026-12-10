@@ -92,9 +92,10 @@ def parse(workload_id: str, text: str) -> Workload:
 
 
 def user_workloads() -> Path:
-    """`~/.config/wraithdock/workloads`; under sudo, the invoking user's (PROF-22)."""
-    user = os.environ.get("SUDO_USER", "")
-    if user and user != "root":
+    """`~/.config/wraithdock/workloads`; under sudo or pkexec, the invoking user's (PROF-22)."""
+    from wraithdock.stick.secrets import invoker
+
+    if user := invoker():
         return Path(os.path.expanduser(f"~{user}")) / ".config/wraithdock/workloads"
     config = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
     return Path(config) / "wraithdock/workloads"

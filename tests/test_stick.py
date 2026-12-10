@@ -191,6 +191,41 @@ def test_secrets_hide_wipe_and_judge() -> None:
     assert len(secrets.words()) == 7776
 
 
+def test_all_secrets_cross_to_root_on_one_stream() -> None:
+    # pkexec closes every descriptor but 0-2, so the wizard sends them all on stdin (IMG-14)
+    sent = secrets.Secrets(
+        secrets.Secret("short"),
+        {"dev": secrets.Secret("pa ss\nword"), "root": secrets.Secret("")},
+        {"café net": secrets.Secret("k=e:y")},
+    )
+    r, w = os.pipe()
+    os.write(w, secrets.stream(sent))
+    os.close(w)
+    got = secrets.from_stream(r)
+    assert got.passphrase is not None and got.passphrase.reveal() == b"short"
+    assert {u: p.reveal() for u, p in got.passwords.items()} == {
+        "dev": b"pa ss\nword",
+        "root": b"",
+    }
+    assert {n: k.reveal() for n, k in got.wifi.items()} == {"café net": b"k=e:y"}
+    assert cli.parser().parse_args(["create", "--profile", "p", "--device", "d",
+                                    "--secrets-fd", "0"]).secrets_fd == 0  # fmt: skip
+
+
+def test_the_invoking_user_is_found_under_sudo_and_pkexec(monkeypatch: pytest.MonkeyPatch) -> None:
+    import pwd
+
+    me = pwd.getpwuid(os.getuid()).pw_name
+    monkeypatch.delenv("SUDO_USER", raising=False)
+    monkeypatch.setenv("PKEXEC_UID", str(os.getuid()))
+    assert secrets.invoker() == me
+    monkeypatch.setenv("SUDO_USER", "alice")
+    assert secrets.invoker() == "alice"
+    monkeypatch.delenv("SUDO_USER")
+    monkeypatch.delenv("PKEXEC_UID")
+    assert secrets.invoker() == ""
+
+
 def test_secret_from_fd_strips_the_newline() -> None:
     r, w = os.pipe()
     os.write(w, b"hunter2-hunter2\n")
