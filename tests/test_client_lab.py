@@ -53,12 +53,15 @@ def test_address_change_is_followed_by_name(node: Lab) -> None:
     """AC-4: a new DHCP address while the client looks away; the binding is unchanged."""
     before = state(node)
     node.link_down(node.node)
-    node.link_up(node.node, last_octet=77)
-    wait("node online at its new address", lambda: online(node), 90)
-    after = state(node)
-    assert after["client_id"] == before["client_id"] and after["host_key"] == before["host_key"]
-    node.link_down(node.node)
-    node.link_up(node.node)
+    try:
+        node.link_up(node.node, last_octet=77)
+        wait("node online at its new address", lambda: online(node), 90)
+        after = state(node)
+        assert after["client_id"] == before["client_id"]
+        assert after["host_key"] == before["host_key"]
+    finally:  # the tests after this one expect the node where the lab put it
+        node.link_down(node.node)
+        node.link_up(node.node)
 
 
 def test_node_reboot_ends_sessions_and_both_views_agree(node: Lab) -> None:
