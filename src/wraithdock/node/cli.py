@@ -143,8 +143,9 @@ def init(root: Path, user: str, hostname: str) -> None:
         capture_output=True,
     )
     pam = root / "etc/pam.d/sshd"
-    if pam.exists() and trust.OLD_PAM_LINES in pam.read_text():
-        pam.write_text(pam.read_text().replace(trust.OLD_PAM_LINES, trust.PAM_LINES))
+    for old in trust.OLD_PAM_LINES:
+        if pam.exists() and old in pam.read_text():
+            pam.write_text(pam.read_text().replace(old, trust.PAM_LINES))
     if pam.exists() and "wraithdock-node pam-verify" not in pam.read_text():
         lines = pam.read_text().splitlines(keepends=True)
         at = 1 if lines and lines[0].startswith("#%PAM") else 0

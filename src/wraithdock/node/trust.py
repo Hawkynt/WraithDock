@@ -63,20 +63,24 @@ def sshd_enroll() -> str:
     )
 
 
-# pam_setcred replays the path pam_authenticate took, and pam_exec answers setcred with
-# PAM_IGNORE: ending the stack there made the whole setcred PAM_IGNORE, which sshd treats as
-# fatal right after accepting the code. pam_exec only votes now; pam_permit ends the path and
-# succeeds for both calls. Every other user skips all three lines.
+# sshd authenticates in a child process and calls pam_setcred from another, so setcred walks the
+# stack afresh: pam_succeed_if and pam_exec answer it with PAM_IGNORE, and without ignore=ignore
+# that turned into a jump or a die, leaving setcred PAM_IGNORE, which sshd treats as fatal for
+# every user. type=auth keeps pam_exec out of every call but pam_authenticate. Checked against
+# libpam itself in tests/test_pam.py.
 PAM_LINES = (
-    f"auth [success=ignore default=2] pam_succeed_if.so quiet user = {ENROLL_USER}\n"
-    "auth [success=ok default=die] pam_exec.so quiet expose_authtok "
+    f"auth [success=ignore ignore=ignore default=1] pam_succeed_if.so quiet user = {ENROLL_USER}\n"
+    "auth [success=done ignore=ignore default=die] pam_exec.so quiet type=auth expose_authtok "
     "/usr/bin/wraithdock-node pam-verify\n"
-    "auth [success=done default=die] pam_permit.so\n"
 )
 OLD_PAM_LINES = (
     f"auth [success=ignore default=1] pam_succeed_if.so quiet user = {ENROLL_USER}\n"
     "auth [success=done default=die] pam_exec.so quiet expose_authtok "
+    "/usr/bin/wraithdock-node pam-verify\n",
+    f"auth [success=ignore default=2] pam_succeed_if.so quiet user = {ENROLL_USER}\n"
+    "auth [success=ok default=die] pam_exec.so quiet expose_authtok "
     "/usr/bin/wraithdock-node pam-verify\n"
+    "auth [success=done default=die] pam_permit.so\n",
 )
 
 
