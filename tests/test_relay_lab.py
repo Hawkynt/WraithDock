@@ -40,8 +40,11 @@ def stop_client(lab: Lab) -> None:
 def window(lab: Lab, title: str, up: bool) -> None:
     """A second app window on the node's display, opened or closed there."""
     unit = f"wd-extra-{title}"
-    if up:
-        lab.user(lab.node, "systemd-run", "--user", f"--unit={unit}", "--setenv=DISPLAY=:100",
+    if up:  # a window an earlier parameter left (stopped by a failed test) must not block it
+        lab.user(lab.node, "systemctl", "--user", "stop", unit, check=False)
+        lab.user(lab.node, "systemctl", "--user", "reset-failed", unit, check=False)
+        lab.user(lab.node, "systemd-run", "--user", f"--unit={unit}", "--collect",
+                 "--setenv=DISPLAY=:100",
                  "python", "-c", EXTRA.format(title))  # fmt: skip
     else:
         lab.user(lab.node, "systemctl", "--user", "stop", unit, check=False)
