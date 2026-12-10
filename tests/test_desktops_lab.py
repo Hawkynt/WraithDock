@@ -9,9 +9,10 @@ CMP-01 names, into `desktop-<name>.json` in TEST_RESULTS_DIR:
 - window placement: the window manager that took the window and the window's geometry, which
   must lie on the screen;
 - frozen-window rendering: the window captured live and again with the link cut, where the frozen
-  picture must be the dimmed one, and the same window interactive once the link is back (a click
-  on Sway and Xfce; on GNOME and KWin, whose headless Xwayland routes synthetic input through
-  libei, a change made on the node that must show on the client);
+  picture must be the dimmed one (where the desktop lets a GTK3 window repaint at all: headless
+  GNOME Shell does not, which is recorded), and the same window interactive once the link is
+  back (a click on Sway and Xfce; on GNOME and KWin, whose headless Xwayland routes synthetic
+  input through libei, a change made on the node that must show on the client);
 - desktop icons: the launchers `wraithdock favourite` writes validate and GIO lists them;
 - tray: whether the desktop runs a StatusNotifierWatcher, and if it does, that the tray icon
   registered with it. GNOME (without the AppIndicator extension) and plain Sway (without a bar)
@@ -51,6 +52,18 @@ STATS = (
     "import sys; from PIL import Image; im = Image.open(sys.argv[1]).convert('RGB');"
     "px = list(im.getdata()); n = len(px);"
     "print(sum(sum(p) / 3 for p in px) / n, sum(max(p) - min(p) for p in px) / n)"
+)
+# a GTK3 window whose label changes; two captures 2 s apart differ if the desktop lets it repaint
+REPAINTS = (
+    "import gi, hashlib, subprocess, time; gi.require_version('Gtk', '3.0');"
+    "from gi.repository import Gtk, GLib; w = Gtk.Window(title='wd-repaint'); l = Gtk.Label();"
+    "w.add(l); w.set_default_size(200, 100); w.show_all(); n = [0];"
+    "GLib.timeout_add(300, lambda: (n.__setitem__(0, n[0] + 1), l.set_text(str(n[0])), True)[2]);"
+    "shots = [];"
+    "grab = lambda: shots.append(hashlib.md5(subprocess.run(['import', '-window', str("
+    "w.get_window().get_xid()), 'rgb:-'], capture_output=True).stdout).hexdigest()) or False;"
+    "GLib.timeout_add(2000, grab); GLib.timeout_add(4000, grab);"
+    "GLib.timeout_add(4500, Gtk.main_quit); Gtk.main(); print(len(set(shots)) > 1)"
 )
 GIO = (
     "from gi.repository import Gio; print('\\n'.join(a.get_id() or '' for a in"
@@ -109,6 +122,14 @@ def capture(lab: Lab, window: str, name: str) -> tuple[float, float]:
     return float(brightness), float(saturation)
 
 
+def repaints(lab: Lab) -> bool:
+    """Whether a GTK3 window repaints on this desktop as X captures it. Headless GNOME Shell
+    never lets one (its frame clock gets no frames), so a frozen picture cannot show there."""
+    out = lab.user(lab.client, *lab.x11(), "env", "GDK_BACKEND=x11", "python3", "-c", REPAINTS,
+                   check=False)  # fmt: skip
+    return out.strip().endswith("True")
+
+
 def tray(lab: Lab) -> dict[str, object]:
     lab.user(lab.client, "systemd-run", "--user", "--unit=wd-tray", "--collect",
              *(f"--setenv={k}" for k in lab.x11()[1:]),
@@ -162,7 +183,8 @@ def test_client_desktop(session: Lab, request: pytest.FixtureRequest, results: P
         frozen = capture(lab, still[0], f"{desktop}-frozen") if still else (0.0, 0.0)
         lab.link_up(lab.client)
         back(180)
-        found["frozen"] = {"live": live, "offline": frozen, "kept": bool(still)}
+        found["frozen"] = {"live": live, "offline": frozen, "kept": bool(still),
+                           "gtk_repaints": repaints(lab)}  # fmt: skip
         found["launchers"] = launchers(lab)
         found["tray"] = tray(lab)
     finally:
@@ -172,7 +194,10 @@ def test_client_desktop(session: Lab, request: pytest.FixtureRequest, results: P
     sw, sh_ = (int(v) for v in screen)
     assert w > 0 and h > 0 and 0 <= x < sw and 0 <= y < sh_, found["placement"]
     assert still, "the window must stay while the link is down (RLY-01)"
-    assert frozen[0] < live[0], f"the frozen picture is dimmed (RLY-02): {found['frozen']}"
+    observed = found["frozen"]
+    assert isinstance(observed, dict)
+    if observed["gtk_repaints"]:
+        assert frozen[0] < live[0], f"the frozen picture is dimmed (RLY-02): {observed}"
     marks = found["launchers"]
     assert isinstance(marks, dict) and marks["files"] and not marks["validate"], marks
     assert marks["gio"], marks
