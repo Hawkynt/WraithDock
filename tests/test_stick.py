@@ -340,6 +340,12 @@ def test_the_identity_page_accepts_the_suggested_hostname_and_explains_refusals(
     assert ok and "already called forge" in why  # a warning, not a refusal (IMG-28)
 
 
+def test_the_hostname_field_takes_only_what_a_hostname_may_hold() -> None:
+    assert wizard.hostname_keys("Stick1") == "stick1"  # capitals become lowercase
+    assert wizard.hostname_keys("my stick_ä.lan!") == "mysticklan"  # the rest is dropped
+    assert wizard.hostname_keys("wd-forge") == "wd-forge"
+
+
 def test_plan_prebinds_after_the_node_identity_exists() -> None:
     selection = workloads.resolve(DEV, workloads.catalog())
     target = build.Target("x.img", 16 * 2**30, image=True)

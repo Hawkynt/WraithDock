@@ -207,6 +207,15 @@ def terse(line: str) -> list[str]:
     return [*fields, current]
 
 
+HOSTNAME_KEYS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
+
+
+def hostname_keys(text: str) -> str:
+    """What typing or pasting `text` into the hostname field leaves: capitals as lowercase,
+    anything RFC 1123 does not allow dropped (IMG-28)."""
+    return "".join(c for c in text.lower() if c in HOSTNAME_KEYS)
+
+
 def identity(config: model.StickConfig, known: set[str]) -> tuple[bool, str]:
     """Whether the identity page may go on, and what it says about the hostname (IMG-28)."""
     refused = [p.message for p in model.validate(config) if p.field == "hostname"]
@@ -359,8 +368,26 @@ class Wizard:
             "unlock prompt names it.",
         )
         g = self.grid(box)
-        self.hostname = self.field(g, 0, "Hostname", self.entry(self.config.hostname, hint="forge"))
+        self.hostname = self.field(g, 0, "Hostname", self.entry(hint="forge"))
+        self.hostname.set_max_length(63)
+        self.hostname.connect("changed", self.hostname_typed)
+        self.hostname.set_text(self.config.hostname)
         self.problem_identity = self.note(box, "")
+
+    def hostname_typed(self, entry: Any) -> None:
+        """Keys a hostname cannot hold leave the field before it is drawn; capitals turn
+        lowercase where they were typed or pasted, and the cursor stays after them."""
+        text = entry.get_text()
+        if hostname_keys(text) == text:
+            return
+
+        def clean() -> bool:
+            now, at = entry.get_text(), entry.get_position()
+            entry.set_text(hostname_keys(now))
+            entry.set_position(len(hostname_keys(now[:at])))
+            return False
+
+        self.GLib.idle_add(clean, priority=self.GLib.PRIORITY_HIGH_IDLE)
 
     def page_security(self) -> None:
         gtk = self.Gtk
