@@ -6,6 +6,7 @@ Exit codes: 0 ok, 2 usage, 3 node offline, 4 auth, 5 host key, 6 remote error (C
 from __future__ import annotations
 
 import argparse
+import fcntl
 import getpass
 import json
 import os
@@ -125,6 +126,19 @@ def node_state(reg: registry.Registry, node: registry.Node, event: str, error: s
 
 
 def probe(reg: registry.Registry, node: registry.Node) -> int:
+    """One probe at a time per node, held by a lock the kernel drops with its process: a
+    `probing` state nobody holds the lock for was left by a prober that died, so it starts over."""
+    with (reg.keys(node.id) / "probe.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0  # another process is probing this node right now
+        if node.state == "probing":
+            node.state = "unknown"
+        return _probe(reg, node)
+
+
+def _probe(reg: registry.Registry, node: registry.Node) -> int:
     if not machine.wants_probe(node.state):
         return CODES.get(node.state, 0)
     node_state(reg, node, "probe")

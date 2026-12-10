@@ -16,6 +16,15 @@ def lab() -> Iterator[Lab]:
         yield running
 
 
+@pytest.fixture(autouse=True)
+def links_restored(request: pytest.FixtureRequest) -> Iterator[None]:
+    """After every lab test, whatever its outcome, both guests are on the lab network again."""
+    yield
+    if "lab" in request.fixturenames:
+        lab: Lab = request.getfixturevalue("lab")
+        lab.heal()
+
+
 @pytest.fixture(scope="session")
 def results() -> Path:
     """Where measurements go: the CI's TEST_RESULTS_DIR, else ./test-results."""

@@ -176,7 +176,7 @@ class Service:
             if (
                 not node.bound
                 or now < self.due.get(node.id, 0)
-                or not machine.wants_probe(node.state)
+                or not (machine.wants_probe(node.state) or node.state == "probing")
             ):
                 continue
             before = node.state

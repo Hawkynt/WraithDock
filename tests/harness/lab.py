@@ -49,6 +49,7 @@ class Lab:
         self.subnet = f"10.{200 + secrets.randbelow(50)}.{secrets.randbelow(250)}"
         self.node, self.client = f"wd-node-{tag}", f"wd-client-{tag}"
         self.node_host = "wd-node"
+        self.down: set[str] = set()  # guests whose link a test cut and has not restored
 
     # -- lifecycle -------------------------------------------------------------------------------
 
@@ -240,6 +241,13 @@ class Lab:
 
     def link_down(self, name: str) -> None:
         docker("network", "disconnect", self.net, name)
+        self.down.add(name)
+
+    def heal(self) -> None:
+        """Restores every link a test left cut: one that failed (or an expected failure) before
+        its own link_up would otherwise hand the next tests a guest without a network."""
+        for name in sorted(self.down):
+            self.link_up(name)
 
     def link_up(self, name: str, last_octet: int | None = None) -> str:
         """Re-attaches `name`; a new last octet changes its address. Returns the address.
@@ -248,6 +256,7 @@ class Lab:
         the next test's attach did exactly that. So the node's link is up when its name is."""
         ip = f"{self.subnet}.{last_octet or (10 if name == self.node else 20)}"
         docker("network", "connect", "--ip", ip, self.net, name)
+        self.down.discard(name)
         if name == self.node:
             wait(f"the node's name at {ip}", lambda: self.resolve(f"{self.node_host}.local") == ip,
                  120)  # fmt: skip

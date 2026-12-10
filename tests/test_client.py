@@ -332,3 +332,36 @@ def test_offline_unbind_removes_only_ours_and_reports_the_pending_revocation(
     assert list((reg.base / "keys" / node.id).iterdir()) == []  # only an enrollment key stays
     assert reg.get(node.id).pending_revocation == 1
     assert "forge" not in (registry.config_home() / "ssh_config").read_text()
+
+
+def test_a_probe_left_behind_by_a_dead_process_is_taken_up_again(
+    reg: registry.Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The client service killed mid-probe leaves `probing` in the registry; nobody holds the
+    probe lock any more, so the next probe runs instead of waiting for one that never ends."""
+    node = bound()
+    node.state = "probing"
+    reg.save(node)
+    monkeypatch.setattr(ssh, "renewal_due", lambda _expiry: False)
+    monkeypatch.setattr(ssh, "rpc", lambda _node, op: {"boot": "b1"} if op == "generation" else {})
+    assert cli.probe(reg, node) == 0
+    assert node.state == "online"
+
+
+def test_a_running_probe_is_not_doubled(
+    reg: registry.Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    node = bound()
+    reg.save(node)
+    calls: list[str] = []
+
+    def rpc(_node: registry.Node, op: str) -> dict[str, object]:
+        calls.append(op)
+        if op == "generation":
+            assert cli.probe(reg, registry.Node(**{**node.__dict__})) == 0  # a second prober
+        return {"boot": "b1"} if op == "generation" else {}
+
+    monkeypatch.setattr(ssh, "renewal_due", lambda _expiry: False)
+    monkeypatch.setattr(ssh, "rpc", rpc)
+    assert cli.probe(reg, node) == 0
+    assert calls.count("generation") == 1
