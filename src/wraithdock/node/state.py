@@ -121,7 +121,15 @@ def write(path: Path, text: str, mode: int = 0o600) -> None:
 
 
 def boot_id(root: Path = Path("/")) -> str:
-    return (root / "proc/sys/kernel/random/boot_id").read_text().strip()
+    """The kernel's boot ID and the start of PID 1: a node in a container restarts without a new
+    kernel boot, and its sessions end all the same (NODE-03)."""
+    kernel = (root / "proc/sys/kernel/random/boot_id").read_text().strip()
+    try:
+        stat = (root / "proc/1/stat").read_text()
+        started = stat[stat.rindex(")") + 2 :].split()[19]  # field 22, starttime
+    except (OSError, ValueError, IndexError):
+        return kernel
+    return f"{kernel}.{started}"
 
 
 def generation(runtime: Path) -> dict[str, object]:
