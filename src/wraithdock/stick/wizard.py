@@ -879,6 +879,16 @@ class Wizard:
             g, 3, "CPU scheduler", self.combo(model.SCHEDULERS, t.scheduler)
         )
         self.kernel = self.field(g, 4, "Kernel", self.combo(model.KERNELS, t.kernel))
+        self.nightly = self.Gtk.CheckButton(
+            label="Update every night", active=self.config.nightly_updates
+        )
+        box.pack_start(self.nightly, False, False, 0)
+        self.note(
+            box,
+            "At about 03:30, or at the next boot after a missed night: a snapshot, a full "
+            "pacman -Syu and the agents' own updates. It never reboots or touches sessions; a "
+            "new kernel runs from the next boot you choose, and the previous one stays bootable.",
+        )
         self.problem_tuning = self.note(box, "")
 
     def apply_preset(self, preset: str | None) -> None:
@@ -997,6 +1007,7 @@ class Wizard:
             if self.picks["desktop"].get_active()
             else "",
             display_manager=self.greeter.get_active_id() or "sddm",
+            nightly_updates=self.nightly.get_active(),
             tuning=tuning,
         )
 
@@ -1209,7 +1220,8 @@ class Wizard:
             f"desktop session: {_esc(c.desktop_session or '-')} ({_esc(c.display_manager)}); "
             f"started at boot: {_esc(', '.join(c.start_services) or '-')}; "
             f"licences accepted: {_esc(', '.join(c.accepted_licences) or '-')}\n"
-            f"tuning: {t.preset}, swap {t.swap}, /tmp {t.tmp}, {t.scheduler}, {t.kernel}"
+            f"tuning: {t.preset}, swap {t.swap}, /tmp {t.tmp}, {t.scheduler}, {t.kernel}; "
+            f"nightly updates {'on' if c.nightly_updates else 'off'}"
         )
         self.missing = self.host_missing(c)
         if self.missing:
@@ -1408,6 +1420,7 @@ DEMO = model.StickConfig(
     keymap="de-latin1",
     timezone="Europe/Berlin",
     wifi=("home-5g",),
+    nightly_updates=True,  # the tuning screenshot shows the option chosen
     workloads=(
         "core",
         "repositories",

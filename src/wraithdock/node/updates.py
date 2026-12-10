@@ -224,7 +224,9 @@ def pre_update_snapshot(run: Run = _run, now: Callable[[], float] = time.time) -
     return name
 
 
-def system(confirm: Callable[[str], bool], run: Run = _run) -> int:
+def system(confirm: Callable[[str], bool], run: Run = _run, unattended: bool = False) -> int:
+    """Interactive, or `unattended` for the nightly run the user chose at creation (PROF-28):
+    then the warning is logged instead of asked and pacman takes no prompts."""
     sync = subprocess.run(["pacman", "-Sy"], check=False)
     if sync.returncode:
         return sync.returncode
@@ -239,7 +241,7 @@ def system(confirm: Callable[[str], bool], run: Run = _run) -> int:
             "The previous kernel stays bootable."
         )
         log(f"system: warning: {message}", run)
-        if not confirm(message + "\nContinue? [y/N] "):
+        if not unattended and not confirm(message + "\nContinue? [y/N] "):
             log("system: cancelled", run)
             return 1
     try:
@@ -249,7 +251,8 @@ def system(confirm: Callable[[str], bool], run: Run = _run) -> int:
         log(f"system: {e}; nothing was upgraded", run)
         return 1
     log(f"system: upgrading {len(todo)} packages", run)
-    code = subprocess.run(["pacman", "-Su"], check=False).returncode
+    upgrade = ["pacman", "-Su", *(["--noconfirm"] if unattended else [])]
+    code = subprocess.run(upgrade, check=False).returncode
     log(f"system: pacman -Su exited {code}; no reboot was started", run)
     return code
 
