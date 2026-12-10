@@ -22,6 +22,15 @@ def test_a_reconnect_sends_its_hello_first_and_nothing_else() -> None:
     assert xpra_6.blocked("map-window", live=False, handshaking=True)
 
 
+def test_clicks_and_pointer_motion_are_gated_like_every_other_send() -> None:
+    """Xpra queues clicks (send_positional) and pointer motion (send_mouse_position) without
+    going through send: ungated, input made offline went out first on the next connection, and
+    the server dropped that connection before its hello (RLY-03/04)."""
+    assert set(xpra_6.GATED) >= {"send", "send_now", "send_positional", "send_mouse_position"}
+    assert xpra_6.blocked("pointer-button", live=False) and xpra_6.blocked("pointer", live=False)
+    assert xpra_6.blocked("pointer-button", live=False, handshaking=True)
+
+
 def test_overlay_names_node_last_frame_reason_and_countdown() -> None:
     now = time.time()
     state = State(node="forge", last_live=now - 90, reason="connection lost", retry_at=now + 7)

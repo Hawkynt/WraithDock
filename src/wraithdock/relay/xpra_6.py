@@ -46,6 +46,11 @@ BLOCKED_PREFIXES = ("clipboard-", "file-")
 # disconnect is an outage to ride out.
 FINAL = frozenset({"detach request", "new client", "client request", "client exit", "done"})
 IN_FLIGHT = float("inf")  # retry_at while a reconnect attempt runs
+# Every Xpra 6.4 client method that puts a packet on the queues the protocol drains: `send` and
+# `send_now`, `send_positional` (clicks, wheel) and `send_mouse_position` (pointer motion), which
+# append to the queues themselves. Each is gated by `blocked`: input made while offline would
+# otherwise wait there and go out first on the next connection, ahead of its hello.
+GATED = ("send", "send_now", "send_positional", "send_mouse_position")
 
 
 @dataclass
@@ -174,7 +179,7 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
     original: dict[str, Callable[..., Any]] = {
         name: getattr(cls, name)
         for name in (
-            "quit", "server_disconnect", "send", "send_now", "_process_hello",
+            "quit", "server_disconnect", *GATED, "_process_hello",
             "_process_new_common", "_process_startup_complete", "_process_draw",
             "window_close_event", "disconnect_and_quit",
         )
@@ -281,6 +286,7 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
             state.seen.clear()
             state.handshaking = True
             client._on_handshake = []  # Xpra sets it to None after the first handshake
+            drop_queued(client)  # nothing but the hello opens the new connection
             connect(client, *client._relay_connect)
         return True
 
@@ -294,8 +300,7 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
         state.reason = reason
         state.attempt += 1
         state.retry_at = time.time() + backoff(state.attempt, state.rng)
-        client._priority_packets.clear()  # sent nowhere and never later (RLY-04)
-        client._ordinary_packets.clear()
+        drop_queued(client)
         protocol, client._protocol = client._protocol, None
         if protocol:
             protocol.close()
@@ -334,6 +339,20 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
     def send_now(client: Any, packet_type: str, *parts: Any) -> None:
         if not blocked(packet_type, state.live, state.handshaking):
             original["send_now"](client, packet_type, *parts)
+
+    def send_positional(client: Any, packet_type: str, *parts: Any) -> None:
+        if not blocked(packet_type, state.live, state.handshaking):
+            original["send_positional"](client, packet_type, *parts)
+
+    def send_mouse_position(client: Any, *args: Any, **kwargs: Any) -> None:
+        if not blocked("pointer", state.live, state.handshaking):
+            original["send_mouse_position"](client, *args, **kwargs)
+
+    def drop_queued(client: Any) -> None:
+        """Sent nowhere and never later (RLY-04): the queues and a pending pointer position."""
+        client._priority_packets.clear()
+        client._ordinary_packets.clear()
+        client._mouse_position = client._mouse_position_pending = None
 
     def process_hello(client: Any, packet: Any) -> None:
         uuid = str(packet.get_dict(1).get("uuid", ""))
@@ -398,7 +417,8 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
 
     for name, fn in (
         ("quit", quit), ("server_disconnect", server_disconnect), ("send", send),
-        ("send_now", send_now), ("_process_hello", process_hello),
+        ("send_now", send_now), ("send_positional", send_positional),
+        ("send_mouse_position", send_mouse_position), ("_process_hello", process_hello),
         ("_process_new_common", process_new_common),
         ("_process_startup_complete", process_startup_complete), ("_process_draw", process_draw),
         ("window_close_event", window_close_event), ("disconnect_and_quit", disconnect_and_quit),
