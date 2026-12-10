@@ -857,6 +857,9 @@ class Wizard:
         self.progress = gtk.ProgressBar(show_text=True)
         box.pack_start(self.progress, False, False, 0)
         self.log = gtk.TextView(monospace=True, editable=False)
+        buf = self.log.get_buffer()
+        self.log_end = buf.create_mark("end", buf.get_end_iter(), False)  # follows the newest line
+        self.step, self.step_since, self.creating = "", 0.0, False
         scroll = gtk.ScrolledWindow(vexpand=True)
         scroll.add(self.log)
         box.pack_start(scroll, True, True, 0)
@@ -1203,7 +1206,7 @@ class Wizard:
         keys = [key for _, key, _ in self.wifi_rows]
         for e in (self.passphrase, self.passphrase2, self.user_password, self.root_password, *keys):
             self.GLib.idle_add(e.set_text, "")
-        steps = 40.0
+        steps = [77.0]  # until the CLI says how many its plan has
         seen = [0]
 
         recovery: list[str] = []
@@ -1213,11 +1216,15 @@ class Wizard:
             if label.startswith("LUKS recovery key") and key:
                 recovery.append(key)  # for the Done page only, never the log view
                 return
+            if label == "plan" and key.endswith(" steps") and key.split()[0].isdigit():
+                steps[0] = float(key.split()[0])
+                return
             if text.startswith("==> "):
                 seen[0] += 1
-            fraction = min(seen[0] / steps, 0.99)
+            fraction = min(seen[0] / steps[0], 0.99)
             self.GLib.idle_add(self.show_line, text, fraction)
 
+        self.GLib.idle_add(self.start_clock)
         code = self.host.create(argv, secret, line)
         reply = request.with_suffix(".reply.json")
         if code == 0 and reply.exists():
@@ -1225,13 +1232,33 @@ class Wizard:
         shutil.rmtree(work, ignore_errors=True)
         self.GLib.idle_add(self.finished, code, config, "".join(recovery))
 
+    def start_clock(self) -> bool:
+        """The step under way and how long it has run, every second, so a quiet step (pacstrap
+        downloading for minutes) is still seen working."""
+        self.step, self.step_since, self.creating = "starting", time.monotonic(), True
+        self.GLib.timeout_add_seconds(1, self.tick)
+        return False
+
+    def tick(self) -> bool:
+        if not self.creating:
+            return False
+        took = int(time.monotonic() - self.step_since)
+        self.progress.set_text(f"{self.step} · {took // 60}:{took % 60:02d}")
+        return True
+
     def show_line(self, text: str, fraction: float) -> None:
         buf = self.log.get_buffer()
         buf.insert(buf.get_end_iter(), text + "\n")
+        self.log.scroll_mark_onscreen(self.log_end)
         self.progress.set_fraction(fraction)
-        self.progress.set_text(text.removeprefix("==> ")[:80])
+        if text.startswith("==> "):
+            self.step, self.step_since = text.removeprefix("==> ")[:70], time.monotonic()
+        self.tick()
 
     def finished(self, code: int, config: model.StickConfig, recovery: str = "") -> None:
+        self.creating = False
+        if code == 0:
+            self.progress.set_text("done")
         self.progress.set_fraction(1.0 if code == 0 else self.progress.get_fraction())
         self.a.set_page_complete(self.pages["create"], code == 0)
         if code == 0:

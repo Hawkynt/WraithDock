@@ -321,6 +321,16 @@ def test_plan_runner_feeds_secrets_and_captures(tmp_path: Path) -> None:
     assert out.read_text() == "pw:LOOP\n"
 
 
+def test_plan_runner_shows_step_output_as_it_comes() -> None:
+    seen: list[str] = []
+    steps = [
+        build.Step("loud", ("sh", "-c", "printf 'one\\rtwo\\nthree\\n'; echo four")),
+        build.Step("quiet", ("echo", "LOOP"), capture="loop"),
+    ]
+    build.run(steps, {}, seen.append)
+    assert seen == ["==> loud", "one", "two", "three", "four", "==> quiet"]  # captured stays
+
+
 # -- release assets (PROF-26) --------------------------------------------------------------------
 
 
@@ -478,7 +488,9 @@ def test_a_failed_build_cleans_up_and_chroot_drops_tmpdir(monkeypatch: pytest.Mo
 
     def fake(argv: list[str], **_: object) -> object:
         ran.append(argv)
-        return type("Done", (), {"returncode": 1 if argv[0] == "false" else 0, "stdout": b""})()
+        return type(
+            "Done", (), {"returncode": 1 if argv[0] == "false" else 0, "stdout": b"", "stderr": ""}
+        )()
 
     monkeypatch.setattr("wraithdock.stick.build.subprocess.run", fake)
     steps = [

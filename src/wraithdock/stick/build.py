@@ -796,9 +796,12 @@ def run(
         elif step.stdin:
             data = feed[step.stdin]()
         argv = [fill(a, values) for a in step.argv]
-        done = subprocess.run(
-            argv, input=data, stdout=subprocess.PIPE, stderr=sys.stderr, check=False
-        )
+        if step.capture or step.show:
+            done = subprocess.run(
+                argv, input=data, stdout=subprocess.PIPE, stderr=sys.stderr, check=False
+            )
+        else:  # nothing kept: its output goes on as it comes, so a long step is seen working
+            done = _streamed(argv, data, log)
         if data:
             data = b"\0" * len(data)
         if done.returncode:
@@ -811,6 +814,37 @@ def run(
             values[step.capture] = done.stdout.decode().strip()
         if step.show:
             print(f"{step.show}: {done.stdout.decode().strip()}", flush=True)
+
+
+def _streamed(
+    argv: list[str], data: bytes | None, log: Callable[[str], None]
+) -> subprocess.CompletedProcess[bytes]:
+    """Runs one step, handing each line of its output to `log` as it arrives. Progress lines
+    that end in a carriage return (pacman, curl) count as lines too."""
+    with subprocess.Popen(
+        argv,
+        stdin=subprocess.PIPE if data is not None else None,
+        stdout=subprocess.PIPE,
+        stderr=sys.stderr,
+    ) as proc:
+        assert proc.stdout is not None  # noqa: S101 - narrowing: stdout=PIPE
+        if proc.stdin is not None:
+            try:
+                proc.stdin.write(data or b"")
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass  # it stopped reading; its exit code says why
+        pending = b""
+        while chunk := os.read(proc.stdout.fileno(), 65536):
+            pending += chunk
+            *lines, pending = pending.replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n")
+            for line in lines:
+                if line.strip():
+                    log(line.decode(errors="replace").rstrip())
+        if pending.strip():
+            log(pending.decode(errors="replace").rstrip())
+        code = proc.wait()
+    return subprocess.CompletedProcess(argv, code, b"", None)
 
 
 def teardown(steps: list[Step], values: Mapping[str, str], log: Callable[[str], None]) -> None:
