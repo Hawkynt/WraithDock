@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import secrets as random
+import shutil
 import subprocess
 import sys
 import uuid
@@ -769,6 +770,56 @@ def fill(text: str, values: Mapping[str, str]) -> str:
     for k, v in values.items():
         text = text.replace("{" + k + "}", v)
     return text
+
+
+# The package that brings each command a plan may run on the builder, for the message that
+# names what to install before anything is written.
+TOOL_PACKAGES = {
+    "sfdisk": "util-linux", "losetup": "util-linux", "mount": "util-linux",
+    "umount": "util-linux", "fuser": "psmisc", "mkfs.fat": "dosfstools",
+    "mkfs.btrfs": "btrfs-progs", "btrfs": "btrfs-progs", "chattr": "e2fsprogs",
+    "cryptsetup": "cryptsetup", "gpgconf": "gnupg", "pacstrap": "arch-install-scripts",
+    "arch-chroot": "arch-install-scripts", "genfstab": "arch-install-scripts",
+    "mkarchroot": "devtools", "makechrootpkg": "devtools", "arch-nspawn": "devtools",
+    "git": "git", "systemd-cryptenroll": "systemd",
+}  # fmt: skip
+SOURCE_BUILD = ("mkarchroot", "makechrootpkg", "arch-nspawn", "git")  # sources.build runs them
+
+
+def _command(argv: tuple[str, ...]) -> str:
+    """The program a step really runs, looking through `env [-u VAR]... cmd` and `sh -c 'cmd'`."""
+    rest = list(argv)
+    if rest[:1] == ["env"]:
+        rest = rest[1:]
+        while rest and (rest[0].startswith("-") or "=" in rest[0]):
+            rest = rest[2:] if rest[0] in ("-u", "--unset", "-C", "--chdir") else rest[1:]
+    if rest[:2] == ["sh", "-c"] and '"$@"' in rest[2] and len(rest) > 4:
+        return rest[4]  # RETRY: sh -c SCRIPT NAME CMD ARGS..., the script runs "$@"
+    if rest[:2] == ["sh", "-c"] and len(rest) > 2:
+        words = rest[2].split()
+        rest = [w for w in words if w not in ("set", "-e", "-eu", "exec")][:1] or ["sh"]
+    return rest[0] if rest else ""
+
+
+def host_commands(steps: list[Step]) -> set[str]:
+    """Every program on the builder the plan needs: what its steps run, and the clean-chroot
+    tools when it builds a package from source (PROF-16)."""
+    found = {_command(s.argv) for s in steps if s.argv and not s.file}
+    found = {c for c in found if c and not c.endswith(("python", "python3")) and "/" not in c}
+    if any("build-source" in s.argv for s in steps):
+        found |= set(SOURCE_BUILD)
+    return found
+
+
+def missing_tools(
+    commands: set[str], which: Callable[[str], str | None] = shutil.which
+) -> list[str]:
+    """The commands the builder lacks, each with the package that brings it."""
+    return [
+        f"{c} (pacman -S {TOOL_PACKAGES[c]})" if c in TOOL_PACKAGES else c
+        for c in sorted(commands)
+        if which(c) is None
+    ]
 
 
 def describe(steps: list[Step]) -> Iterator[str]:

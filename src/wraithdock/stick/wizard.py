@@ -21,7 +21,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from wraithdock.stick import devices, model, regions, secrets, workloads
+from wraithdock.stick import build, devices, model, regions, secrets, workloads
 
 GIB = 2**30
 
@@ -982,6 +982,7 @@ class Wizard:
             and licensed
             and serial is not None
             and self.confirm.get_text().strip().lower() == WIPE
+            and not getattr(self, "missing", [])
         )
         self.a.set_page_complete(self.pages["summary"], ready)
 
@@ -1144,9 +1145,27 @@ class Wizard:
             f"licences accepted: {_esc(', '.join(c.accepted_licences) or '-')}\n"
             f"tuning: {t.preset}, swap {t.swap}, /tmp {t.tmp}, {t.scheduler}, {t.kernel}"
         )
+        self.missing = self.host_missing(c)
+        if self.missing:
+            self.summary.set_markup(
+                self.summary.get_label()
+                + "\n\n<b>Install on this machine first:</b> "
+                + _esc(", ".join(self.missing))
+            )
         drive = f"{d.model} ({d.serial}, {d.size / GIB:.0f} GiB)" if d else "the selected drive"
         self.erase_note.set_markup(
             f"Everything on <b>{_esc(drive)}</b> will be erased. Type <b>{WIPE}</b> to confirm:"
+        )
+
+    def host_missing(self, c: model.StickConfig) -> list[str]:
+        """What this machine lacks to run the plan, so creation stops here, not after the wipe."""
+        try:
+            selection = workloads.resolve(c, self.catalog)
+        except ValueError:
+            return []
+        target = build.Target("stick.img", 2**35, image=True)
+        return build.missing_tools(
+            build.host_commands(build.plan(c, selection, target, build.Ids()))
         )
 
     def package_count(self, c: model.StickConfig) -> int:

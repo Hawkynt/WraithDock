@@ -197,10 +197,16 @@ def create(args: argparse.Namespace) -> int:
             return 2
         feed_extra["prebind"] = lambda: request
     steps = build.plan(config, selection, target, build.Ids(), args.serial_console, reply)
+    missing = build.missing_tools(build.host_commands(steps))
     if args.dry_run:
         print(f"plan for {config.hostname} on {target.path} ({len(steps)} steps, nothing runs):")
         print("\n".join(build.describe(steps)))
+        if missing:
+            print("this builder lacks: " + ", ".join(missing))
         return 0
+    if missing:  # before anything is written: a source build late in the plan needs them too
+        print("install first, nothing was written: " + ", ".join(missing), file=sys.stderr)
+        return 3
     if os.geteuid() != 0:
         print("creating a stick needs root (partitioning, LUKS, pacstrap)", file=sys.stderr)
         return 4
