@@ -261,7 +261,23 @@ class Lab:
                 time.sleep(0.5)
             return len(self.counter().inputs) > before
 
-        wait("client interactive", clicked, timeout)
+        try:
+            wait("client interactive", clicked, timeout)
+        except TimeoutError as error:
+            raise TimeoutError(f"{error}\n{self.windows_report()}") from None
+
+    def windows_report(self) -> str:
+        """Where each window is on both displays, top of the stack last, and what the fixture
+        last received: where a click went when it did not reach the fixture."""
+        stack = (
+            "for w in $(xdotool search --onlyvisible --name . 2>/dev/null); do"
+            ' printf "%s %s " $w "$(xdotool getwindowname $w)";'
+            " xdotool getwindowgeometry --shell $w | tr '\\n' ' '; echo; done;"
+            " echo focus $(xdotool getwindowfocus 2>/dev/null)"
+        )
+        client = self.user(self.client, *self.x11(), "sh", "-c", stack, check=False)
+        node = self.user(self.node, "env", "DISPLAY=:100", "sh", "-c", stack, check=False)
+        return f"client:\n{client}\nnode:\n{node}\ninputs: {self.counter().inputs[-5:]}"
 
     def live(self, timeout: float = 120) -> None:
         """Waits until a change on the node's display shows on the client: the fixture renamed
