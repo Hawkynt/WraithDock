@@ -764,6 +764,22 @@ def test_accepting_records_and_declining_drops_the_component() -> None:
     assert list(workloads.unaccepted(agents, catalog)) == ["vmware-workstation"]
 
 
+def test_missing_host_tools_are_named_before_anything_is_written() -> None:
+    plain = replace(DEV, workloads=("core",))
+    target = build.Target("x.img", 2**35, image=True)
+    steps = build.plan(plain, workloads.resolve(plain, workloads.catalog()), target, build.Ids())
+    needed = build.host_commands(steps)
+    assert {"sfdisk", "cryptsetup", "mkfs.btrfs", "pacstrap", "arch-chroot"} <= needed
+    assert "mkarchroot" not in needed  # no source build, no build chroot
+    dos = replace(DEV, workloads=("core", "dos-basic"))
+    steps = build.plan(dos, workloads.resolve(dos, workloads.catalog()), target, build.Ids())
+    assert {"mkarchroot", "makechrootpkg", "arch-nspawn", "git"} <= build.host_commands(steps)
+    missing = build.missing_tools(
+        {"mkarchroot", "sh"}, which=lambda c: None if c == "mkarchroot" else c
+    )
+    assert missing == ["mkarchroot (pacman -S devtools)"]
+
+
 def test_the_wizard_states_hardware_prerequisites() -> None:
     catalog = workloads.catalog()
     assert "VT-x/AMD-V" in workloads.prerequisites(catalog["vms"])
