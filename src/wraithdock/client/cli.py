@@ -152,6 +152,7 @@ class Refused(Exception):
 
 
 def bind(args: argparse.Namespace, reg: registry.Registry) -> int:
+    typed = ""  # the node's name as given, when discovery supplied its address
     if args.qr_image:
         invite = ssh.qr_image(args.qr_image)
     elif args.node and args.node.startswith("wraithdock://"):
@@ -163,6 +164,7 @@ def bind(args: argparse.Namespace, reg: registry.Registry) -> int:
         # lookup: that can be refused to ssh-keyscan (Ubuntu's AppArmor profile denies it the
         # Avahi socket), and the host key is compared either way (TRUST-06)
         target = None if port else seen.get(host.lower().removesuffix(".local"))
+        typed = host if target and not host[:1].isdigit() else ""
         invite = ssh.Invite(
             target.id if target else "",
             target.address if target else host,
@@ -220,7 +222,9 @@ def bind(args: argparse.Namespace, reg: registry.Registry) -> int:
     if str(reply["host_pubkey"]).split()[1] != seen_key:
         print("enrollment answer names another host key: refusing", file=sys.stderr)
         return ssh.EXIT_HOSTKEY
-    host = invite.host
+    # the client follows the node by the name it was bound by (PRD-05), even when the bind
+    # itself went through the address discovery reported
+    host = typed if "." in typed else f"{typed}.local" if typed else invite.host
     name = host.split(".")[0].lower() if not host[0].isdigit() else ""
     try:
         node = register(reg, client_id, tmp_keys, reply, host, name, invite.node_id)

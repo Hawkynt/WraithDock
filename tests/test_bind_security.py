@@ -173,3 +173,26 @@ def test_a_discovered_name_binds_through_the_address_avahi_reported(
     assert seen == ["192.0.2.9"] * 3 and spoofed == []
     assert cli.main(["bind", "other.local", "--fingerprint", real]) == ssh.EXIT_HOSTKEY
     assert seen[-1] == "other.local"
+
+
+def test_a_node_bound_through_discovery_is_followed_by_its_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The registry keeps the name the user bound by, not the address the bind went through,
+    so the client follows the node when its address changes (PRD-05 AC-4)."""
+    found = discovery.Seen(NODE_ID, "wd-node", "192.0.2.9", 22)
+    monkeypatch.setattr(discovery, "browse", lambda: [found])
+    monkeypatch.setattr(ssh, "scan", lambda host, port: KEY)
+    stored: list[tuple[str, str]] = []
+
+    def register(reg: object, cid: str, keys: object, reply: object, host: str, name: str,
+                 expected: str = "") -> registry.Node:  # fmt: skip
+        stored.append((host, name))
+        raise cli.Refused("stop here")
+
+    monkeypatch.setattr(cli, "register", register)
+    monkeypatch.setattr(ssh, "enroll", lambda *a: {"host_pubkey": f"ssh-ed25519 {KEY}"})
+    monkeypatch.setattr(ssh, "keygen", lambda path, comment: "ssh-ed25519 AAAA x")
+    for typed in ("wd-node", "wd-node.local"):
+        cli.main(["bind", typed, "--fingerprint", ssh.fingerprint(KEY), "--code-fd", "0"])
+    assert stored == [("wd-node.local", "wd-node"), ("wd-node.local", "wd-node")]

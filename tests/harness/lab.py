@@ -172,6 +172,11 @@ class Lab:
             (self.node, ["journalctl", "-u", "avahi-daemon", "-n", "40", "--no-pager"]),
             (self.client, ["runuser", "-u", "dev", "--", "env", "XDG_RUNTIME_DIR=/run/user/1000",
                            "journalctl", "--user", "-u", "wd-attach", "-n", "60", "--no-pager"]),
+            (self.client, ["runuser", "-u", "dev", "--", "env", "XDG_RUNTIME_DIR=/run/user/1000",
+                           "wraithdock", "--json", "nodes"]),
+            (self.client, ["runuser", "-u", "dev", "--", "sh", "-c",
+                           "cat ~/.local/state/wraithdock/ssh_config "
+                           "${XDG_RUNTIME_DIR:-/run/user/1000}/wraithdock/ssh_config 2>/dev/null"]),
         ]  # fmt: skip
         out = []
         for name, argv in probes:
