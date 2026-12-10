@@ -125,6 +125,42 @@ jobs:
           files: dist/*
           body_path: RELEASE_NOTES.md            # commit-message changelog, not GitHub's PR notes
 
+      # REL-16: the AUR package of this release, built from the tag archive pinned by its checksum.
+      # PKGBUILD and .SRCINFO are attached to the release; with the AUR_SSH_KEY secret set they are
+      # also pushed to aur.archlinux.org/wraithdock.git, whose host key is pinned by the fingerprint
+      # the AUR publishes on its front page.
+      - name: AUR package
+        if: ${{ !inputs.dry_run }}
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          AUR_ED25519: SHA256:RFzBCUItH9LZS0cKB5UE6ceAYhBD5C8GeOBip8Z11+4
+        run: |
+          set -euo pipefail
+          sum=$(curl -fsSL "https://github.com/${{ github.repository }}/archive/refs/tags/$REL.tar.gz" |
+            sha256sum | cut -d' ' -f1)
+          mkdir -p aur
+          python3 packaging/aur/render.py "$REL" "$sum" > aur/PKGBUILD
+          docker run --rm -v "$PWD/aur:/aur" archlinux:base sh -c \
+            'pacman -Sy --noconfirm --needed base-devel >/dev/null && useradd -m b && chown -R b /aur &&
+             su b -c "cd /aur && makepkg --printsrcinfo > .SRCINFO"'
+          cp aur/.SRCINFO aur/wraithdock.SRCINFO && cp aur/PKGBUILD aur/wraithdock.PKGBUILD
+          gh release upload "$REL" aur/wraithdock.PKGBUILD aur/wraithdock.SRCINFO
+          [ -n "$AUR_SSH_KEY" ] || { echo "::notice::AUR_SSH_KEY is not set: push aur/ by hand"; exit 0; }
+          key="$RUNNER_TEMP/aur.key" hosts="$RUNNER_TEMP/aur.hosts"
+          (umask 077; printf '%s\n' "$AUR_SSH_KEY" > "$key")
+          ssh-keyscan -t ed25519 aur.archlinux.org > "$hosts" 2>/dev/null
+          [ "$(ssh-keygen -lf "$hosts" | cut -d' ' -f2)" = "$AUR_ED25519" ] ||
+            { echo "::error::aur.archlinux.org did not show its published host key"; exit 1; }
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$hosts"
+          git clone -q ssh://aur@aur.archlinux.org/wraithdock.git "$RUNNER_TEMP/aur-repo"
+          cp aur/PKGBUILD aur/.SRCINFO "$RUNNER_TEMP/aur-repo/"
+          cd "$RUNNER_TEMP/aur-repo"
+          git add PKGBUILD .SRCINFO  # every release is a new pkgver, so there is always a change
+          git -c user.name=Hawkynt -c user.email=github@synthelicz.de commit -qm "Release $REL"
+          git push -q origin HEAD:master
+          rm -f "$key"
+
   verify:
     # REL AC-4: the signatures checked on a machine that took no part in making them, with only
     # the committed public key and a minisign of its own.
