@@ -140,7 +140,12 @@ class Lab:
             state = docker("exec", name, "systemctl", "is-system-running", check=False)
             return state in ("running", "degraded")
 
-        wait(f"{name} boot", up, 120)
+        try:
+            wait(f"{name} boot", up, 180)
+        except TimeoutError as e:
+            jobs = docker("exec", name, "sh", "-c", "systemctl is-system-running; systemctl "
+                          "list-jobs --no-pager | head -20", check=False)  # fmt: skip
+            raise TimeoutError(f"{e}:\n{jobs}") from e
 
     def reboot(self, name: str) -> None:
         docker("restart", name)
@@ -193,15 +198,13 @@ class Lab:
                            "journalctl", "--user", "-u", "wd-attach", "-n", "60", "--no-pager"]),
             (self.client, ["runuser", "-u", "dev", "--", "env", "XDG_RUNTIME_DIR=/run/user/1000",
                            "wraithdock", "--json", "nodes"]),
-            (self.node, ["sh", "-c", "cd /var/lib/wraithdock && ls -la . principals && "
-                         "head -5 principals/* && ls bindings"]),
+            (self.node, ["sh", "-c", "systemctl is-system-running; systemctl list-jobs "
+                         "--no-pager | head -15; systemctl --failed --no-pager | head -10"]),
+            (self.node, ["runuser", "-u", "dev", "--", "env", "XDG_RUNTIME_DIR=/run/user/1000",
+                         "sh", "-c", "systemctl --user status --no-pager -n 25 wd-xpra; "
+                         "xpra list 2>&1 | tail -5"]),
             (self.node, ["sh", "-c", "journalctl -u sshd --no-pager | "
                          "grep -iE 'refused|principal|owner|penalty' | tail -8"]),
-            (self.node, ["sh", "-c",
-                         "sshd -T | grep -iE 'principals|trustedusercakeys|strictmodes'"]),
-            (self.client, ["runuser", "-u", "dev", "--", "sh", "-c",
-                           "for c in ~/.local/share/wraithdock/keys/*/login-cert.pub; do "
-                           "ssh-keygen -L -f \"$c\" | grep -A2 -E 'Key ID|Principals'; done"]),
             (self.client, ["runuser", "-u", "dev", "--", "sh", "-c",
                            "cat ~/.local/state/wraithdock/ssh_config "
                            "${XDG_RUNTIME_DIR:-/run/user/1000}/wraithdock/ssh_config 2>/dev/null"]),

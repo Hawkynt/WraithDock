@@ -127,16 +127,11 @@ def bind_attempt(lab: Lab, code: str, fp: str) -> str:
 
 def test_spoofed_host_key_is_refused(lab: Lab) -> None:
     """TRUST-06, AC-3: a fingerprint that does not match stops before the code is sent."""
-    out = client(
-        lab,
-        "bind",
-        "wd-node.local",
-        "--fingerprint",
-        "SHA256:" + "A" * 43,
-        stdin="XXXX\n",
-        check=False,
-    )
-    assert "does not match" in out
+    wrong = "SHA256:" + "A" * 43
+    out = lab.user(lab.client, "sh", "-c",
+                   f"wraithdock bind wd-node.local --fingerprint {wrong} 2>&1; echo rc=$?",
+                   stdin="XXXX\n", check=False)  # fmt: skip
+    assert "does not match" in out and "rc=0" not in out, out
 
 
 def test_revocation_survives_a_node_reboot(bound: Lab) -> None:
