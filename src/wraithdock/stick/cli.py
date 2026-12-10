@@ -110,7 +110,11 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
-def gather(config: model.StickConfig, args: argparse.Namespace) -> secrets.Secrets:
+def gather(
+    config: model.StickConfig,
+    args: argparse.Namespace,
+    prompt: Callable[..., secrets.Secret] = secrets.prompt,
+) -> secrets.Secrets:
     s = secrets.from_stream(args.secrets_fd) if args.secrets_fd is not None else secrets.Secrets()
     if s.passphrase is None and args.generate_passphrase:
         s.passphrase = secrets.diceware()
@@ -118,9 +122,11 @@ def gather(config: model.StickConfig, args: argparse.Namespace) -> secrets.Secre
     elif s.passphrase is None and args.passphrase_fd is not None:
         s.passphrase = secrets.from_fd(args.passphrase_fd)
     elif s.passphrase is None and not args.dry_run:
-        s.passphrase = secrets.prompt(f"FDE passphrase for {config.hostname}")
+        s.passphrase = prompt(f"FDE passphrase for {config.hostname}")
+    if s.passphrase is not None and not len(s.passphrase):
+        raise SystemExit("passphrase rejected: it is empty")
     if s.passphrase is not None and not (verdict := secrets.strength(s.passphrase))[0]:
-        raise SystemExit(f"passphrase rejected: {verdict[1]}")
+        print(f"weak passphrase ({verdict[1]}); creating it as asked (IMG-25)", file=sys.stderr)
     for item in args.password_fd:
         user, _, fd = item.partition("=")
         s.passwords[user] = secrets.from_fd(int(fd))
@@ -129,11 +135,12 @@ def gather(config: model.StickConfig, args: argparse.Namespace) -> secrets.Secre
         s.wifi[ssid] = secrets.from_fd(int(fd))
     for ssid in config.wifi:
         if ssid not in s.wifi and not args.dry_run:
-            s.wifi[ssid] = secrets.prompt(f"Wi-Fi key for {ssid}", check=False)
-    wanted = [u.name for u in config.users] + (["root"] if config.root == "password" else [])
+            s.wifi[ssid] = prompt(f"Wi-Fi key for {ssid}", check=False)
+    wanted = [u.name for u in config.users if not u.passwordless]
+    wanted += ["root"] if config.root == "password" else []
     for user in wanted:
         if user not in s.passwords and not args.dry_run:
-            s.passwords[user] = secrets.prompt(f"password for {user}", check=False)
+            s.passwords[user] = prompt(f"password for {user}", check=False)
     return s
 
 

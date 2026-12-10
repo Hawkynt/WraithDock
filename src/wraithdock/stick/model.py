@@ -31,6 +31,7 @@ class User:
     name: str
     groups: tuple[str, ...] = ()
     ssh_keys: tuple[str, ...] = ()
+    passwordless: bool = False  # IMG-27: the owner chose to log in without a password
 
 
 @dataclass(frozen=True)

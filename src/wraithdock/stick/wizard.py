@@ -21,7 +21,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from wraithdock.stick import devices, model, secrets, workloads
+from wraithdock.stick import devices, model, regions, secrets, workloads
 
 GIB = 2**30
 
@@ -225,6 +225,8 @@ def identity(config: model.StickConfig, known: set[str]) -> tuple[bool, str]:
     return not refused, "\n".join(refused + taken)
 
 
+WIPE = "wipe"  # what the summary asks for before the drive is erased (IMG-11)
+
 PAGES = (
     "profile",
     "target",
@@ -246,9 +248,10 @@ class Wizard:
         import gi
 
         gi.require_version("Gtk", "3.0")
-        from gi.repository import GLib, Gtk
+        gi.require_version("Gdk", "3.0")
+        from gi.repository import Gdk, GLib, Gtk
 
-        self.Gtk, self.GLib, self.host = Gtk, GLib, host
+        self.Gtk, self.Gdk, self.GLib, self.host = Gtk, Gdk, GLib, host
         self.config = config or model.StickConfig("", (model.User("dev", ("wheel",)),))
         if not self.config.hostname:
             from wraithdock.stick.cli import suggest_hostname
@@ -472,6 +475,7 @@ class Wizard:
         ):
             widget.set_active_id(value)
         self.config = c
+        self.show_country(c.locale, c.timezone)
         self.refresh()
 
     def generate(self) -> None:
@@ -488,6 +492,7 @@ class Wizard:
         g = self.grid(box)
         self.user = self.field(g, 0, "Development user", self.entry(self.config.developer.name))
         self.user_password = self.field(g, 1, "Password", self.entry(secret=True))
+        self.note(box, "Leave the password empty to log in without one, also for sudo.")
         self.note(box, "SSH public keys to authorise for this user, one per line (optional):")
         self.keys = gtk.TextView(monospace=True)
         self.keys.get_buffer().set_text("\n".join(self.config.developer.ssh_keys))
@@ -497,12 +502,41 @@ class Wizard:
         box.pack_start(frame, False, False, 0)
 
     def page_locale(self) -> None:
-        box = self.add("locale", "Locale and network")
-        g = self.grid(box)
-        self.locale = self.field(g, 0, "Locale", self.entry(self.config.locale))
-        self.keymap = self.field(g, 1, "Keymap", self.entry(self.config.keymap))
-        self.timezone = self.field(g, 2, "Timezone", self.entry(self.config.timezone))
         gtk = self.Gtk
+        box = self.add("locale", "Locale and network")
+        self.zones = regions.zones()
+        self.found_locales = regions.locales()
+        self.countries = regions.countries()
+        self.languages = regions.language_names()
+        g = self.grid(box)
+        self.country = gtk.ComboBoxText.new_with_entry()
+        for code, name in self.countries.items():
+            self.country.append(code, name)
+        self.completion(self.country.get_child(), list(self.countries.values()))
+        self.country.get_child().set_placeholder_text("type to search")
+        self.country.get_child().connect("changed", lambda e: self.country_typed(e.get_text()))
+        self.field(g, 0, "Country", self.country)
+        self.language = gtk.ComboBoxText()
+        self.field(g, 1, "Language", self.language)
+        self.locale = self.entry(self.config.locale)  # what the language picks; profiles keep it
+        self.keymap = self.field(g, 2, "Keymap", self.entry(self.config.keymap))
+        self.completion(self.keymap, regions.keymaps())
+        self.timezone = self.field(g, 3, "Timezone", self.entry(self.config.timezone))
+        self.completion(self.timezone, [z.name for z in self.zones] + ["UTC"])
+        self.world = gtk.DrawingArea()
+        self.world.set_size_request(640, 300)
+        self.world.add_events(self.Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.world.connect("draw", self.draw_world)
+        self.world.connect("button-press-event", self.world_clicked)
+        self.timezone.connect("changed", lambda *_: self.world.queue_draw())
+        box.pack_start(self.world, False, False, 0)
+        self.note(
+            box, "Click the map where the stick will mostly be used: the nearest timezone wins."
+        )
+        self.coastlines = regions.coastlines()
+        self.country.connect("changed", lambda *_: self.country_chosen())
+        self.language.connect("changed", lambda *_: self.language_chosen())
+        self.show_country(self.config.locale, self.config.timezone)
         box.pack_start(gtk.Label(label="Wi-Fi networks", xalign=0), False, False, 0)
         self.wifi_box = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=6)
         box.pack_start(self.wifi_box, False, False, 0)
@@ -570,6 +604,110 @@ class Wizard:
                 known[ssid].set_text(key)
             else:
                 self.add_wifi(ssid, key)
+
+    # locale page: country, language, map ----------------------------------------------------
+
+    def completion(self, entry: Any, words: list[str]) -> None:
+        store = self.Gtk.ListStore(str)
+        for word in words:
+            store.append([word])
+        done = self.Gtk.EntryCompletion(model=store, text_column=0, minimum_key_length=1)
+        done.set_match_func(lambda _c, key, it: key.lower() in store[it][0].lower())
+        entry.set_completion(done)
+
+    def country_typed(self, text: str) -> None:
+        """A country typed or completed in full selects it, as picking it from the list does."""
+        code = next((c for c, n in self.countries.items() if n.lower() == text.strip().lower()), "")
+        if code and code != self.country.get_active_id():
+            self.country.set_active_id(code)
+
+    def show_country(self, locale: str, timezone: str) -> None:
+        """Selects the country the locale or timezone is in, without changing either."""
+        code = locale.split(".")[0].partition("_")[2] or regions.country_of(timezone, self.zones)
+        if code not in self.countries:
+            code = regions.country_of(timezone, self.zones)
+        self.quiet = True
+        self.country.set_active_id(code if code in self.countries else None)
+        self.fill_languages(code, locale)
+        self.quiet = False
+
+    def fill_languages(self, code: str, locale: str) -> None:
+        self.language.remove_all()
+        choices = list(self.found_locales.get(code, []))
+        if locale and locale not in choices:
+            choices.append(locale)
+        for name in choices:
+            lang = name.split("_")[0]
+            self.language.append(name, f"{self.languages.get(lang, lang)} ({name})")
+        self.language.set_active_id(locale or None)
+
+    def country_chosen(self) -> None:
+        code = self.country.get_active_id()
+        if getattr(self, "quiet", False) or not code:
+            return
+        here = self.host.this_machine()
+        pick = regions.region(
+            code, self.locale.get_text(), self.found_locales, self.zones,
+            current_timezone=here.get("timezone", ""),
+        )  # fmt: skip
+        self.quiet = True
+        self.fill_languages(code, pick.locale)
+        self.quiet = False
+        self.locale.set_text(pick.locale)
+        self.keymap.set_text(pick.keymap)
+        self.timezone.set_text(pick.timezone)
+
+    def language_chosen(self) -> None:
+        locale = self.language.get_active_id()
+        if getattr(self, "quiet", False) or not locale:
+            return
+        self.locale.set_text(locale)
+        self.keymap.set_text(regions.keymap(locale))
+
+    def frame(self, width: int, height: int) -> tuple[float, float, float]:
+        """Scale and offsets that fit 360 by 142 degrees (84 N to 58 S) without stretching."""
+        scale = min(width / 360, height / 142)
+        return scale, (width - 360 * scale) / 2, (height - 142 * scale) / 2
+
+    def project(self, lon: float, lat: float, width: int, height: int) -> tuple[float, float]:
+        scale, dx, dy = self.frame(width, height)
+        return dx + (lon + 180) * scale, dy + (84 - lat) * scale
+
+    def draw_world(self, area: Any, cr: Any) -> bool:
+        width, height = area.get_allocated_width(), area.get_allocated_height()
+        fg = area.get_style_context().get_color(self.Gtk.StateFlags.NORMAL)
+        scale, dx, dy = self.frame(width, height)
+        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.06)
+        cr.rectangle(dx, dy, 360 * scale, 142 * scale)
+        cr.fill()
+        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.28)
+        for ring in self.coastlines:
+            for i, (lon, lat) in enumerate(ring):
+                x, y = self.project(lon, lat, width, height)
+                cr.line_to(x, y) if i else cr.move_to(x, y)
+            cr.close_path()
+            cr.fill()
+        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.55)
+        for z in self.zones:
+            x, y = self.project(z.lon, z.lat, width, height)
+            cr.arc(x, y, 1.5, 0, 6.2832)
+            cr.fill()
+        chosen = next((z for z in self.zones if z.name == self.timezone.get_text()), None)
+        if chosen:
+            x, y = self.project(chosen.lon, chosen.lat, width, height)
+            cr.set_source_rgb(0.85, 0.2, 0.15)
+            cr.arc(x, y, 5, 0, 6.2832)
+            cr.fill()
+            cr.move_to(min(x + 8, width - 7 * len(chosen.name)), max(y - 6, 12))
+            cr.show_text(chosen.name)
+        return False
+
+    def world_clicked(self, area: Any, event: Any) -> bool:
+        scale, dx, dy = self.frame(area.get_allocated_width(), area.get_allocated_height())
+        lon = (event.x - dx) / scale - 180
+        lat = 84 - (event.y - dy) / scale
+        self.timezone.set_text(regions.nearest(self.zones, lat, lon).name)
+        return True
 
     def page_workloads(self) -> None:
         gtk = self.Gtk
@@ -709,11 +847,8 @@ class Wizard:
         save = gtk.Button(label="Save profile…", halign=gtk.Align.START)
         save.connect("clicked", lambda *_: self.save_profile())
         box.pack_start(save, False, False, 0)
-        self.note(
-            box,
-            "Everything on the selected drive will be erased. Type its serial number to confirm:",
-        )
-        self.confirm = self.entry(hint="serial")
+        self.erase_note = self.note(box, "")
+        self.confirm = self.entry(hint=WIPE)
         box.pack_start(self.confirm, False, False, 0)
 
     def page_create(self) -> None:
@@ -752,7 +887,10 @@ class Wizard:
         buf = self.keys.get_buffer()
         keys = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False).split("\n")
         user = model.User(
-            self.user.get_text().strip(), ("wheel",), tuple(k.strip() for k in keys if k.strip())
+            self.user.get_text().strip(),
+            ("wheel",),
+            tuple(k.strip() for k in keys if k.strip()),
+            passwordless=not self.user_password.get_text(),  # IMG-27: an empty field
         )
         tuning = replace(
             model.PRESETS.get(self.preset.get_active_id() or "", ("", model.Tuning()))[1],
@@ -811,14 +949,18 @@ class Wizard:
         self.a.set_page_complete(self.pages["identity"], named)
         phrase = secrets.Secret(self.passphrase.get_text())
         ok, verdict = secrets.strength(phrase)
+        given = bool(len(phrase))
         phrase.wipe()
         same = self.passphrase.get_text() == self.passphrase2.get_text()
-        self.strength.set_text(verdict if same else "the two entries differ")
+        if not same:
+            verdict = "the two entries differ"
+        elif given and not ok:
+            verdict = f"weak ({verdict}): allowed, but whoever guesses it can read the stick"
+        self.strength.set_text(verdict if given else "")
         root_ok = self.root_locked.get_active() or bool(self.root_password.get_text())
         self.root_password.set_sensitive(not self.root_locked.get_active())
-        self.a.set_page_complete(self.pages["security"], ok and same and root_ok)
-        users_ok = not about("users") and bool(self.user_password.get_text())
-        self.a.set_page_complete(self.pages["users"], users_ok)
+        self.a.set_page_complete(self.pages["security"], given and same and root_ok)  # IMG-25
+        self.a.set_page_complete(self.pages["users"], not about("users"))  # IMG-27
         keyless = [
             n.get_text() for n, k, _ in self.wifi_rows if n.get_text().strip() and not k.get_text()
         ]
@@ -836,7 +978,7 @@ class Wizard:
             not problems
             and licensed
             and serial is not None
-            and self.confirm.get_text().strip() == serial
+            and self.confirm.get_text().strip().lower() == WIPE
         )
         self.a.set_page_complete(self.pages["summary"], ready)
 
@@ -988,7 +1130,8 @@ class Wizard:
         t = c.tuning
         self.summary.set_markup(
             f"<b>{_esc(c.hostname)}</b> on <b>{_esc(d.label if d else '-')}</b>\n\n"
-            f"user {_esc(c.developer.name)} (password ••••••), root {c.root}, "
+            f"user {_esc(c.developer.name)} "
+            f"({'no password' if c.developer.passwordless else 'password ••••••'}), root {c.root}, "
             f"passphrase ••••••\n{_esc(c.locale)}, keymap {_esc(c.keymap)}, {_esc(c.timezone)}\n"
             f"workloads: {_esc(', '.join(c.workloads))}\n"
             f"packages: {self.package_count(c)}; added: {_esc(', '.join(c.add_packages) or '-')}; "
@@ -997,6 +1140,10 @@ class Wizard:
             f"started at boot: {_esc(', '.join(c.start_services) or '-')}; "
             f"licences accepted: {_esc(', '.join(c.accepted_licences) or '-')}\n"
             f"tuning: {t.preset}, swap {t.swap}, /tmp {t.tmp}, {t.scheduler}, {t.kernel}"
+        )
+        drive = f"{d.model} ({d.serial}, {d.size / GIB:.0f} GiB)" if d else "the selected drive"
+        self.erase_note.set_markup(
+            f"Everything on <b>{_esc(drive)}</b> will be erased. Type <b>{WIPE}</b> to confirm:"
         )
 
     def package_count(self, c: model.StickConfig) -> int:
@@ -1026,10 +1173,9 @@ class Wizard:
         request = work / "prebind.json"
         if self.prebind.get_active():
             self.host.prebind_request(request)
-        held = secrets.Secrets(
-            secrets.Secret(self.passphrase.get_text()),
-            {config.developer.name: secrets.Secret(self.user_password.get_text())},
-        )
+        held = secrets.Secrets(secrets.Secret(self.passphrase.get_text()))
+        if not config.developer.passwordless:
+            held.passwords[config.developer.name] = secrets.Secret(self.user_password.get_text())
         if config.root == "password":
             held.passwords["root"] = secrets.Secret(self.root_password.get_text())
         for name, key, _ in self.wifi_rows:

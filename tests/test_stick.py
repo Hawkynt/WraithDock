@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -57,7 +59,7 @@ def test_tmpfs_without_swap_on_small_ram_is_refused() -> None:
 
 def test_profiles_never_hold_secrets_and_reject_unknown_keys() -> None:
     text = model.dumps(DEV)
-    assert "password" not in text and "passphrase" not in text
+    assert not re.search(r"^(password|passphrase)\b", text, re.MULTILINE)  # keys holding one
     with pytest.raises(ValueError, match="unknown profile keys: password"):
         model.loads('password = "hunter2"\n' + text)
     with pytest.raises(ValueError, match="unknown users keys: password"):
@@ -402,6 +404,45 @@ def test_wifi_keys_reach_networkmanager_only_through_stdin() -> None:
     keyfile = build.feeds(config, s)["wifi:home 5G"]().decode()
     assert "ssid=home 5G" in keyfile and "psk=hunter2-wifi" in keyfile
     assert model.validate(replace(DEV, wifi=("a/b",)))[0].field == "wifi"
+
+
+def test_a_user_may_have_no_password() -> None:
+    config = replace(DEV, users=(model.User("dev", ("wheel",), passwordless=True),))
+    assert model.loads(model.dumps(config)) == config  # the choice is kept, it is no secret
+    selection = workloads.resolve(config, workloads.catalog())
+    steps = build.plan(config, selection, build.Target("x.img", 2**34, image=True), build.Ids())
+    names = [s.what for s in steps]
+    assert "no password for dev" in names
+    (cleared,) = [s for s in steps if s.what == "no password for dev"]
+    assert cleared.argv[-3:] == ("passwd", "--delete", "dev")
+    assert not any("chpasswd" in s.argv for s in steps)  # nobody left to set a password for
+    r, w = os.pipe()
+    os.write(w, b"a passphrase")
+    os.close(w)
+    args = cli.parser().parse_args(
+        ["create", "--profile", "p", "--image-file", "x", "--passphrase-fd", str(r)]
+    )
+    assert cli.gather(config, args, prompt=lambda *_, **__: pytest.fail("asked")).passwords == {}
+
+
+def test_a_short_passphrase_is_warned_about_and_only_an_empty_one_refused(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def args(fd: int) -> argparse.Namespace:
+        return cli.parser().parse_args(["create", "--profile", "p", "--image-file", "x",
+                                        "--passphrase-fd", str(fd)])  # fmt: skip
+
+    def fd(text: bytes) -> int:
+        r, w = os.pipe()
+        os.write(w, text)
+        os.close(w)
+        return r
+
+    keep = cli.gather(DEV, args(fd(b"abc")), prompt=lambda *_, **__: secrets.Secret("pw"))
+    assert keep.passphrase is not None and keep.passphrase.reveal() == b"abc"
+    assert "weak passphrase" in capsys.readouterr().err
+    with pytest.raises(SystemExit, match="empty"):
+        cli.gather(DEV, args(fd(b"")), prompt=lambda *_, **__: secrets.Secret("pw"))
 
 
 def test_nmcli_terse_lines_split_at_unescaped_colons_only() -> None:
