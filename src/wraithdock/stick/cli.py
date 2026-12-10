@@ -206,6 +206,8 @@ def create(args: argparse.Namespace) -> int:
         return 0
     if missing:  # before anything is written: a source build late in the plan needs them too
         print("install first, nothing was written: " + ", ".join(missing), file=sys.stderr)
+        if packages := build.missing_packages(build.host_commands(steps)):
+            print("  sudo " + " ".join(build.install_argv(packages)), file=sys.stderr)
         return 3
     if os.geteuid() != 0:
         print("creating a stick needs root (partitioning, LUKS, pacstrap)", file=sys.stderr)

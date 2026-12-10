@@ -780,6 +780,18 @@ def test_missing_host_tools_are_named_before_anything_is_written() -> None:
     assert missing == ["mkarchroot (pacman -S devtools)"]
 
 
+def test_the_builder_s_missing_tools_install_in_one_step() -> None:
+    gone = {"mkarchroot", "makechrootpkg", "fuser", "mystery"}
+    packages = build.missing_packages(
+        {"mkarchroot", "makechrootpkg", "fuser", "mystery", "sh"},
+        which=lambda c: None if c in gone else c,
+    )
+    assert packages == ["devtools", "psmisc"]  # each package once; unknown commands not guessed
+    assert build.install_argv(packages) == [
+        "pacman", "-S", "--needed", "--noconfirm", "devtools", "psmisc"
+    ]  # fmt: skip
+
+
 def test_the_wizard_states_hardware_prerequisites() -> None:
     catalog = workloads.catalog()
     assert "VT-x/AMD-V" in workloads.prerequisites(catalog["vms"])
