@@ -1,7 +1,9 @@
 name: wd-smoke
 services:
   keeper:
-    image: busybox:1.37
+    # Docker Hub refuses anonymous pulls past its rate limit (429 on shared CI runners); Google's
+    # mirror of Docker Hub serves the same official image without one
+    image: mirror.gcr.io/library/busybox:1.37
     volumes:
       - keep:/data
 volumes:
