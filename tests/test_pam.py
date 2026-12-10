@@ -111,6 +111,8 @@ def test_the_old_lines_fail_setcred_the_way_sshd_saw(tmp_path: Path) -> None:
         (tmp_path / str(number)).mkdir()
         confdir = stack(tmp_path / str(number), old, "true")
         _, cred = run(lib, confdir, "dev", authenticate=False)
+        if cred == "Success":  # e.g. Ubuntu's Linux-PAM: the old lines pass, nothing to show
+            pytest.skip("this libpam does not reproduce the failure sshd saw on Arch")
         assert cred == "The return value should be ignored by PAM dispatch"
 
 
