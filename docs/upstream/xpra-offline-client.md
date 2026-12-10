@@ -1,4 +1,6 @@
-# Draft issue for Xpra-org/xpra: an "offline" client mode that keeps windows through a lost connection
+# Upstream issue for Xpra-org/xpra: an "offline" client mode that keeps windows through a lost connection
+
+Filed as [Xpra-org/xpra#5203](https://github.com/Xpra-org/xpra/issues/5203) on 2026-12-10, with the text below.
 
 **Title:** Client option to keep windows (frozen, inert) through a lost connection and reconnect
 in-process
