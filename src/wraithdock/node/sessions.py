@@ -57,17 +57,23 @@ def sessions(runtime: Path) -> dict[str, Any]:
         for line in _run("tmux", "list-sessions", "-F", fmt).splitlines()
         if line.count("\t") == 3
     ]
-    displays = []
+    # `xpra list` names a display once per socket directory and keeps the sockets of earlier
+    # boots: one entry per display, live wins, and one that is not live and has no instance file
+    # (the runtime directory starts empty on every boot) belongs to no display of this boot (AC-5)
+    found: dict[int, dict[str, Any]] = {}
     for line in _run("xpra", "list").splitlines():
         if m := re.search(r"(LIVE|DEAD|UNKNOWN) session at :(\d+)", line):
             ident = runtime / f"wd-display-{m[2]}.id"
-            displays.append(
-                {
-                    "display": int(m[2]),
-                    "state": m[1].lower(),
-                    "instance": ident.read_text().strip() if ident.exists() else "",
-                }
-            )
+            entry = {
+                "display": int(m[2]),
+                "state": m[1].lower(),
+                "instance": ident.read_text().strip() if ident.exists() else "",
+            }
+            if entry["state"] != "live" and not entry["instance"]:
+                continue
+            if found.get(int(m[2]), {}).get("state") != "live":
+                found[int(m[2])] = entry
+    displays = [found[n] for n in sorted(found)]
     props = "Id,ActiveState,Result,ExecMainStatus,ExecMainStartTimestamp,ExecMainExitTimestamp"
     jobs = []
     units = _run("systemctl", "--user", "list-units", "--all", "--plain", "--no-legend", "wd-job-*")

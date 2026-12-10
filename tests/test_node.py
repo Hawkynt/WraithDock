@@ -639,3 +639,29 @@ def test_the_node_service_never_holds_the_boot_for_a_network() -> None:
     unit = (files("wraithdock.node") / "units" / "wraithdock-node.service").read_text()
     settings = [line for line in unit.splitlines() if not line.startswith("#")]
     assert not [line for line in settings if "network-online" in line]
+
+
+XPRA_LIST = """Found the following xpra sessions:
+/run/user/1000/xpra/200:
+\tUNKNOWN session at :200
+/run/user/1000/xpra/100:
+\tLIVE session at :100
+/run/user/1000/xpra:
+\tLIVE session at :100
+\tUNKNOWN session at :200
+/home/dev/.xpra:
+\tLIVE session at :100
+\tDEAD session at :101
+"""
+
+
+def test_sessions_list_each_display_once_and_only_this_boots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-5: after a reboot the old display is not listed. `xpra list` names a display once per
+    socket directory and keeps sockets of earlier boots, whose instance file (in the runtime
+    directory) is gone; a display that is not live and has none is no display of this boot."""
+    (tmp_path / "wd-display-100.id").write_text("i-100\n")
+    monkeypatch.setattr(sessions, "_run", lambda *argv: XPRA_LIST if argv[0] == "xpra" else "")
+    displays = sessions.sessions(tmp_path)["displays"]
+    assert displays == [{"display": 100, "state": "live", "instance": "i-100"}]
