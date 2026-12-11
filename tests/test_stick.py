@@ -150,6 +150,9 @@ def test_version_control_3d_and_reverse_engineering_are_workloads_of_their_own()
     editors = catalog["editors"]
     assert {"notepadnext", "visual-studio-code-bin"} <= set(editors.aur)
     assert "visual-studio-code-bin" in editors.licences  # Microsoft's build, PROF-21
+    browsers = catalog["browsers"]
+    assert {"firefox", "chromium"} <= set(browsers.packages) and "google-chrome" in browsers.aur
+    assert "google-chrome" in browsers.licences  # Google's terms, PROF-21
     agents = catalog["ai-agents"]
     assert "opencode" in agents.packages
     assert "@github/copilot" in agents.first_boot["npm"]

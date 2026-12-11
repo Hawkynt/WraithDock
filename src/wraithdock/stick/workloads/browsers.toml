@@ -1,0 +1,13 @@
+schema = 1
+name = "Browsers"
+description = "Firefox and Chromium; Google Chrome under Google's terms."
+packages = ["firefox", "chromium"]
+optional = ["firefox-developer-edition", "torbrowser-launcher"]
+aur = ["google-chrome"]
+aur_optional = []
+services = []
+services_disabled = []
+requires = []
+
+[licences]  # PROF-21
+google-chrome = "Google Chrome is Google's proprietary build of Chromium under the Google Chrome Terms of Service and Additional Terms, with Google's usage statistics and crash reports on unless turned off."
