@@ -645,6 +645,8 @@ def plan(
                     asset.name,
                     MNT,
                     *((asset.source,) if asset.source else ()),
+                    *(("--project", asset.project) if asset.project else ()),
+                    *(("--entry", asset.entry) if asset.entry else ()),
                 ),
             )
         )

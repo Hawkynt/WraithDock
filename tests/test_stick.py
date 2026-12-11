@@ -460,6 +460,38 @@ def test_a_zip_made_on_windows_still_yields_an_executable_entry(tmp_path: Path) 
     assert assets.entry_point(tmp_path / "opt", "cwb") == tmp_path / "opt/cwb"
 
 
+def test_a_source_fallback_publishes_the_named_project_and_finds_its_executable() -> None:
+    """PNGCrushCS ships Windows builds only: its CLI is Crush.Image, whose executable is
+    `crush` (PROF-26)."""
+    catalog = workloads.catalog()
+    crush = next(a for a in catalog["image"].assets if a.name == "pngcrushcs")
+    assert (crush.project, crush.entry) == ("Crush.Image/Crush.Image.csproj", "crush")
+    argv = assets.publish_argv(Path("/src"), crush.project, Path("/opt/pngcrushcs"))
+    assert argv[:3] == ["dotnet", "publish", "/src/Crush.Image/Crush.Image.csproj"]
+    assert assets.publish_argv(Path("/src"), "", Path("/o"))[2] == "/src"  # the repository
+    c = replace(DEV, workloads=("core", "image"))
+    step = next(
+        s
+        for s in build.plan(
+            c, workloads.resolve(c, catalog), build.Target("s", 2**35, True), build.Ids()
+        )
+        if s.what.startswith("install pngcrushcs")
+    )
+    argv = list(step.argv)
+    assert argv[argv.index("--project") + 1] == "Crush.Image/Crush.Image.csproj"
+    assert argv[argv.index("--entry") + 1] == "crush"
+    with pytest.raises(ValueError, match="project"):
+        assets.publish_argv(Path("/src"), "../elsewhere.csproj", Path("/o"))
+
+
+def test_the_entry_point_may_be_named_unlike_the_tool(tmp_path: Path) -> None:
+    for name in ("crush", "createdump"):
+        (tmp_path / name).write_bytes(b"\x7fELF")
+        (tmp_path / name).chmod(0o755)
+    assert assets.entry_point(tmp_path, "pngcrushcs") is None  # two ELFs: ambiguous
+    assert assets.entry_point(tmp_path, "crush") == tmp_path / "crush"
+
+
 def test_wizard_demo_host_offers_only_the_removable_drives() -> None:
     found = wizard.DemoHost().devices()
     usable = [d.path for d in found if not d.refusals]

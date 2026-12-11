@@ -34,6 +34,8 @@ class Asset:
     repo: str
     pattern: str
     source: str = ""
+    project: str = ""  # what `dotnet publish` builds when only the source fits (else the repo)
+    entry: str = ""  # the executable's name, when it is not the tool's
 
 
 @dataclass(frozen=True)
