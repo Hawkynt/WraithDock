@@ -35,6 +35,13 @@ def pick(releases: list[dict[str, Any]], pattern: str) -> tuple[str, str, str] |
     return None
 
 
+def _runnable(path: Path) -> bool:
+    """An ELF binary or a script with an interpreter line."""
+    with path.open("rb") as f:
+        head = f.read(4)
+    return head == b"\x7fELF" or head.startswith(b"#!")
+
+
 def unpack(archive: Path, dest: Path) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     if zipfile.is_zipfile(archive):
@@ -45,8 +52,11 @@ def unpack(archive: Path, dest: Path) -> None:
                     raise ValueError(f"unsafe path in archive: {member}")
             z.extractall(dest)  # noqa: S202 - every member was checked above
             for info in z.infolist():  # zip keeps Unix modes in the high bits
+                path = dest / info.filename
                 if mode := info.external_attr >> 16:
-                    (dest / info.filename).chmod(mode & 0o755 | 0o600)
+                    path.chmod(mode & 0o755 | 0o600)
+                elif not info.is_dir() and _runnable(path):  # zipped on Windows: no modes
+                    path.chmod(0o755)
     else:
         with tarfile.open(archive) as t:
             t.extractall(dest, filter="data")  # noqa: S202 - the data filter rejects unsafe members

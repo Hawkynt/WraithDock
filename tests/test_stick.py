@@ -445,6 +445,21 @@ def test_unpack_rejects_traversal_and_finds_entry(tmp_path: Path) -> None:
     assert assets.entry_point(tmp_path / "opt", "pbc") == tmp_path / "opt/pbc/pbc"
 
 
+def test_a_zip_made_on_windows_still_yields_an_executable_entry(tmp_path: Path) -> None:
+    """CompressionWorkbench's Linux zip carries no Unix modes: `cwb` would land unexecutable
+    (PROF-26)."""
+    archive = tmp_path / "cwb.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        for name, data in (("cwb", b"\x7fELF..."), ("run.sh", b"#!/bin/sh\n"), ("a.dll", b"MZ")):
+            info = zipfile.ZipInfo(name)
+            info.create_system, info.external_attr = 0, 0x20  # MS-DOS "archive", no Unix mode
+            z.writestr(info, data)
+    assets.unpack(archive, tmp_path / "opt")
+    assert os.access(tmp_path / "opt/cwb", os.X_OK) and os.access(tmp_path / "opt/run.sh", os.X_OK)
+    assert not os.access(tmp_path / "opt/a.dll", os.X_OK)  # data stays data
+    assert assets.entry_point(tmp_path / "opt", "cwb") == tmp_path / "opt/cwb"
+
+
 def test_wizard_demo_host_offers_only_the_removable_drives() -> None:
     found = wizard.DemoHost().devices()
     usable = [d.path for d in found if not d.refusals]
