@@ -34,11 +34,12 @@ LANGUAGES = (
     "containers",
 )
 AGENTS = "ai-agents"  # probed by tests/workloads/agents; its terms are accepted here (PROF-21)
+VSCODE = "visual-studio-code-bin"  # Microsoft's build in "editors", accepted the same way
 CONFIG = model.StickConfig(
     hostname="wd-workloads",
     users=(model.User("dev"),),
     workloads=("core", *LANGUAGES, AGENTS),
-    accepted_licences=(AGENTS,),
+    accepted_licences=(AGENTS, VSCODE),
 )
 PROJECTS = Path(__file__).parent / "workloads"
 IGNORED = {"build", "out", "obj", "bin", "target", ".venv"}
