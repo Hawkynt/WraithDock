@@ -37,6 +37,7 @@ Each stick carries exactly the tools its role needs. The `wraithdock-stick` wiza
 | Office / VBA | LibreOffice (with VBA compatibility limits documented) | — |
 | AI agents | — (each agent chosen individually) | Codex, Claude Code, Antigravity CLI |
 | Editors | — | VS Code (code-oss), JetBrains Toolbox (first-boot download) |
+| Browsers | Firefox, Chromium, Google Chrome (AUR, Google's terms accepted by the user in the wizard) | Firefox Developer Edition, Tor Browser |
 
 ## Requirements — workloads
 

@@ -228,6 +228,7 @@ Workloads are package manifests in the repository, chosen in the wizard like Vis
 | Core | Arch, firmware, network, SSH, Avahi, tmux, basic tools, WraithDock node (always) |
 | Repositories | Git, Git LFS, Mercurial, Subversion, CVS; optional tig, git-filter-repo (selected by default) |
 | Editors | Neovim, Vim, NotepadNext, Visual Studio Code; optional Emacs, Helix |
+| Browsers | Firefox, Chromium, Google Chrome (Google's terms accepted in the wizard); optional Firefox Developer Edition, Tor Browser |
 | Remote GUI apps | Xpra, virtual display, xterm, DBus, fonts, GTK/Qt runtime, Mesa, optional GPU tooling; file managers such as failBrauwser, Thunar, Dolphin, Nautilus |
 | Desktop session | Optional local session for PCs with a screen: tileWin, KDE Plasma, GNOME or Xfce |
 | Languages | Python, Node/TypeScript, Rust, C/C++, .NET (side-by-side SDKs), Java/Kotlin, Perl, Go, embedded cross toolchains — each its own workload |
