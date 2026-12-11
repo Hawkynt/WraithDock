@@ -1,0 +1,35 @@
+# Upstream's own build of the ILSpy command line, its NuGet .NET tool package (PRD-08 PROF-16):
+# ilspycmd-git builds ILSpy master, which asks for a newer .NET SDK than Arch ships. This release
+# targets net10.0 and runs on Arch's dotnet-runtime.
+pkgname=ilspycmd
+pkgver=10.1.1.8388
+pkgrel=1
+pkgdesc='Command line .NET decompiler from ILSpy'
+arch=('any')
+url='https://github.com/icsharpcode/ILSpy'
+license=('MIT')
+depends=('dotnet-runtime>=10')
+makedepends=('libarchive')
+options=('!strip' '!debug')
+_tag=v10.1.1
+source=("$pkgname-$pkgver.zip::https://api.nuget.org/v3-flatcontainer/$pkgname/$pkgver/$pkgname.$pkgver.nupkg"
+        "LICENSE-$_tag::https://raw.githubusercontent.com/icsharpcode/ILSpy/$_tag/LICENSE")
+noextract=("$pkgname-$pkgver.zip")
+sha256sums=('17a8baf571c889516bf8c268e3089156ba4cdfc2192a814206a3233581c9ae77'
+            '5527fe802347740da8ec2b510cffa4d22939c7f0773ae342a85a2e2b64e4a34b')
+
+prepare() {
+	mkdir -p nupkg
+	bsdtar -xf "$pkgname-$pkgver.zip" -C nupkg
+}
+
+package() {
+	install -d "$pkgdir/usr/lib/$pkgname"
+	cp -r nupkg/tools/net10.0/any/. "$pkgdir/usr/lib/$pkgname/"
+	rm -f "$pkgdir/usr/lib/$pkgname/DotnetToolSettings.xml"
+	install -Dm755 /dev/stdin "$pkgdir/usr/bin/$pkgname" <<'SH'
+#!/bin/sh
+exec /usr/bin/dotnet /usr/lib/ilspycmd/ilspycmd.dll "$@"
+SH
+	install -Dm644 "LICENSE-$_tag" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

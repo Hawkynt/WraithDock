@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from wraithdock.stick import assets, build, cli, devices, model, secrets, wizard, workloads
+from wraithdock.stick import assets, build, cli, devices, model, secrets, sources, wizard, workloads
 
 DEV = model.StickConfig(hostname="wd-forge", users=(model.User("dev"),))
 
@@ -144,7 +144,8 @@ def test_version_control_3d_and_reverse_engineering_are_workloads_of_their_own()
     assert "blender" in catalog["3d"].packages
     rev = catalog["reverse-engineering"]
     assert {"ghidra", "jadx", "radare2"} <= set(rev.packages)  # Ghidra brings analyzeHeadless
-    assert "ilspycmd-git" in rev.aur  # .NET
+    assert "wd:ilspycmd" in rev.aur  # .NET: upstream's NuGet release, not ILSpy master
+    assert sources.parse("wd:ilspycmd").kind == "dir"
     assert [a.repo for a in rev.assets] == ["Hawkynt/Polypiler"]
     editors = catalog["editors"]
     assert {"notepadnext", "visual-studio-code-bin"} <= set(editors.aur)
