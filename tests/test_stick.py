@@ -396,6 +396,25 @@ def test_plan_runner_feeds_secrets_and_captures(tmp_path: Path) -> None:
     assert out.read_text() == "pw:LOOP\n"
 
 
+def test_plan_runner_creates_with_the_usual_umask_whatever_its_caller_had(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A caller's umask 077 must not make /etc and /home unreadable to the greeter (IMG-26)."""
+    monkeypatch.setattr(build, "MNT", str(tmp_path))
+    steps = [
+        build.Step("a file", file="etc/new/conf", content="x\n"),
+        build.Step("a dir", ("mkdir", "-p", str(tmp_path / "home"))),
+    ]
+    before = os.umask(0o077)
+    try:
+        build.run(steps, {}, lambda _: None)
+        assert os.umask(0o077) == 0o077  # the caller's own umask is back
+    finally:
+        os.umask(before)
+    assert (tmp_path / "etc/new").stat().st_mode & 0o777 == 0o755
+    assert (tmp_path / "home").stat().st_mode & 0o777 == 0o755
+
+
 def test_plan_runner_shows_step_output_as_it_comes() -> None:
     seen: list[str] = []
     steps = [

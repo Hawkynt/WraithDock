@@ -926,6 +926,19 @@ def describe(steps: list[Step]) -> Iterator[str]:
 def run(
     steps: list[Step], feed: Mapping[str, Callable[[], bytes]], log: Callable[[str], None]
 ) -> None:
+    """Runs the plan under umask 022, whatever the caller's: directories the plan or pacstrap
+    create (/etc, /home, /var/log) must be readable by the greeter and login (IMG-26). Secret
+    files keep the explicit modes their steps set."""
+    caller = os.umask(0o022)
+    try:
+        _run(steps, feed, log)
+    finally:
+        os.umask(caller)
+
+
+def _run(
+    steps: list[Step], feed: Mapping[str, Callable[[], bytes]], log: Callable[[str], None]
+) -> None:
     values: dict[str, str] = {}
     for step in steps:
         log(f"==> {step.what}")
