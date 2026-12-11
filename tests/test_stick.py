@@ -1032,6 +1032,27 @@ def test_the_plan_makes_the_chosen_session_the_default() -> None:
     assert "Session=/usr/share/wayland-sessions/tilewin.desktop" in files["var/lib/sddm/state.conf"]
 
 
+def test_the_user_is_logged_into_the_default_session_by_each_display_manager() -> None:
+    """PROF-17: the disk passphrase already proved who is at the stick."""
+    steps, _ = make_plan(TILE)
+    files = {s.file: s.content for s in steps if s.file}
+    sddm = files["etc/sddm.conf.d/20-wraithdock-autologin.conf"]
+    assert "[Autologin]" in sddm and "User=dev" in sddm and "Session=tilewin.desktop" in sddm
+    steps, _ = make_plan(replace(TILE, desktop_session="gnome", display_manager="gdm"))
+    gdm = {s.file: s.content for s in steps if s.file}["etc/gdm/custom.conf"]
+    assert "AutomaticLoginEnable=True" in gdm and "AutomaticLogin=dev" in gdm
+    steps, _ = make_plan(replace(TILE, display_manager="lightdm"))
+    light = {s.file: s.content for s in steps if s.file}
+    conf = light["etc/lightdm/lightdm.conf.d/20-wraithdock-autologin.conf"]
+    assert "autologin-user=dev" in conf and "autologin-session=tilewin" in conf
+    argvs = [s.argv for s in steps]
+    assert any(a[-3:] == ("groupadd", "-rf", "autologin") for a in argvs)  # its PAM checks it
+    assert any(a[-3:] == ("-a", "dev", "autologin") for a in argvs)
+    steps, _ = make_plan(replace(TILE, autologin=False))
+    assert not any("autologin" in (s.file or "") for s in steps)
+    assert model.loads(model.dumps(replace(TILE, autologin=False))).autologin is False
+
+
 # -- secret scan of release packages and the ESP (IMG-22, REL AC-5) ------------------------------
 
 
