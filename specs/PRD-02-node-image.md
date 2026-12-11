@@ -101,6 +101,7 @@ and says whether a reboot is needed.
 | IMG-40 | **SHOULD** configure the CPU frequency governor (`schedutil` default, `performance`, `powersave`) and the I/O scheduler of the boot stick (`mq-deadline` default for USB, `bfq`, `kyber`, `none`), applied by udev rules and resolved per device at boot. |
 | IMG-41 | **SHOULD** offer the kernel flavour (`linux` default, `linux-lts` for stability, `linux-zen` for desktop latency). The fallback boot entry (IMG-10) always uses the same flavour plus its fallback initramfs. |
 | IMG-42 | **MUST** validate combinations and explain any conflict instead of silently fixing it (e.g. a sched_ext scheduler with a kernel lacking sched_ext; swapfile size larger than the free space estimate; tmpfs `/tmp` with zram off on a small-RAM preset). |
+| IMG-43 | **MUST** give the graphical login and sessions the keyboard of the console keymap: the X11 layout systemd's `kbd-model-map` pairs with it (the table `localectl` converts with) in `/etc/X11/xorg.conf.d/00-keyboard.conf` for Xorg and localed, and as `XKB_DEFAULT_*` in `/etc/environment.d` for wlroots compositors, with US as a second layout switched by Alt+Shift. |
 
 ## Acceptance criteria
 

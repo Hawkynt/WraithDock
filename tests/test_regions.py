@@ -33,6 +33,7 @@ KBD = """\
 sg\t\t\tch\tpc105\t\tde_nodeadkeys\tterminate:ctrl_alt_bksp\t\t\t\tde-CH
 uk\t\t\tgb\tpc105\t\t-\tterminate:ctrl_alt_bksp\t\t\t\ten-GB
 de\t\t\tde\tpc105\t\t-\tterminate:ctrl_alt_bksp\t\t\t\tde-DE,de-AT,de
+de-latin1-nodeadkeys\tde\tpc105\t\tnodeadkeys\tterminate:ctrl_alt_bksp\t\t\t\t-
 us\t\t\tus\tpc105+inet\t-\tterminate:ctrl_alt_bksp\t\t\t\ten-US,en
 fr_CH\t\t\tch\tpc105\t\tfr\tterminate:ctrl_alt_bksp\t\t\t\tfr-CH
 """
@@ -79,6 +80,17 @@ def test_keymaps_fall_back_to_the_country_layout_then_us(host: dict[str, Path]) 
     kbd = host["kbd-model-map"]
     assert regions.keymap("it_CH.UTF-8", kbd) == "sg"  # no it-CH row: the first ch layout
     assert regions.keymap("eo_XX.UTF-8", kbd) == "us"
+
+
+def test_the_console_keymap_gives_the_x11_layout_localectl_would(host: dict[str, Path]) -> None:
+    kbd = host["kbd-model-map"]
+    assert regions.x11_keyboard("de", kbd) == regions.Keyboard(
+        "de", "pc105", "", "terminate:ctrl_alt_bksp"
+    )
+    assert regions.x11_keyboard("de-latin1-nodeadkeys", kbd).variant == "nodeadkeys"
+    assert regions.x11_keyboard("sg", kbd).variant == "de_nodeadkeys"
+    assert regions.x11_keyboard("no-such-map", kbd) == regions.Keyboard("us", "pc105", "", "")
+    assert regions.x11_keyboard("de", host["zone.tab"].parent / "missing").layout == "us"
 
 
 def test_a_click_on_the_map_picks_the_nearest_timezone(host: dict[str, Path]) -> None:
