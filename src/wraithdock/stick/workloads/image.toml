@@ -14,3 +14,5 @@ name = "pngcrushcs"
 repo = "Hawkynt/PNGCrushCS"
 pattern = "*linux-x64*.zip"
 source = "https://github.com/Hawkynt/PNGCrushCS.git"
+project = "Crush.Image/Crush.Image.csproj"  # the CLI; upstream releases Windows builds only
+entry = "crush"

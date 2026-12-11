@@ -72,7 +72,17 @@ def entry_point(root: Path, name: str) -> Path | None:
     return elves[0] if len(elves) == 1 else None
 
 
-def install(repo: str, pattern: str, name: str, root: Path, source: str = "") -> dict[str, str]:
+def publish_argv(checkout: Path, project: str, out: Path) -> list[str]:
+    """`dotnet publish` of `project` inside the checkout, else of the whole repository."""
+    if project and (project.startswith("/") or ".." in Path(project).parts):
+        raise ValueError(f"not a project inside the repository: {project!r}")
+    target = checkout / project if project else checkout
+    return ["dotnet", "publish", str(target), "-c", "Release", "-r", "linux-x64",
+            "--self-contained", "-o", str(out)]  # fmt: skip
+
+
+def install(repo: str, pattern: str, name: str, root: Path, source: str = "", *,
+            project: str = "", entry: str = "") -> dict[str, str]:  # fmt: skip
     opt = root / "opt" / name
     with urllib.request.urlopen(API.format(repo=repo), timeout=30) as response:  # noqa: S310
         releases = json.load(response)
@@ -90,27 +100,13 @@ def install(repo: str, pattern: str, name: str, root: Path, source: str = "") ->
             subprocess.run(["git", "clone", "--depth", "1", source, str(checkout)], check=True)
             git = ["git", "-C", str(checkout), "rev-parse", "HEAD"]
             head = subprocess.run(git, capture_output=True, text=True, check=True).stdout.strip()
-            subprocess.run(
-                [
-                    "dotnet",
-                    "publish",
-                    str(checkout),
-                    "-c",
-                    "Release",
-                    "-r",
-                    "linux-x64",
-                    "--self-contained",
-                    "-o",
-                    str(opt),
-                ],
-                check=True,
-            )
+            subprocess.run(publish_argv(checkout, project, opt), check=True)
             record = {"repo": repo, "source": source, "commit": head, "built": "dotnet publish"}
         else:
             raise LookupError(f"{repo}: no release asset matches {pattern!r} and no source given")
-    exe = entry_point(opt, name)
+    exe = entry_point(opt, entry or name)
     if exe is None:
-        raise LookupError(f"{repo}: no entry point called {name!r} in the installed files")
+        raise LookupError(f"{repo}: no entry point called {entry or name!r} in the installed files")
     link = root / "usr/local/bin" / name
     link.parent.mkdir(parents=True, exist_ok=True)
     link.unlink(missing_ok=True)

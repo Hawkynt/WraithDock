@@ -92,6 +92,8 @@ def parser() -> argparse.ArgumentParser:
     for name in ("repo", "pattern", "name", "root"):
         a.add_argument(name)
     a.add_argument("source", nargs="?", default="")
+    a.add_argument("--project", default="")
+    a.add_argument("--entry", default="")
     bs = sub.add_parser("build-source", help=argparse.SUPPRESS)
     bs.add_argument("spec")
     bs.add_argument("root", type=Path)
@@ -304,7 +306,15 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         print(
             json.dumps(
-                assets.install(args.repo, args.pattern, args.name, Path(args.root), args.source)
+                assets.install(
+                    args.repo,
+                    args.pattern,
+                    args.name,
+                    Path(args.root),
+                    args.source,
+                    project=args.project,
+                    entry=args.entry,
+                )
             )
         )
     elif args.command == "build-source":
