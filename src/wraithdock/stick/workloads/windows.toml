@@ -4,9 +4,9 @@ description = "Wine and Proton (umu) for Windows programs."
 # The open Vulkan drivers, 64- and 32-bit: otherwise pacman picks the first provider of
 # vulkan-driver for umu-launcher, which is NVIDIA's (PROF-20 checks the hardware at boot)
 packages = ["wine", "wine-mono", "wine-gecko", "winetricks", "vulkan-radeon", "vulkan-intel",
-            "lib32-vulkan-radeon", "lib32-vulkan-intel"]
+            "lib32-vulkan-radeon", "lib32-vulkan-intel", "umu-launcher"]
 optional = []
-aur = ["umu-launcher"]
+aur = []
 aur_optional = []
 services = []
 services_disabled = []

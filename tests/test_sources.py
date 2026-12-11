@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -204,3 +206,118 @@ def test_the_chroot_tools_always_see_a_user(
     sources.build(Source("t", "aur", "https://aur.archlinux.org/t.git"), tmp_path / "s",
                   tmp_path / "c", tmp_path / "p.conf", run, user="u")  # fmt: skip
     assert seen == {"mkarchroot": "root", "makechrootpkg": "root"}
+
+
+SRCINFO = """\
+pkgbase = ilspycmd-git
+\tpkgver = 10.0
+\tmakedepends = git
+\tmakedepends = dotnet-sdk>=8
+\tdepends = dotnet-runtime
+\tdepends = powershell
+\tdepends_x86_64 = glibc
+
+pkgname = ilspycmd-git
+"""
+
+
+def test_srcinfo_lists_every_dependency_without_its_version() -> None:
+    assert sources.dependencies(SRCINFO) == [
+        "git",
+        "dotnet-sdk",
+        "dotnet-runtime",
+        "powershell",
+        "glibc",
+    ]
+
+
+class AurRecorder(Recorder):
+    """The repositories have everything but `powershell`; the AUR has it prebuilt."""
+
+    def __call__(
+        self,
+        argv: list[str],
+        env: dict[str, str] | None = None,
+        cwd: Path | None = None,
+        log: Path | None = None,
+    ) -> str:
+        if argv[0] == "git" and "clone" in argv:
+            Path(argv[-1]).mkdir(parents=True)
+            if argv[-1].endswith("ilspycmd-git"):
+                Path(argv[-1], ".SRCINFO").write_text(SRCINFO)
+        if argv[0] == "pacman" and "-Sp" in argv:
+            self.calls.append(argv)
+            if argv[-1] == "powershell":
+                raise subprocess.CalledProcessError(1, argv)
+            return argv[-1] + "\n"
+        if argv[0] == "curl":
+            self.calls.append(argv)
+            url = argv[-1]
+            if "info" in url:
+                found = [{"Name": "powershell-bin", "Provides": ["powershell=7.7.1"]}]
+                return json.dumps({"results": found if "powershell-bin" in url else []})
+            return json.dumps({"results": []})
+        if argv[0] == "makechrootpkg":
+            assert env is not None
+            self.calls.append(argv)
+            name = "powershell-bin" if "powershell-bin" in str(cwd) else "ilspycmd-git"
+            Path(env["PKGDEST"], f"{name}-1-1-x86_64.pkg.tar.zst").write_bytes(name.encode())
+            return ""
+        return super().__call__(argv, env, cwd, log)
+
+
+def test_a_dependency_only_the_aur_has_is_built_first_and_handed_to_the_build(
+    tmp_path: Path,
+) -> None:
+    """ilspycmd-git needs powershell, which no repository carries (PROF-16)."""
+    run = AurRecorder()
+    root = tmp_path / "stick"
+    record = sources.build(
+        sources.parse("ilspycmd-git"), root, tmp_path / "c", tmp_path / "p.conf", run, user="u"
+    )
+    makes = [c for c in run.calls if c[0] == "makechrootpkg"]
+    assert len(makes) == 2  # powershell-bin, then ilspycmd-git
+    staged = root / sources.BUILT / "powershell-bin-1-1-x86_64.pkg.tar.zst"
+    assert makes[1][makes[1].index("-I") + 1] == str(staged)  # installed into the chroot
+    assert staged.exists()  # and onto the stick: it is a runtime dependency
+    assert record["requires"] == ["powershell-bin"]
+    built = json.loads((root / sources.RECORD).read_text())
+    assert set(built) == {"ilspycmd-git", "powershell-bin"}
+
+
+def test_a_dependency_nobody_has_fails_with_its_name(tmp_path: Path) -> None:
+    class Nowhere(AurRecorder):
+        def __call__(
+            self,
+            argv: list[str],
+            env: dict[str, str] | None = None,
+            cwd: Path | None = None,
+            log: Path | None = None,
+        ) -> str:
+            if argv[0] == "curl":
+                return json.dumps({"results": []})
+            return super().__call__(argv, env, cwd, log)
+
+    with pytest.raises(sources.BuildError, match="powershell"):
+        sources.build(
+            sources.parse("ilspycmd-git"),
+            tmp_path / "s",
+            tmp_path / "c",
+            tmp_path / "p.conf",
+            Nowhere(),
+            user="u",
+        )
+
+
+def test_the_aur_provider_prefers_the_prebuilt_package() -> None:
+    def fetch(url: str) -> dict[str, Any]:
+        if "powershell-bin" in url:
+            return {"results": [
+                {"Name": "powershell", "Provides": []},
+                {"Name": "powershell-bin", "Provides": ["powershell=7.7.1"]},
+            ]}  # fmt: skip
+        return {"results": [{"Name": "x-git", "Provides": ["x"], "NumVotes": 3},
+                            {"Name": "x-fork", "Provides": ["x"], "NumVotes": 9}]}  # fmt: skip
+
+    assert sources.aur_provider("powershell", fetch) == "powershell-bin"
+    assert sources.aur_provider("x", fetch) == "x-fork"  # no exact name: the most voted
