@@ -999,6 +999,16 @@ def test_the_default_session_and_display_manager_are_installed_and_enabled() -> 
     assert "gnome" in picked.packages and "gdm" in picked.services and "sddm" not in picked.packages
 
 
+def test_a_session_brings_what_its_own_defaults_open() -> None:
+    """tileWin's config opens xfce4-terminal and `xfce4-terminal -e btop` as the Task Manager."""
+    selection = workloads.resolve(TILE, workloads.catalog())
+    assert {"xfce4-terminal", "btop", "grim", "wl-clipboard"} <= set(selection.packages)
+    plasma = replace(TILE, desktop_session="plasma")
+    assert "konsole" in workloads.resolve(plasma, workloads.catalog()).packages
+    dropped = replace(TILE, remove_packages=("btop",))
+    assert "btop" not in workloads.resolve(dropped, workloads.catalog()).packages
+
+
 def test_no_session_means_no_display_manager() -> None:
     plain = replace(TILE, desktop_session="", display_manager="sddm")
     assert "sddm" not in workloads.resolve(plain, workloads.catalog()).services
