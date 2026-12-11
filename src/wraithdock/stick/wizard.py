@@ -816,6 +816,12 @@ class Wizard:
                 row.pack_start(self.session, False, False, 0)
                 row.pack_start(gtk.Label(label="Display manager"), False, False, 0)
                 row.pack_start(self.greeter, False, False, 0)
+                self.autologin = gtk.CheckButton(
+                    label="Log in automatically (the disk passphrase already asked)",
+                    active=self.config.autologin,
+                )
+                self.autologin.connect("toggled", self.workload_toggled)
+                row.pack_start(self.autologin, False, False, 0)
                 inner.pack_start(row, False, False, 0)
                 self.session_row = row
             if wid == "containers":  # PROF-07
@@ -1007,6 +1013,7 @@ class Wizard:
             if self.picks["desktop"].get_active()
             else "",
             display_manager=self.greeter.get_active_id() or "sddm",
+            autologin=self.autologin.get_active(),
             nightly_updates=self.nightly.get_active(),
             tuning=tuning,
         )
@@ -1217,7 +1224,8 @@ class Wizard:
             f"workloads: {_esc(', '.join(c.workloads))}\n"
             f"packages: {self.package_count(c)}; added: {_esc(', '.join(c.add_packages) or '-')}; "
             f"removed: {_esc(', '.join(c.remove_packages) or '-')}\n"
-            f"desktop session: {_esc(c.desktop_session or '-')} ({_esc(c.display_manager)}); "
+            f"desktop session: {_esc(c.desktop_session or '-')} ({_esc(c.display_manager)}"
+            f"{', automatic login' if c.desktop_session and c.autologin else ''}); "
             f"started at boot: {_esc(', '.join(c.start_services) or '-')}; "
             f"licences accepted: {_esc(', '.join(c.accepted_licences) or '-')}\n"
             f"tuning: {t.preset}, swap {t.swap}, /tmp {t.tmp}, {t.scheduler}, {t.kernel}; "

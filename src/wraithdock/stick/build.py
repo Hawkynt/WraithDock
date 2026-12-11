@@ -1101,4 +1101,36 @@ def default_session(config: StickConfig) -> list[Step]:
                 content=f"[Last]\nSession=/usr/share/{session.file}\nUser={user}\n",
             )
         )
+    if config.autologin:
+        steps += autologin(config.display_manager, user, name)
     return steps
+
+
+def autologin(manager: str, user: str, session: str) -> list[Step]:
+    """Each display manager's own automatic login into the default session (PROF-17). LightDM's
+    PAM file lets only members of the `autologin` group in without a password."""
+    if manager == "gdm":
+        return [
+            Step(
+                f"GDM logs {user} in",
+                file="etc/gdm/custom.conf",
+                content=f"[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin={user}\n",
+            )
+        ]
+    if manager == "lightdm":
+        return [
+            Step("the autologin group", (*CHROOT, "groupadd", "-rf", "autologin")),
+            Step(f"{user} may log in automatically", (*CHROOT, "gpasswd", "-a", user, "autologin")),
+            Step(
+                f"LightDM logs {user} in",
+                file="etc/lightdm/lightdm.conf.d/20-wraithdock-autologin.conf",
+                content=f"[Seat:*]\nautologin-user={user}\nautologin-session={session}\n",
+            ),
+        ]
+    return [
+        Step(
+            f"SDDM logs {user} in",
+            file="etc/sddm.conf.d/20-wraithdock-autologin.conf",
+            content=f"[Autologin]\nUser={user}\nSession={session}.desktop\n",
+        )
+    ]
