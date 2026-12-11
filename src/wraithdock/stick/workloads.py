@@ -45,12 +45,29 @@ class Session:
     name: str
     package: str
     file: str  # under /usr/share
+    companions: tuple[str, ...] = ()  # what its own defaults open, removable like any package
 
 
 TILEWIN = "git+https://github.com/KsmBl/tileWin.git#subdir=packaging/aur"  # panel included
+# tileWin's config opens xfce4-terminal and `xfce4-terminal -e btop` (Task Manager); the rest are
+# the optional dependencies its taskbar flyouts call
+TILEWIN_COMPANIONS = (
+    "xfce4-terminal",
+    "btop",
+    "grim",
+    "slurp",
+    "wl-clipboard",
+    "brightnessctl",
+    "playerctl",
+    "pavucontrol",
+    "libpulse",
+    "pacman-contrib",
+    "xdg-desktop-portal-gtk",
+    "noto-fonts-emoji",
+)
 SESSIONS = {
-    "tilewin": Session("tileWin", TILEWIN, "wayland-sessions/tilewin.desktop"),
-    "plasma": Session("KDE Plasma", "plasma-meta", "wayland-sessions/plasma.desktop"),
+    "tilewin": Session("tileWin", TILEWIN, "wayland-sessions/tilewin.desktop", TILEWIN_COMPANIONS),
+    "plasma": Session("KDE Plasma", "plasma-meta", "wayland-sessions/plasma.desktop", ("konsole",)),
     "gnome": Session("GNOME", "gnome", "wayland-sessions/gnome.desktop"),
     "xfce": Session("Xfce", "xfce4", "xsessions/xfce.desktop"),
 }
@@ -200,7 +217,7 @@ def resolve(config: StickConfig, workloads: Mapping[str, Workload]) -> Selection
         session = SESSIONS[config.desktop_session]
         target = aur if sources.is_source(session.package) else packages
         target.setdefault(session.package, []).append("desktop")
-        for p in GREETERS.get(config.display_manager, ()):
+        for p in (*session.companions, *GREETERS.get(config.display_manager, ())):
             packages.setdefault(p, []).append("desktop")
         services.append(config.display_manager)
     for p in config.remove_packages:
