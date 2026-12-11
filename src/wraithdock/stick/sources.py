@@ -7,8 +7,10 @@ stick tool builds it on the builder with devtools' `makechrootpkg` in a clean ch
 cached per source commit, so the next stick from the same commit skips the build. The packages
 are then copied into the new root for `pacman -U`, and the source URL, commit, package checksums
 and build log are recorded with the creation record. A build that fails or produces nothing fails
-its step, and with it the creation. A DKMS module that did not build for every installed kernel
-does the same (`dkms_failures`).
+its step, and with it the creation. A dependency no repository carries comes from the AUR the
+same way, built first and installed into the build chroot with `makechrootpkg -I`; a prebuilt
+`-bin` provider is taken over a source build, as it builds in seconds instead of hours. A DKMS
+module that did not build for every installed kernel does the same (`dkms_failures`).
 
 Sourcing: rung 0. makechrootpkg, mkarchroot, git and dkms do the work; this module only
 orders them and keeps the record.
@@ -34,6 +36,8 @@ RECORD = "var/lib/wraithdock/built.json"
 LOGS = "var/lib/wraithdock/build-logs"
 NAME = re.compile(r"^[A-Za-z0-9@_+][A-Za-z0-9@._+-]{0,127}$")
 SUBDIR = re.compile(r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$")
+AUR_RPC = "https://aur.archlinux.org/rpc/v5"
+VERSION = re.compile(r"[<>=].*$")
 HTTPS = re.compile(r"^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~%/+-]+$")
 
 Run = Callable[..., str]
@@ -140,6 +144,46 @@ def run(argv: list[str], env: dict[str, str] | None = None, cwd: Path | None = N
     return ""
 
 
+def dependencies(srcinfo: str) -> list[str]:
+    """Every depends, makedepends and checkdepends of a `.SRCINFO`, any architecture, versions
+    dropped, in order of appearance."""
+    found: list[str] = []
+    for line in srcinfo.splitlines():
+        key, _, value = line.strip().partition(" = ")
+        if key.split("_")[0] in ("depends", "makedepends", "checkdepends") and value:
+            name = VERSION.sub("", value.strip())
+            if name not in found:
+                found.append(name)
+    return found
+
+
+def aur_provider(dep: str, fetch: Callable[[str], dict[str, Any]]) -> str | None:
+    """The AUR package that satisfies `dep`: its prebuilt `-bin` variant, the package of that
+    name, else the most voted package that provides it."""
+
+    def provides(entry: dict[str, Any]) -> bool:
+        return dep in {VERSION.sub("", p) for p in entry.get("Provides") or ()}
+
+    named = {r["Name"]: r for r in fetch(f"{AUR_RPC}/info?arg[]={dep}&arg[]={dep}-bin")["results"]}
+    if f"{dep}-bin" in named and provides(named[f"{dep}-bin"]):
+        return f"{dep}-bin"
+    if dep in named:
+        return dep
+    found = [r for r in fetch(f"{AUR_RPC}/search/{dep}?by=provides")["results"] if provides(r)]
+    return max(found, key=lambda r: r.get("NumVotes", 0))["Name"] if found else None
+
+
+def _in_repositories(dep: str, chroot: Path, pacman_conf: Path, run: Run) -> bool:
+    db = chroot / "root/var/lib/pacman"
+    argv = ["pacman", "--config", str(pacman_conf), "--dbpath", str(db), "-Sp", "--print-format",
+            "%n", dep]  # fmt: skip
+    try:
+        run(argv)
+    except (subprocess.CalledProcessError, BuildError):
+        return False
+    return True
+
+
 def _checkout(source: Source, src: Path, run: Run) -> str:
     """The sources in `src`; returns the commit (Git) or a digest of the directory (PKGBUILD)."""
     if source.kind == "dir":
@@ -157,9 +201,12 @@ def _checkout(source: Source, src: Path, run: Run) -> str:
 
 
 def build(source: Source, root: Path, cache: Path, pacman_conf: Path, run: Run = run,
-          user: str = "") -> dict[str, Any]:  # fmt: skip
-    """Builds (or takes from the cache) one component and stages it in `root`."""
+          user: str = "", _seen: frozenset[str] = frozenset()) -> dict[str, Any]:  # fmt: skip
+    """Builds (or takes from the cache) one component and stages it in `root`, with the AUR
+    components it depends on."""
     user = user or build_user()
+    if source.name in _seen:
+        raise BuildError(f"{source.name}: a dependency cycle through {', '.join(sorted(_seen))}")
     src = cache / "src" / source.name
     commit = _checkout(source, src, run)
     pkgdest = cache / "pkgs" / source.name / commit
@@ -169,28 +216,43 @@ def build(source: Source, root: Path, cache: Path, pacman_conf: Path, run: Run =
     # arch-nspawn names its slice after $SUDO_USER or $USER; with neither set (a root shell
     # from a service or a container) the name is empty and systemd refuses the scope
     tools = {**os.environ, "USER": os.environ.get("USER") or "root"}
+    chroot = cache / "chroot"
+    if (chroot / "root").exists():  # clean and current: the same snapshot as the stick
+        run(["arch-nspawn", "-C", str(pacman_conf), str(chroot / "root"),
+             "pacman", "-Syu", "--noconfirm"], env=tools, log=log)  # fmt: skip
+    else:
+        chroot.mkdir(parents=True, exist_ok=True)
+        run(["mkarchroot", "-C", str(pacman_conf), str(chroot / "root"), "base-devel"],
+            env=tools, log=log)  # fmt: skip
+    # needed at run time too, so resolved on a cache hit as well
+    info = src / source.subdir / ".SRCINFO"
+    wanted = dependencies(info.read_text()) if info.is_file() else []
+    requires, extra = [], []
+    for dep in wanted:
+        if _in_repositories(dep, chroot, pacman_conf, run):
+            continue
+        name = aur_provider(dep, lambda url: json.loads(run(["curl", "-fsSL", "--", url])))
+        if name is None:
+            raise BuildError(f"{source.name}: needs {dep}, which neither the repositories "
+                             "nor the AUR have")  # fmt: skip
+        built = build(parse(name), root, cache, pacman_conf, run, user, _seen | {source.name})
+        requires.append(name)
+        extra += [str(root / BUILT / p) for p in built["packages"]]
     if not list(pkgdest.glob("*.pkg.tar.*")):
-        chroot = cache / "chroot"
-        if (chroot / "root").exists():  # clean and current: the same snapshot as the stick
-            run(["arch-nspawn", "-C", str(pacman_conf), str(chroot / "root"),
-                 "pacman", "-Syu", "--noconfirm"], env=tools, log=log)  # fmt: skip
-        else:
-            chroot.mkdir(parents=True, exist_ok=True)
-            run(["mkarchroot", "-C", str(pacman_conf), str(chroot / "root"), "base-devel"],
-                env=tools, log=log)  # fmt: skip
         pkgdest.mkdir(parents=True, exist_ok=True)
         ensure_account(user, run)
         run(["chown", "-R", f"{user}:", str(src), str(pkgdest)])
         env = {**tools, "PKGDEST": str(pkgdest), "LOGDEST": str(pkgdest)}
-        run(["makechrootpkg", "-c", "-r", str(chroot), "-U", user, "--", "--noconfirm"],
-            env=env, cwd=src / source.subdir, log=log)  # fmt: skip
+        installs = [arg for package in extra for arg in ("-I", package)]
+        run(["makechrootpkg", "-c", "-r", str(chroot), "-U", user, *installs, "--",
+             "--noconfirm"], env=env, cwd=src / source.subdir, log=log)  # fmt: skip
     packages = sorted(p for p in pkgdest.glob("*.pkg.tar.*") if not p.name.endswith(".sig"))
     if not packages:
         raise BuildError(f"{source.name}: the build produced no package; log: {log}")
     staged = root / BUILT
     staged.mkdir(parents=True, exist_ok=True)
     record: dict[str, Any] = {"kind": source.kind, "source": source.location, "commit": commit,
-                              "packages": {}}  # fmt: skip
+                              "packages": {}, "requires": requires}  # fmt: skip
     for package in packages:
         shutil.copy2(package, staged / package.name)
         record["packages"][package.name] = digest(package.read_bytes())
