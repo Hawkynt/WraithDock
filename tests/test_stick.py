@@ -1101,6 +1101,31 @@ def test_the_package_check_can_ask_the_sticks_own_repositories(tmp_path: Path) -
     assert calls[0] == [*view, "-Sy"] and calls[1][:5] == view
 
 
+def test_graphical_logins_get_the_console_keymaps_layout_and_us(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """IMG-43: Xorg, localed and wlroots never read vconsole.conf."""
+    from wraithdock.stick import build, regions
+
+    kbd = tmp_path / "kbd-model-map"
+    kbd.write_text(
+        "de-latin1-nodeadkeys\tde\tpc105\tnodeadkeys\tterminate:ctrl_alt_bksp\t-\n"
+        "us\tus\tpc105+inet\t-\tterminate:ctrl_alt_bksp\ten-US,en\n"
+    )
+    monkeypatch.setattr(regions, "KBD_MODEL_MAP", kbd)
+    target = build.Target("/dev/null", 2**34, image=True)
+    files = build.system_files(replace(DEV, keymap="de-latin1-nodeadkeys"), build.Ids(), target)
+    x11 = files["etc/X11/xorg.conf.d/00-keyboard.conf"]
+    assert 'Option "XkbLayout" "de,us"' in x11 and 'Option "XkbVariant" "nodeadkeys,"' in x11
+    assert 'Option "XkbOptions" "terminate:ctrl_alt_bksp,grp:alt_shift_toggle"' in x11
+    env = files["etc/environment.d/20-wraithdock-keyboard.conf"].splitlines()
+    assert "XKB_DEFAULT_LAYOUT=de,us" in env and "XKB_DEFAULT_VARIANT=nodeadkeys," in env
+    us = build.system_files(DEV, build.Ids(), target)
+    assert 'Option "XkbLayout" "us"' in us["etc/X11/xorg.conf.d/00-keyboard.conf"]
+    assert "XkbVariant" not in us["etc/X11/xorg.conf.d/00-keyboard.conf"]
+    assert "grp:" not in us["etc/X11/xorg.conf.d/00-keyboard.conf"]  # one layout, no switching
+
+
 def test_the_previous_kernel_hook_runs_before_mkinitcpio_removes_the_image() -> None:
     """IMG-04: pacman runs hooks of one phase in file-name order, and mkinitcpio's
     60-mkinitcpio-remove deletes /boot/vmlinuz-linux before the upgrade."""

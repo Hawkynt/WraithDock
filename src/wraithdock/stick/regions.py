@@ -37,6 +37,16 @@ class Region:
     timezone: str
 
 
+@dataclass(frozen=True)
+class Keyboard:
+    """An X11 keyboard (XKB rule names): what Xorg, localed and wlroots read (IMG-43)."""
+
+    layout: str
+    model: str
+    variant: str
+    options: str
+
+
 def _lines(path: Path) -> list[str]:
     """The file's data lines; none when the host lacks it (the page then offers less)."""
     try:
@@ -110,6 +120,16 @@ def keymap(locale: str, path: Path = KBD_MODEL_MAP) -> str:
         if row[1] == layout:
             return row[0]
     return "us"
+
+
+def x11_keyboard(console: str, path: Path | None = None) -> Keyboard:
+    """The X11 layout systemd pairs with the console keymap: the row `localectl` converts with.
+    A keymap the table lacks gives plain US."""
+    for row in _kbd_rows(path or KBD_MODEL_MAP):
+        if len(row) >= 5 and row[0] == console:
+            variant, options = ("" if v == "-" else v for v in row[3:5])
+            return Keyboard(row[1], row[2], variant, options)
+    return Keyboard("us", "pc105", "", "")
 
 
 def _main_languages(country: str, path: Path) -> list[str]:

@@ -256,6 +256,38 @@ def tuning_files(config: StickConfig) -> dict[str, str]:
     return out
 
 
+def keyboard_files(keymap: str) -> dict[str, str]:
+    """IMG-43: the console keymap's X11 layout for the graphical login and sessions, with US
+    beside it (Alt+Shift switches). Xorg and localed read 00-keyboard.conf (localectl's file);
+    wlroots compositors take XKB_DEFAULT_* from environment.d."""
+    from wraithdock.stick import regions
+
+    kb = regions.x11_keyboard(keymap)
+    layouts, variants, options = [kb.layout], [kb.variant], [o for o in [kb.options] if o]
+    if kb.layout != "us":
+        layouts.append("us")
+        variants.append("")
+        options.append("grp:alt_shift_toggle")
+    xkb = {
+        "Layout": ",".join(layouts),
+        "Model": kb.model,
+        "Variant": ",".join(variants) if any(variants) else "",
+        "Options": ",".join(options),
+    }
+    lines = [f'        Option "Xkb{k}" "{v}"\n' for k, v in xkb.items() if v]
+    return {
+        "etc/X11/xorg.conf.d/00-keyboard.conf": (
+            f"# The layout of the console keymap {keymap}, as localectl would write it.\n"
+            'Section "InputClass"\n'
+            '        Identifier "system-keyboard"\n'
+            '        MatchIsKeyboard "on"\n' + "".join(lines) + "EndSection\n"
+        ),
+        "etc/environment.d/20-wraithdock-keyboard.conf": "".join(
+            f"XKB_DEFAULT_{k.upper()}={v}\n" for k, v in xkb.items() if v
+        ),
+    }
+
+
 def system_files(config: StickConfig, ids: Ids, target: Target) -> dict[str, str]:
     """Identity, flash wear, internal-disk lockout (IMG-08, 09, 18, 21)."""
     stick = f'ENV{{ID_PART_TABLE_UUID}}=="{ids.disk}"'
@@ -266,6 +298,7 @@ def system_files(config: StickConfig, ids: Ids, target: Target) -> dict[str, str
         "etc/locale.gen": f"{config.locale} UTF-8\n",
         "etc/locale.conf": f"LANG={config.locale}\n",
         "etc/vconsole.conf": f"KEYMAP={config.keymap}\n",
+        **keyboard_files(config.keymap),
         "var/lib/wraithdock/node.json": json.dumps(
             {"schema": 1, "id": ids.node, "hostname": config.hostname, "created": created()}
         )
