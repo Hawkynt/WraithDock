@@ -39,6 +39,7 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("discover", help="nodes announcing themselves on the local network")
     a = sub.add_parser("add", help="a node by address (no scanning)")
     a.add_argument("address", help="host[:port]")
+    a.add_argument("--node", help="a known node mDNS does not reach: the address goes first on it")
     b = sub.add_parser("bind", help="pair with a node whose pairing window is open")
     b.add_argument("node", nargs="?", help="discovered name, address, or wraithdock:// link")
     b.add_argument("--qr-image", type=Path)
@@ -396,6 +397,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 or "no nodes seen",
             )
+        elif cmd == "add" and args.node:
+            host, _, port = args.address.partition(":")
+            known = reg.get(args.node)
+            known.addresses = [host, *(a for a in known.addresses if a != host)]
+            known.port = int(port or known.port)
+            reg.save(known)
+            emit(args, asdict(known), f"{known.alias} is reached at {args.address} first")
         elif cmd == "add":
             host, _, port = args.address.partition(":")
             node = registry.Node(
