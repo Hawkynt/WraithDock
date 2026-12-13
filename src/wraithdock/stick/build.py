@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from wraithdock.stick import bootart, sources
-from wraithdock.stick.model import StickConfig
+from wraithdock.stick.model import StickConfig, dumps
 from wraithdock.stick.secrets import Secrets
 from wraithdock.stick.workloads import Selection
 
@@ -92,6 +92,8 @@ class Step:
     capture: str = ""  # store stdout under this name (loop devices)
     show: str = ""  # print stdout to the user under this label, once, never to a file
     teardown: bool = False  # also run, best effort, when an earlier step failed
+    running: bool = False  # only on a booted system (a reconfigured node, IMG-46), not a stick
+    outside: bool = False  # on the builder, not in the stick's system (its disk, its ESP)
 
 
 # -- rendered files ------------------------------------------------------------------------------
@@ -738,6 +740,11 @@ def plan(
         Step("initramfs (generic)", (*chroot, "mkinitcpio", "-P")),
         Step("clean the package cache", (*chroot, "pacman", "-Scc", "--noconfirm")),
         Step("manifest", (*SELF, "manifest", MNT, "--workloads", ",".join(config.workloads))),
+        Step(  # IMG-45: the wizard changes the node later from what it was made of
+            "the stick's own profile (no secrets)",
+            file="etc/wraithdock/profile.wdstick.toml",
+            content=dumps(config),
+        ),
         Step(  # pacstrap -K leaves gpg-agent/dirmngr holding the target's keyring open
             "stop the keyring agents",
             ("gpgconf", "--homedir", f"{MNT}/etc/pacman.d/gnupg", "--kill", "all"),
@@ -942,26 +949,33 @@ def describe(steps: list[Step]) -> Iterator[str]:
 
 
 def run(
-    steps: list[Step], feed: Mapping[str, Callable[[], bytes]], log: Callable[[str], None]
+    steps: list[Step],
+    feed: Mapping[str, Callable[[], bytes]],
+    log: Callable[[str], None],
+    root: str | None = None,  # the new stick's mount point unless named
+    values: Mapping[str, str] | None = None,
 ) -> None:
     """Runs the plan under umask 022, whatever the caller's: directories the plan or pacstrap
     create (/etc, /home, /var/log) must be readable by the greeter and login (IMG-26). Secret
     files keep the explicit modes their steps set."""
     caller = os.umask(0o022)
     try:
-        _run(steps, feed, log)
+        _run(steps, feed, log, root or MNT, dict(values or {}))
     finally:
         os.umask(caller)
 
 
 def _run(
-    steps: list[Step], feed: Mapping[str, Callable[[], bytes]], log: Callable[[str], None]
+    steps: list[Step],
+    feed: Mapping[str, Callable[[], bytes]],
+    log: Callable[[str], None],
+    root: str,
+    values: dict[str, str],
 ) -> None:
-    values: dict[str, str] = {}
     for step in steps:
         log(f"==> {step.what}")
         if step.file:
-            path = Path(MNT) / step.file
+            path = Path(root) / step.file
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(step.content, encoding="utf-8")
             path.chmod(step.mode)
@@ -981,7 +995,8 @@ def _run(
         if data:
             data = b"\0" * len(data)
         if done.returncode:
-            if Path(MNT).is_mount():  # say what holds the target, the usual reason to fail late
+            # say what holds the target, the usual reason to fail late
+            if root == MNT and Path(MNT).is_mount():
                 holders = subprocess.run(["fuser", "-vm", MNT], capture_output=True, text=True)
                 log(holders.stderr.strip())
             teardown(steps, values, log)

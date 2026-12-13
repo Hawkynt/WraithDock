@@ -89,6 +89,7 @@ def parser() -> argparse.ArgumentParser:
     what.add_argument("--system", dest="what", action="store_const", const="system")
     what.add_argument("--all", dest="what", action="store_const", const="all")
     u.set_defaults(what="all")
+    node_arg(sub.add_parser("configure", help="change a node with the stick wizard (IMG-45)"))
     w = node_arg(sub.add_parser("workloads", help="list, add or remove a node's workloads"))
     w.add_argument("action", choices=("list", "add", "remove"), nargs="?", default="list")
     w.add_argument("names", nargs="*")
@@ -602,6 +603,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif cmd == "update":
             node = reg.get(args.node)
             return ssh.run_interactive(ssh_argv_tty(node, update_command(args.what), True))
+        elif cmd == "configure":
+            node = reg.get(args.node)
+            if (code := probe(reg, node)) and code != ssh.EXIT_OK:
+                print(f"{node.alias}: {node.state} {node.last_error}", file=sys.stderr)
+                return code
+            return subprocess.call(configure_argv(node.id))
         elif cmd == "workloads":
             node = reg.get(args.node)
             remote = workloads_command(args.action, args.names)
@@ -700,6 +707,13 @@ def workloads_command(action: str, names: list[str]) -> list[str]:
     if bad := [n for n in names if not WORKLOAD_ID.match(n)]:  # ssh joins argv into a shell line
         raise ValueError(f"not a workload name: {', '.join(map(repr, bad))}")
     return ["sudo", "wraithdock-node", "workloads", action, "--", *names]
+
+
+def configure_argv(node_id: str) -> list[str]:
+    """IMG-45: the stick wizard on a bound node, as this user: its SSH keys are this user's."""
+    exe = shutil.which("wraithdock-stick")
+    head = [exe] if exe else [sys.executable, "-m", "wraithdock.stick.cli"]
+    return [*head, "wizard", "--node", node_id]
 
 
 def ssh_argv_tty(node: registry.Node, remote: list[str], tty: bool) -> list[str]:

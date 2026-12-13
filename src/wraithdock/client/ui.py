@@ -414,6 +414,7 @@ class Manager:
                 ("Terminal", later(self.act, "terminal", "--node-id", nid)),
                 ("Apps", later(self.show, "apps", nid)),
                 ("Sessions", later(self.show, "sessions", nid)),
+                ("Configure…", later(configure_node, nid)),
                 ("Unbind", later(self.confirm_unbind, nid, n["name"])),
             ]
             if n.get("state") == "locked":  # IMG-32: it waits in its initramfs
@@ -748,6 +749,13 @@ WELCOME = (
     "<b>2.</b> Start any PC from the stick and type its passphrase.\n"
     "<b>3.</b> <b>Add node…</b> and type the name or address the node's screen shows."
 )
+
+
+def configure_node(node_id: str) -> None:
+    """The stick wizard on a bound node (IMG-45), as its own window and this user."""
+    from wraithdock.client.cli import configure_argv
+
+    subprocess.Popen(configure_argv(node_id), start_new_session=True)
 
 
 def create_stick() -> None:

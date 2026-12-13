@@ -226,6 +226,10 @@ def parser() -> argparse.ArgumentParser:
     pb.add_argument("--root", type=Path, required=True)
     pb.add_argument("--user", required=True)
     pb.add_argument("--reply", type=Path, required=True)
+    cf = sub.add_parser("config", help="the stick wizard's profile of this node (IMG-45)")
+    cf.add_argument("action", choices=["show", "apply"])
+    dp = sub.add_parser("disk-passphrase", help=argparse.SUPPRESS)  # a change's IMG-46 step
+    dp.add_argument("device")
     us = sub.add_parser("unlock-setup", help=argparse.SUPPRESS)  # the stick build's IMG-32 step
     us.add_argument("--root", type=Path, required=True)
     up = sub.add_parser("update", help="agents, the system, or both (PRD-08)")
@@ -465,6 +469,31 @@ def main(argv: Sequence[str] | None = None) -> int:
             prebind(args.root, args.user, sys.stdin.buffer.read(LIMIT + 1), args.reply)
         case "unlock-setup":
             unlock.setup(args.root)
+            if args.root == Path("/"):  # a running node turning it on: its managers' keys now
+                trust.sync(state.State())
+        case "config":
+            from wraithdock.node import configure
+
+            if args.action == "apply":
+                return configure.main_apply()
+            # as the development user, who may not read node.json: the system names both
+            user, host = pwd.getpwuid(os.getuid()).pw_name, socket.gethostname().split(".")[0]
+            print(configure.show(Path("/"), user, host), end="")
+        case "disk-passphrase":
+            from wraithdock.node import luks
+
+            parts = luks.framed(sys.stdin.buffer.read(4096))
+            if len(parts) != 2:
+                print("expected the current and the new passphrase", file=sys.stderr)
+                return 2
+            try:
+                luks.change(args.device, parts[0], parts[1])
+            except PermissionError as e:
+                print(e, file=sys.stderr)
+                return 1
+            finally:
+                parts = [b"\0" * len(p) for p in parts]
+            print("disk passphrase changed")
         case "rpc":
             body = parse(sys.stdin.buffer.read(LIMIT + 1), LIMIT) if not args.op else {}
             op = args.op or str(body.get("op", ""))

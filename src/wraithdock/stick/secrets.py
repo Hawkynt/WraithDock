@@ -49,9 +49,11 @@ class Secrets:
     passphrase: Secret | None = None
     passwords: dict[str, Secret] = field(default_factory=dict)  # user -> password; "root" too
     wifi: dict[str, Secret] = field(default_factory=dict)  # network name -> key
+    new_passphrase: Secret | None = None  # changing a node's or stick's disk (IMG-46)
 
     def wipe(self) -> None:
-        for s in [self.passphrase, *self.passwords.values(), *self.wifi.values()]:
+        held = [self.passphrase, self.new_passphrase, *self.passwords.values(), *self.wifi.values()]
+        for s in held:
             if s is not None:
                 s.wipe()
 
@@ -117,6 +119,8 @@ def stream(s: Secrets) -> bytes:
     each length-prefixed, so a value may hold any byte. pkexec passes on only descriptors 0-2,
     so the wizard writes this to the root process's stdin."""
     records = [(b"passphrase", b"", s.passphrase)] if s.passphrase is not None else []
+    if s.new_passphrase is not None:
+        records.append((b"new-passphrase", b"", s.new_passphrase))
     records += [(b"password", u.encode(), p) for u, p in s.passwords.items()]
     records += [(b"wifi", n.encode(), k) for n, k in s.wifi.items()]
     return b"".join(_field(k) + _field(n) + _field(v.reveal()) for k, n, v in records)
@@ -128,6 +132,15 @@ def from_stream(fd: int) -> Secrets:
     while chunk := os.read(fd, 4096):
         data += chunk
     os.close(fd)
+    return _parse(data)
+
+
+def from_stream_bytes(raw: bytes) -> Secrets:
+    """What `stream` wrote, already read (the tail of a node's change request, IMG-46)."""
+    return _parse(bytearray(raw))
+
+
+def _parse(data: bytearray) -> Secrets:
     out, at = Secrets(), 0
     try:
         while at < len(data):
@@ -141,6 +154,8 @@ def from_stream(fd: int) -> Secrets:
             kind, name, value = bytes(parts[0]), bytes(parts[1]).decode(), Secret(parts[2])
             if kind == b"passphrase":
                 out.passphrase = value
+            elif kind == b"new-passphrase":
+                out.new_passphrase = value
             elif kind == b"password":
                 out.passwords[name] = value
             elif kind == b"wifi":

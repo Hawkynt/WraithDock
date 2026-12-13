@@ -82,3 +82,29 @@ def kill(device: str, slot: int) -> None:
         ["cryptsetup", "luksKillSlot", "--batch-mode", device, str(slot)],
         capture_output=True, check=True,
     )  # fmt: skip
+
+
+def change(device: str, old: bytes, new: bytes) -> None:
+    """The slot that `old` opens takes `new` instead (IMG-46); both through pipes."""
+    have, wanted = _feed(old, new)
+    try:
+        done = subprocess.run(
+            ["cryptsetup", "luksChangeKey", "--batch-mode", f"--key-file=/dev/fd/{have}",
+             device, f"/dev/fd/{wanted}"],
+            pass_fds=(have, wanted), capture_output=True, text=True, check=False,
+        )  # fmt: skip
+    finally:
+        os.close(have)
+        os.close(wanted)
+    if done.returncode != 0:
+        raise PermissionError("the current disk passphrase was not accepted")
+
+
+def framed(data: bytes) -> list[bytes]:
+    """Length-prefixed values, as `reconfigure.feeds` writes the old and new passphrase."""
+    out, at = [], 0
+    while at + 4 <= len(data):
+        size = int.from_bytes(data[at : at + 4], "big")
+        out.append(data[at + 4 : at + 4 + size])
+        at += 4 + size
+    return out

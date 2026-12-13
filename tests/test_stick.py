@@ -374,6 +374,23 @@ def test_plan_renders_tuning() -> None:
     assert "tmpfs /tmp" not in files["etc/fstab"]
 
 
+def test_the_stick_keeps_its_profile_for_later_changes() -> None:
+    config = model.with_preset(DEV, "build-worker")
+    steps, _ = make_plan(config)
+    kept = next(s for s in steps if s.file == "etc/wraithdock/profile.wdstick.toml")  # IMG-45
+    assert model.loads(kept.content) == config and kept.mode == 0o644
+
+
+def test_plan_runner_writes_under_any_root_with_values_known_up_front(tmp_path: Path) -> None:
+    steps = [
+        build.Step("file", file="etc/x.conf", content="x\n"),
+        build.Step("fill", ("sh", "-c", f"echo {{disk}} > {tmp_path}/disk")),
+    ]
+    build.run(steps, {}, lambda _: None, str(tmp_path), {"disk": "/dev/sda2"})  # IMG-46
+    assert (tmp_path / "etc/x.conf").read_text() == "x\n"
+    assert (tmp_path / "disk").read_text() == "/dev/sda2\n"
+
+
 def test_dry_run_prints_the_plan(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     profile = tmp_path / "p.wdstick.toml"
     model.save(DEV, profile)

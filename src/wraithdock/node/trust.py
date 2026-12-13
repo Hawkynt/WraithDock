@@ -267,6 +267,11 @@ def _sync(state: State) -> None:
         unlock.sync(state.root, [x.login_pubkey for x in current])
 
 
+def sync(state: State) -> None:
+    """The files the bindings imply, rewritten now (remote unlock just turned on, IMG-46)."""
+    _sync(state)
+
+
 def sign(state: State, b: Binding) -> str:
     """TRUST-11: one login certificate for the registered key, by `ssh-keygen -s`."""
     work = state.path("ca", "work")

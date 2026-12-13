@@ -122,8 +122,9 @@ def setup(root: Path, chroot: tuple[str, ...] = ("arch-chroot",)) -> None:
     inside = f"/{BASE}/host_key"
     target = "/etc/dropbear/dropbear_ed25519_host_key"
     (root / target.lstrip("/")).unlink(missing_ok=True)
+    jail = [*chroot, str(root)] if root != Path("/") else []  # a running node converts in place
     subprocess.run(
-        [*chroot, str(root), "dropbearconvert", "openssh", "dropbear", inside, target],
+        [*jail, "dropbearconvert", "openssh", "dropbear", inside, target],
         check=True,
         capture_output=True,
     )
