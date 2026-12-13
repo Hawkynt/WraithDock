@@ -67,6 +67,18 @@ def classify(stderr: str) -> str:
 APPS_LIMIT = 4 * 1024 * 1024  # every app of a full stick with its icon (NODE-10)
 
 
+def _run(argv: list[str], text_in: str | None, timeout: float) -> subprocess.CompletedProcess[str]:
+    """ssh, where running out of time means an unreachable node (a reboot mid-call), never an
+    exception that ends the client service (#199)."""
+    try:
+        return subprocess.run(argv, input=text_in, capture_output=True, text=True,
+                              timeout=timeout, check=False)  # fmt: skip
+    except subprocess.TimeoutExpired:
+        raise ConnectionError(
+            "unreachable", f"no answer: timed out after {timeout:.0f} s"
+        ) from None
+
+
 def rpc(
     node: registry.Node,
     op: str,
@@ -77,14 +89,7 @@ def rpc(
     """One request to the node's RPC; replies past `limit` bytes are refused, control replies
     are small, the app list (`APPS_LIMIT`) is not."""
     request = json.dumps({"op": op} | (body or {}))
-    done = subprocess.run(
-        ssh_argv(node, "wraithdock-node", "rpc"),
-        input=request,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
+    done = _run(ssh_argv(node, "wraithdock-node", "rpc"), request, timeout)
     if done.returncode == 255:
         raise ConnectionError(classify(done.stderr), done.stderr.strip())
     reply = parse(done.stdout, limit)
@@ -261,7 +266,7 @@ def renew(reg: registry.Registry, node: registry.Node) -> None:
         "BatchMode=yes",
         f"wd-renew@{node.addresses[0]}",
     ]
-    done = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False)
+    done = _run(argv, None, 30)
     if done.returncode != 0:
         raise ConnectionError(classify(done.stderr), done.stderr.strip())
     store_cert(reg, node, parse(done.stdout))
