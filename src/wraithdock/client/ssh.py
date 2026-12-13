@@ -25,7 +25,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from wraithdock.client import registry
-from wraithdock.common.records import parse
+from wraithdock.common.records import LIMIT, parse
 
 EXIT_OK, EXIT_USAGE, EXIT_OFFLINE, EXIT_AUTH, EXIT_HOSTKEY, EXIT_REMOTE = 0, 2, 3, 4, 5, 6
 
@@ -63,9 +63,18 @@ def classify(stderr: str) -> str:
     return "unreachable"
 
 
+APPS_LIMIT = 4 * 1024 * 1024  # every app of a full stick with its icon (NODE-10)
+
+
 def rpc(
-    node: registry.Node, op: str, body: dict[str, object] | None = None, timeout: float = 20
+    node: registry.Node,
+    op: str,
+    body: dict[str, object] | None = None,
+    timeout: float = 20,
+    limit: int = LIMIT,
 ) -> dict[str, object]:
+    """One request to the node's RPC; replies past `limit` bytes are refused, control replies
+    are small, the app list (`APPS_LIMIT`) is not."""
     request = json.dumps({"op": op} | (body or {}))
     done = subprocess.run(
         ssh_argv(node, "wraithdock-node", "rpc"),
@@ -77,7 +86,7 @@ def rpc(
     )
     if done.returncode == 255:
         raise ConnectionError(classify(done.stderr), done.stderr.strip())
-    reply = parse(done.stdout)
+    reply = parse(done.stdout, limit)
     if "error" in reply:
         raise RuntimeError(str(reply["error"]))
     return reply
