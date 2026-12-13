@@ -16,7 +16,18 @@ from pathlib import Path
 
 import pytest
 
-from wraithdock.stick import assets, build, cli, devices, model, secrets, sources, wizard, workloads
+from wraithdock.stick import (
+    assets,
+    build,
+    cli,
+    devices,
+    model,
+    reconfigure,
+    secrets,
+    sources,
+    wizard,
+    workloads,
+)
 
 DEV = model.StickConfig(hostname="wd-forge", users=(model.User("dev"),))
 
@@ -563,6 +574,12 @@ def test_the_identity_page_accepts_the_suggested_hostname_and_explains_refusals(
     assert not ok and "lowercase" in why
     ok, why = wizard.identity(replace(DEV, hostname="forge"), {"forge"})
     assert ok and "already called forge" in why  # a warning, not a refusal (IMG-28)
+
+
+def test_a_node_s_hostname_stays_and_the_identity_page_says_why() -> None:
+    """IMG-46: greyed out on a node or an existing stick, with the reason under it."""
+    ok, why = wizard.identity(replace(DEV, hostname="forge"), {"forge"}, fixed=True)
+    assert ok and why == reconfigure.FIXED["hostname"]
 
 
 def test_the_hostname_field_takes_only_what_a_hostname_may_hold() -> None:
