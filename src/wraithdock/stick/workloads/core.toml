@@ -1,8 +1,8 @@
 schema = 1
 name = "Core"
 description = "Always installed: base system, networking, OpenSSH, Avahi, tmux and the node service (Git is in Repositories)."
-packages = ["base", "linux-firmware", "intel-ucode", "amd-ucode", "btrfs-progs", "dosfstools", "cryptsetup", "sudo", "networkmanager", "iwd", "openssh", "avahi", "nss-mdns", "tmux", "fish", "fastfetch", "zram-generator", "scx-scheds", "python", "qrencode", "iproute2", "inetutils", "man-db", "less"]
-optional = ["neovim", "htop", "btop"]
+packages = ["base", "linux-firmware", "intel-ucode", "amd-ucode", "btrfs-progs", "dosfstools", "cryptsetup", "sudo", "networkmanager", "iwd", "openssh", "avahi", "nss-mdns", "tmux", "fish", "fastfetch", "htop", "zram-generator", "scx-scheds", "python", "qrencode", "iproute2", "inetutils", "man-db", "less"]
+optional = ["neovim", "btop"]
 aur = []
 aur_optional = []
 services = ["sshd", "NetworkManager", "avahi-daemon", "systemd-timesyncd"]
