@@ -277,20 +277,38 @@ def relay_argv(node: registry.Node, ssh_config: Path) -> tuple[list[str], dict[s
     return argv, env
 
 
+def _started(pid: int) -> int | None:
+    """When the process began, in clock ticks since boot (proc(5), stat field 22): with the pid,
+    one process for good, however it retitles itself."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return None
+    fields = stat[stat.rindex(")") + 2 :].split()  # the name in parentheses may hold spaces
+    return int(fields[19])
+
+
 def record_pid(node_id: str, pid: int) -> None:
     file = pidfile(node_id)
     file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     partial = file.with_name(file.name + ".partial")
-    partial.write_text(f"{pid}\n")
+    partial.write_text(f"{pid} {_started(pid) or 0}\n")
     partial.replace(file)
 
 
 def running(node_id: str) -> int | None:
-    """The pid of this node's relay, if the pidfile names a live relay process."""
+    """The pid of this node's relay, if the pidfile names it and it still runs. Xpra retitles
+    its process (`xpra attach …`), so the start time recorded with the pid identifies it, not
+    the command line (#205); a file of an older client, pid alone, is judged by the latter."""
     try:
-        pid = int(pidfile(node_id).read_text().strip())
-        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
+        pid, *start = (int(x) for x in pidfile(node_id).read_text().split())
     except (OSError, ValueError):
+        return None
+    if start and start[0]:
+        return pid if _started(pid) == start[0] else None
+    try:
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
         return None
     return pid if MODULE.encode() in cmdline else None
 

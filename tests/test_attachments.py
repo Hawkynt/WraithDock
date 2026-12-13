@@ -117,6 +117,23 @@ def test_a_stale_pidfile_is_not_a_running_relay(tmp_path: Path) -> None:
     assert attachments.running("n1") is None
 
 
+def test_a_relay_is_known_by_pid_and_start_time_whatever_its_title(tmp_path: Path) -> None:
+    """Xpra retitles its process (`xpra attach …`): the module name leaves /proc/<pid>/cmdline,
+    and a relay judged by it was started again after every probe, the new one making the node
+    drop the old as "new client" (#205)."""
+    retitled = subprocess.Popen(["sleep", "30"])  # a live process without the module name
+    try:
+        attachments.record_pid("n1", retitled.pid)
+        assert attachments.running("n1") == retitled.pid
+        pid, start = attachments.pidfile("n1").read_text().split()
+        attachments.pidfile("n1").write_text(f"{pid} {int(start) + 1}\n")  # the pid reused
+        assert attachments.running("n1") is None
+    finally:
+        retitled.kill()
+        retitled.wait()
+    assert attachments.running("n1") is None
+
+
 def test_stop_ends_only_that_nodes_relay(tmp_path: Path) -> None:
     """A real process standing in for the relay: its command line carries the module name."""
     script = tmp_path / "wraithdock.relay.xpra_6"
