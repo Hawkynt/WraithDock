@@ -710,3 +710,11 @@ def test_run_attaches_first_and_waits_for_the_window_on_the_node(
     assert order == [
         "display wait=None timeout=20", "attach", "launch wait=60.0 timeout=80.0", "attach"
     ]  # fmt: skip
+
+
+def test_a_refused_command_line_is_an_answer_not_a_dropped_request() -> None:
+    """argparse exits on an unknown option: the service must still reply, with why, or the UI
+    waits for an answer that never comes."""
+    assert service.captured(cli.main, ["--json", "run", "forge", "--no-such-option"])[0] == 2
+    code, _, error = service.captured(cli.main, ["--json", "run", "forge", "--no-such-option"])
+    assert code == 2 and "unrecognized arguments: --no-such-option" in error

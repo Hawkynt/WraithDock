@@ -172,7 +172,10 @@ def captured(fn: Callable[[Any], int], arg: Any) -> tuple[int, str, str]:
     for stream, buffer in zip(streams, buffers, strict=True):
         stream.local.buffer = buffer
     try:
-        code = fn(arg)
+        try:
+            code = fn(arg)
+        except SystemExit as e:  # argparse refusing a command line: an answer, with its why
+            code = e.code if isinstance(e.code, int) else 2
     finally:
         for stream in streams:
             stream.local.buffer = None
