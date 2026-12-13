@@ -46,6 +46,8 @@ def parser() -> argparse.ArgumentParser:
     w = sub.add_parser("wizard", help="the GTK wizard (also what no command opens)")
     w.add_argument("--profile", type=Path)
     w.add_argument("--screenshot-demo", metavar="PAGE:FILE.png")
+    w.add_argument("--node", help="change this bound node instead (IMG-45)")
+    w.add_argument("--stick", help="change the WraithDock stick in this drive instead (IMG-47)")
     sub.add_parser("workloads", help="list the workload catalog")
     d = sub.add_parser("devices", help="list target sticks and why any are refused")
     d.add_argument("--allow-fixed", action="store_true")
@@ -343,6 +345,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         extra = [] if args.command is None else [
             *(["--profile", str(args.profile)] if args.profile else []),
             *(["--screenshot-demo", args.screenshot_demo] if args.screenshot_demo else []),
+            *(["--node", args.node] if args.node else []),
+            *(["--stick", args.stick] if args.stick else []),
         ]  # fmt: skip
         return wizard.main(extra)
     if args.command == "workloads":
