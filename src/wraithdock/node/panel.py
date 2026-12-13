@@ -2,7 +2,9 @@
 
 One glance answers: is the node online, how does a client find it, and what is the machine doing
 now and over the last day. A row per resource (CPU, memory, the system disk, the network, each
-GPU and its video memory) shows the current value and a graph in three time scales side by side,
+GPU and its video memory) shows the current value with what btop would add to it (kernel and
+user time, each core, temperatures and clock; cache, zram and swap; read and write; in and out
+and the link speed) and a graph in three time scales side by side,
 the way history gets less detailed the older it is: the last two minutes second by second, the
 last hour minute by minute, the last day per quarter hour (average, with the peak drawn over it).
 The hour and the day survive a restart of the session (~/.local/state/wraithdock/history.json).
@@ -24,45 +26,62 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-SCHEMA = 1
+SCHEMA = 1  # the saved history
+STATUS = 2  # the status file the widget reads
 TIERS = ((1, 120), (60, 60), (900, 96))  # (seconds per point, points): 2 min, 1 h, 24 h
 PERCENT = "percent"
 RATE = "rate"  # bytes a second, scaled to the largest value in view
+# How a row's second series is drawn: inside the first (kernel time in the CPU's total), on top
+# of it (cache over used memory), or as a line of its own (what is sent next to what arrives).
+SPLIT, STACK, PAIR = "split", "stack", "pair"
 
 
 @dataclass
 class Series:
-    """One resource's history: each tier holds (average, peak) points, newest last."""
+    """One resource's history: each tier holds (average, peak) points, newest last, and the
+    average of a second value taken at the same moments (`second`, in step with the first)."""
 
     tiers: list[deque[tuple[float, float]]] = field(
         default_factory=lambda: [deque(maxlen=n) for _, n in TIERS]
     )
+    second: list[deque[float]] = field(default_factory=lambda: [deque(maxlen=n) for _, n in TIERS])
     _acc: list[list[float]] = field(default_factory=lambda: [[] for _ in TIERS])
 
-    def add(self, value: float) -> None:
-        self._push(0, value, value)
+    def add(self, value: float, second: float = 0.0) -> None:
+        self._push(0, value, value, second)
 
-    def _push(self, tier: int, average: float, peak: float) -> None:
+    def _push(self, tier: int, average: float, peak: float, second: float) -> None:
         self.tiers[tier].append((average, peak))
+        self.second[tier].append(second)
         if tier + 1 == len(TIERS):
             return
         acc = self._acc[tier + 1]
-        acc.extend((average, peak))
-        if len(acc) // 2 == TIERS[tier + 1][0] // TIERS[tier][0]:
-            averages, peaks = acc[0::2], acc[1::2]
+        acc.extend((average, peak, second))
+        if len(acc) // 3 == TIERS[tier + 1][0] // TIERS[tier][0]:
+            averages, peaks, seconds = acc[0::3], acc[1::3], acc[2::3]
             acc.clear()
-            self._push(tier + 1, sum(averages) / len(averages), max(peaks))
+            n = len(averages)
+            self._push(tier + 1, sum(averages) / n, max(peaks), sum(seconds) / n)
 
     @property
     def now(self) -> float:
         return self.tiers[0][-1][0] if self.tiers[0] else 0.0
 
+    @property
+    def now2(self) -> float:
+        return self.second[0][-1] if self.second[0] else 0.0
+
     def dump(self) -> list[list[list[float]]]:
-        return [[list(p) for p in tier] for tier in self.tiers[1:]]
+        return [
+            [[a, p, b] for (a, p), b in zip(tier, second, strict=True)]
+            for tier, second in zip(self.tiers[1:], self.second[1:], strict=True)
+        ]
 
     def load(self, data: Sequence[Sequence[Sequence[float]]]) -> None:
-        for tier, points in zip(self.tiers[1:], data, strict=False):
-            tier.extend((float(a), float(p)) for a, p in points)
+        for tier, second, points in zip(self.tiers[1:], self.second[1:], data, strict=False):
+            for point in points:  # [average, peak] from before the second value, or with it
+                tier.append((float(point[0]), float(point[1])))
+                second.append(float(point[2]) if len(point) > 2 else 0.0)
 
 
 @dataclass
@@ -74,6 +93,9 @@ class Row:
     subtitle: str = ""
     detail: str = ""  # the current value in words, under the big number
     series: Series = field(default_factory=Series)
+    style: str = ""  # how the second series is drawn: SPLIT, STACK, PAIR, or not at all
+    extra: tuple[str, ...] = ()  # up to two more lines under the detail
+    bars: tuple[float, ...] = ()  # one bar each, now: the CPU's cores
 
 
 # Task Manager's colours: CPU blue, memory purple, disk green, network brown, GPU teal.
@@ -90,20 +112,62 @@ COLORS = {
 # -- counters ------------------------------------------------------------------------------------
 
 
-def cpu_times(stat: str) -> tuple[int, int]:
-    """(busy, total) jiffies from /proc/stat's first line; idle and iowait are not busy."""
-    values = [int(v) for v in stat.splitlines()[0].split()[1:9]]
-    return sum(values) - values[3] - values[4], sum(values)
+def cpu_times(stat: str) -> list[tuple[int, int, int]]:
+    """(busy, kernel, total) jiffies from /proc/stat: the whole CPU first, then each core.
+    Idle and iowait are not busy; system, irq and softirq are the kernel's share."""
+    out = []
+    for line in stat.splitlines():
+        if not line.startswith("cpu"):
+            continue
+        v = [int(x) for x in line.split()[1:9]] + [0] * 8
+        user, nice, system, idle, iowait, irq, softirq, steal = v[:8]
+        total = user + nice + system + idle + iowait + irq + softirq + steal
+        out.append((total - idle - iowait, system + irq + softirq, total))
+    return out or [(0, 0, 0)]
 
 
-def memory(meminfo: str) -> tuple[float, float]:
-    """(used, total) bytes: what is not available is used, as Task Manager counts it."""
+def _kb(meminfo: str) -> dict[str, int]:
     kb = {}
     for line in meminfo.splitlines():
         name, _, rest = line.partition(":")
         kb[name] = int(rest.split()[0]) if rest.split() else 0
+    return kb
+
+
+def memory(meminfo: str) -> tuple[float, float]:
+    """(used, total) bytes: what is not available is used, as Task Manager counts it."""
+    kb = _kb(meminfo)
     total = kb.get("MemTotal", 0) * 1024
     return total - kb.get("MemAvailable", 0) * 1024, total
+
+
+def cache(meminfo: str) -> float:
+    """The page cache htop shows (buffers, cached and reclaimable slab, less shared memory)."""
+    kb = _kb(meminfo)
+    parts = ("Buffers", "Cached", "SReclaimable")
+    return max(0, sum(kb.get(k, 0) for k in parts) - kb.get("Shmem", 0)) * 1024.0
+
+
+def swaps(text: str) -> tuple[float, float]:
+    """(zram, other swap) bytes in use, from /proc/swaps."""
+    zram = other = 0.0
+    for line in text.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) >= 4 and parts[3].isdigit():
+            if parts[0].startswith("/dev/zram"):
+                zram += int(parts[3]) * 1024
+            else:
+                other += int(parts[3]) * 1024
+    return zram, other
+
+
+def disk_sectors(diskstats: str, name: str) -> tuple[int, int]:
+    """(read, written) bytes of the device: sectors are 512 bytes in /proc/diskstats."""
+    for line in diskstats.splitlines():
+        parts = line.split()
+        if len(parts) > 9 and parts[2] == name:
+            return int(parts[5]) * 512, int(parts[9]) * 512
+    return 0, 0
 
 
 def disk_ticks(diskstats: str, name: str) -> int:
@@ -116,6 +180,61 @@ def disk_ticks(diskstats: str, name: str) -> int:
 
 
 VIRTUAL = ("lo", "docker", "veth", "br-", "virbr", "tun", "tap")
+
+
+def default_route(route: str) -> str:
+    """The interface of the IPv4 default route, from /proc/net/route."""
+    for line in route.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) > 2 and parts[1] == "00000000":
+            return parts[0]
+    return ""
+
+
+def link_speed(mbits: int) -> str:
+    if mbits <= 0:
+        return ""
+    return f"{mbits / 1000:g} Gbit/s" if mbits >= 1000 else f"{mbits} Mbit/s"
+
+
+def wifi_bitrate(iw_link: str) -> int:
+    """Mbit/s from `iw dev <if> link` ("tx bitrate: 866.7 MBit/s ...")."""
+    for line in iw_link.splitlines():
+        key, _, rest = line.strip().partition(":")
+        if key == "tx bitrate" and rest.split():
+            try:
+                return round(float(rest.split()[0]))
+            except ValueError:
+                return 0
+    return 0
+
+
+def find_temperatures(root: Path) -> dict[str, str]:
+    """The sensor file of the CPU package (coretemp, k10temp, zenpower) and of each AMD card's
+    GPU (amdgpu), relative to the root, keyed cpu and gpu-cardN."""
+    out: dict[str, str] = {}
+    for hwmon in sorted((root / "sys/class/hwmon").glob("hwmon*")):
+        try:
+            name = (hwmon / "name").read_text().strip()
+        except OSError:
+            continue
+        if name not in ("coretemp", "k10temp", "zenpower") or "cpu" in out:
+            continue
+        for label in sorted(hwmon.glob("temp*_label")):
+            text = label.read_text().strip() if label.exists() else ""
+            if text in ("Package id 0", "Tctl", "Tdie"):
+                out["cpu"] = str(label.with_name(label.name.replace("_label", "_input"))
+                                 .relative_to(root))  # fmt: skip
+                break
+        else:
+            first = hwmon / "temp1_input"
+            if first.exists():
+                out["cpu"] = str(first.relative_to(root))
+    for card in sorted((root / "sys/class/drm").glob("card[0-9]*")):
+        for sensor in sorted((card / "device/hwmon").glob("hwmon*/temp1_input")):
+            out[f"gpu-{card.name}"] = str(sensor.relative_to(root))
+            break
+    return out
 
 
 def net_bytes(netdev: str) -> tuple[int, int]:
@@ -170,6 +289,10 @@ def gib(value: float) -> str:
     return f"{value / 2**30:.1f} GiB"
 
 
+def _temp(text: str) -> str:
+    return f"{int(text) / 1000:.0f} °C" if text.strip().lstrip("-").isdigit() else ""
+
+
 class Sampler:
     """Reads every counter once a second and turns the differences into the rows' values."""
 
@@ -180,14 +303,17 @@ class Sampler:
         nvidia: Callable[[], str] | None = None,
         disk: str = "",
         clock: Callable[[], float] = time.monotonic,
+        iw: Callable[[str], str] | None = None,
     ) -> None:
         self.root, self.gpus, self.nvidia, self.clock = root, list(gpus), nvidia, clock
+        self.iw = iw
         self.disk = disk or root_disk(root)
+        self.sensors = find_temperatures(root)
         self.rows = [
-            Row("cpu", "CPU", PERCENT, COLORS["cpu"]),
-            Row("memory", "Memory", PERCENT, COLORS["memory"]),
+            Row("cpu", "CPU", PERCENT, COLORS["cpu"], style=SPLIT),
+            Row("memory", "Memory", PERCENT, COLORS["memory"], style=STACK),
             Row("disk", f"Disk {self.disk}".strip(), PERCENT, COLORS["disk"]),
-            Row("net", "Network", RATE, COLORS["net"]),
+            Row("net", "Network", RATE, COLORS["net"], style=PAIR),
         ]
         for i, gpu in enumerate(self.gpus):
             name = f"GPU {i}" if len(self.gpus) > 1 else "GPU"
@@ -195,6 +321,7 @@ class Sampler:
             if gpu.vram:
                 self.rows.append(Row(f"{gpu.key}-vram", f"{name} memory", PERCENT, COLORS["vram"]))
         self._last: dict[str, Any] = {}
+        self._link: tuple[float, str] = (-1e9, "")  # (when, text): wifi asks `iw`, not each tick
 
     def row(self, key: str) -> Row:
         return next(r for r in self.rows if r.key == key)
@@ -212,25 +339,74 @@ class Sampler:
         if not previous:
             return  # rates need two readings
         seconds = max(now - previous["t"], 1e-3)
-        busy = current["cpu"][0] - previous["cpu"][0]
-        total = current["cpu"][1] - previous["cpu"][1]
-        self.row("cpu").series.add(100 * busy / total if total else 0.0)
+        self._cpu(previous["cpu"], current["cpu"])
         used, size = current["mem"]
         mem = self.row("memory")
-        mem.series.add(100 * used / size if size else 0.0)
+        mem.series.add(100 * used / size if size else 0.0,
+                       100 * current["cache"] / size if size else 0.0)  # fmt: skip
         mem.detail = f"{gib(used)} of {gib(size)}"
+        zram, swap = current["swap"]
+        mem.extra = (f"cache {gib(current['cache'])}",
+                     f"zram {zram / 2**30:.1f} · swap {gib(swap)}")  # fmt: skip
         active = (current["io"] - previous["io"]) / (seconds * 10)
         disk = self.row("disk")
         disk.series.add(min(100.0, max(0.0, active)))
         disk.detail = current["space"]
-        rx = (current["net"][0] - previous["net"][0]) / seconds
-        tx = (current["net"][1] - previous["net"][1]) / seconds
+        read, written = (max(0.0, (c - p) / seconds)
+                         for c, p in zip(current["rw"], previous["rw"], strict=True))  # fmt: skip
+        disk.extra = (f"read {human_rate(read)}", f"write {human_rate(written)}")
+        rx = max(0.0, (current["net"][0] - previous["net"][0]) / seconds)
+        tx = max(0.0, (current["net"][1] - previous["net"][1]) / seconds)
         net = self.row("net")
-        net.series.add(max(0.0, rx + tx))
-        net.detail = f"in {human_rate(max(0.0, rx))} · out {human_rate(max(0.0, tx))}"
+        net.series.add(rx, tx)
+        net.detail = f"in {human_rate(rx)}"
+        net.extra = (f"out {human_rate(tx)}", self._link_text(now))
         smi = self._smi()
         for gpu in self.gpus:
             self._gpu(gpu, previous, current, seconds, smi)
+
+    def _cpu(self, previous: list[tuple[int, ...]], current: list[tuple[int, ...]]) -> None:
+        loads = []
+        for (busy0, kernel0, total0), (busy1, kernel1, total1) in zip(previous, current,
+                                                                       strict=False):  # fmt: skip
+            total = total1 - total0
+            loads.append((100 * (busy1 - busy0) / total if total > 0 else 0.0,
+                          100 * (kernel1 - kernel0) / total if total > 0 else 0.0))  # fmt: skip
+        cpu = self.row("cpu")
+        load, kernel = loads[0] if loads else (0.0, 0.0)
+        cpu.series.add(load, kernel)
+        cpu.detail = f"user {max(0.0, load - kernel):.0f}% · kernel {kernel:.0f}%"
+        cpu.bars = tuple(round(b, 1) for b, _ in loads[1:]) if len(loads) > 2 else ()
+        facts = [_temp(self._read(self.sensors["cpu"]))] if "cpu" in self.sensors else []
+        if freq := self._frequency():
+            facts.append(freq)
+        cpu.extra = (" · ".join(f for f in facts if f),)
+
+    def _frequency(self) -> str:
+        values = []
+        for f in (self.root / "sys/devices/system/cpu").glob("cpu[0-9]*/cpufreq/scaling_cur_freq"):
+            try:
+                values.append(int(f.read_text()))
+            except (OSError, ValueError):
+                continue
+        return f"{sum(values) / len(values) / 1e6:.1f} GHz" if values else ""
+
+    def _link_text(self, now: float) -> str:
+        """The default route's interface and its speed: sysfs for a cable, `iw` for Wi-Fi."""
+        if now - self._link[0] < 10:
+            return self._link[1]
+        name = default_route(self._read("proc/net/route"))
+        text = ""
+        if name:
+            base = f"sys/class/net/{name}"
+            if (self.root / base / "wireless").exists():
+                rate = wifi_bitrate(self.iw(name)) if self.iw else 0
+                text = f"Wi-Fi {link_speed(rate)}".strip()
+            else:
+                speed = self._read(f"{base}/speed").strip()
+                text = f"{link_speed(int(speed)) if speed.isdigit() else ''} {name}".strip()
+        self._link = (now, text)
+        return text
 
     def _gpu(
         self,
@@ -240,40 +416,53 @@ class Sampler:
         seconds: float,
         smi: dict[str, list[float]],
     ) -> None:
-        load, vram = 0.0, None
+        load, vram, temp = 0.0, None, ""
         if gpu.kind == "amd":
             load = float(self._read(f"{gpu.path}/gpu_busy_percent") or 0)
             used = float(self._read(f"{gpu.path}/mem_info_vram_used") or 0)
             size = float(self._read(f"{gpu.path}/mem_info_vram_total") or 0)
             vram = (used, size)
+            temp = _temp(self._read(self.sensors.get(gpu.key, "-")))
         elif gpu.kind == "intel":
             idle = current.get(gpu.key, 0) - previous.get(gpu.key, 0)
             load = 100 - idle / (seconds * 10)
         elif gpu.index in smi:
-            load, used, size = smi[gpu.index]
+            load, used, size, *rest = smi[gpu.index]
             vram = (used * 2**20, size * 2**20)
-        self.row(gpu.key).series.add(min(100.0, max(0.0, load)))
+            temp = f"{rest[0]:.0f} °C" if rest else ""
+        row = self.row(gpu.key)
+        row.series.add(min(100.0, max(0.0, load)))
+        row.extra = (temp,) if temp else ()
         if gpu.vram and vram:
-            row = self.row(f"{gpu.key}-vram")
-            row.series.add(100 * vram[0] / vram[1] if vram[1] else 0.0)
-            row.detail = f"{gib(vram[0])} of {gib(vram[1])}"
+            mem = self.row(f"{gpu.key}-vram")
+            mem.series.add(100 * vram[0] / vram[1] if vram[1] else 0.0)
+            mem.detail = f"{gib(vram[0])} of {gib(vram[1])}"
 
     def _smi(self) -> dict[str, list[float]]:
+        """index, load, memory used and total (MiB), and the temperature when asked for."""
         if not self.nvidia or not any(g.kind == "nvidia" for g in self.gpus):
             return {}
         out = {}
         for line in self.nvidia().splitlines():
             parts = [p.strip() for p in line.split(",")]
-            if len(parts) == 4 and parts[0].isdigit():
-                out[parts[0]] = [float(p) for p in parts[1:]]
+            if len(parts) in (4, 5) and parts[0].isdigit():
+                try:
+                    out[parts[0]] = [float(p) for p in parts[1:]]
+                except ValueError:
+                    continue
         return out
 
     def _counters(self, now: float) -> dict[str, Any]:
+        meminfo = self._read("proc/meminfo")
+        diskstats = self._read("proc/diskstats")
         out: dict[str, Any] = {
             "t": now,
             "cpu": cpu_times(self._read("proc/stat") or "cpu 0 0 0 0 0 0 0 0"),
-            "mem": memory(self._read("proc/meminfo")),
-            "io": disk_ticks(self._read("proc/diskstats"), self.disk),
+            "mem": memory(meminfo),
+            "cache": cache(meminfo),
+            "swap": swaps(self._read("proc/swaps")),
+            "io": disk_ticks(diskstats, self.disk),
+            "rw": disk_sectors(diskstats, self.disk),
             "net": net_bytes(self._read("proc/net/dev")),
             "space": space(self.root),
         }
@@ -331,7 +520,8 @@ def space(root: Path) -> str:
 WIDGET = "wraithdock-status"  # code:wraithdock-status, ~/.config/tileWin/widgets/<WIDGET>.c
 WIDTH = 500  # the widget's own geometry (wraithdock-status.c), for the size of its card
 LINE = 22  # the header's small lines
-ROW = 84
+ROW = 96  # a row: title, the big value and three small lines beside its graph
+BARS = 18  # the strip of per-core bars under the CPU's graph
 MARGIN = 14
 CELL = 100  # a desktop cell, in the widget's pixels at scale 1
 
@@ -343,17 +533,20 @@ class Header:
     lines: tuple[str, ...]  # under the title: what to do or how to find it, what the node is
 
 
-def height(header: Header, rows: int) -> int:
-    return 70 + LINE * len(header.lines) + rows * ROW + MARGIN
+def height(header: Header, rows: int, strips: int = 0) -> int:
+    return 70 + LINE * len(header.lines) + rows * ROW + strips * BARS + MARGIN
 
 
-def cells(rows: int, lines: int = 3) -> tuple[int, int]:
-    """The card's size in desktop cells, columns x rows, for the most lines the head has."""
-    return WIDTH // CELL, -(-height(Header(False, "", ("",) * lines), rows) // CELL)
+def cells(rows: int, lines: int = 3, strips: int = 1) -> tuple[int, int]:
+    """The card's size in desktop cells, columns x rows, for the most lines the head has and
+    the rows with a strip of bars (the CPU's cores)."""
+    return WIDTH // CELL, -(-height(Header(False, "", ("",) * lines), rows, strips) // CELL)
 
 
 def big(row: Row) -> str:
-    return f"{row.series.now:.0f}%" if row.kind == PERCENT else human_rate(row.series.now)
+    if row.kind == PERCENT:
+        return f"{row.series.now:.0f}%"
+    return human_rate(row.series.now + (row.series.now2 if row.style == PAIR else 0.0))
 
 
 def _clean(text: str) -> str:
@@ -361,21 +554,31 @@ def _clean(text: str) -> str:
 
 
 def snapshot(header: Header, rows: Sequence[Row]) -> str:
-    """The status file the widget reads (schema 1, see wraithdock-status.c); the time scales
-    oldest first, as the widget draws them left to right."""
+    """The status file the widget reads (schema 2, see wraithdock-status.c); the time scales
+    oldest first, as the widget draws them left to right, each point with the second series'
+    value when the row has one."""
     out = [
-        f"wraithdock-status {SCHEMA}",
+        f"wraithdock-status {STATUS}",
         f"head {int(header.online)}",
         f"title {_clean(header.title)}",
         *(f"line {_clean(line)}" for line in header.lines),
     ]
     for row in rows:
         color = " ".join(f"{c:.3f}" for c in row.color)
-        fields = (_clean(row.title), row.kind, color, _clean(big(row)),
-                  _clean(row.detail or row.subtitle))  # fmt: skip
+        lines = [row.detail or row.subtitle, *row.extra][:3]
+        lines += [""] * (3 - len(lines))
+        fields = (_clean(row.title), row.kind, color, _clean(big(row)), row.style,
+                  *(_clean(x) for x in lines))  # fmt: skip
         out.append("row " + "\t".join(fields))
-        for tier in reversed(row.series.tiers):
-            out.append(" ".join(["tier", *(f"{a:.2f},{p:.2f}" for a, p in tier)]).rstrip())
+        for tier, second in zip(reversed(row.series.tiers), reversed(row.series.second),
+                                strict=True):  # fmt: skip
+            points = (
+                f"{a:.2f},{p:.2f},{b:.2f}" if row.style else f"{a:.2f},{p:.2f}"
+                for (a, p), b in zip(tier, second, strict=True)
+            )
+            out.append(" ".join(["tier", *points]).rstrip())
+        if row.bars:
+            out.append(" ".join(["bars", *(f"{b:.0f}" for b in row.bars)]))
     return "\n".join(out) + "\n"
 
 
