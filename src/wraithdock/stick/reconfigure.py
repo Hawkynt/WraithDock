@@ -465,6 +465,8 @@ def plan(
             write[f"usr/share/wraithdock/agents/skills/wraithdock-{wid}/SKILL.md"] = text
     gone_skills = [f"/usr/share/wraithdock/agents/skills/wraithdock-{w}" for w in so.skills
                    if w not in sn.skills]  # fmt: skip
+    if sn.remote_args != so.remote_args:  # NODE-11
+        write[build.REMOTE_ARGS] = build.remote_args_json(sn.remote_args)
     apps0 = build.terminal_app_files(so.terminal_apps)  # PROF-30
     apps1 = build.terminal_app_files(sn.terminal_apps)
     write |= {path: entry[1] for path, entry in apps1.items() if apps0.get(path) != entry}
