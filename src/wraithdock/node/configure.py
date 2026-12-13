@@ -96,7 +96,10 @@ def apply(
     run: Callable[..., None] = build.run,
     device: Callable[[], str] | None = None,
     log: Callable[[str], None] = print,
+    shape: Callable[[list[build.Step]], list[build.Step]] = list,
 ) -> int:
+    """`shape` turns the node's plan into what runs: as it is on a node, `for_stick` on a stick
+    at rest (IMG-47)."""
     at = request.find(MARK)
     if at < 0 or b"\n" in request[: max(at - 1, 0)]:
         raise ValueError("not a configuration request")
@@ -111,6 +114,7 @@ def apply(
             return 2
         fstab = (root / "etc/fstab").read_text() if (root / "etc/fstab").exists() else ""
         plan = reconfigure.plan(base, new, given, fstab)
+        plan.steps = shape(plan.steps)
         for name in plan.skipped:
             log(f"skipped: {name}: built from source, which only a new stick does")
         if not plan.steps:

@@ -216,6 +216,12 @@ locale, keymap, time zone, Wi-Fi, tuning, the desktop session and nightly update
 Empty password fields keep what the node has. Changes that need a reboot or a new login are listed
 afterwards. The hostname and the package snapshot belong to the stick itself and stay as they are.
 
+A stick that is not running can be changed the same way. The target page marks a WraithDock stick
+it finds, and **Change this stick instead…** (or `wraithdock-stick wizard --stick /dev/sdX`) opens
+it with its passphrase instead of erasing it. Apply changes its system in a chroot under the
+administrator prompt creation uses. What needs a running system, such as reloading Wi-Fi or
+starting a service now, happens when it next boots.
+
 | Security on a node | Summary on a node |
 | --- | --- |
 | ![The security page on a bound node: the current passphrase, a new one only if it should change, root and remote unlock](docs/screenshots/wizard-node-security.png) | ![The summary on a bound node: each change in the order Apply runs it, and the password sudo asks for on the node](docs/screenshots/wizard-node-summary.png) |

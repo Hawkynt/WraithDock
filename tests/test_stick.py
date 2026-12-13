@@ -215,6 +215,15 @@ def listing(*disks: dict[str, object]) -> str:
     return json.dumps({"blockdevices": list(disks)})
 
 
+def test_a_wraithdock_stick_is_recognised_by_its_luks_partition() -> None:
+    esp = {"name": "sdb1", "type": "part", "fstype": "vfat", "label": "WDESP"}
+    luks = {"name": "sdb2", "type": "part", "fstype": "crypto_LUKS", "label": "wd-forge",
+            "partlabel": "wraithdock"}  # fmt: skip
+    found = devices.parse(listing(disk("sdb", children=[esp, luks]), disk("sdc")))
+    assert [d.stick for d in found] == ["wd-forge", ""]  # IMG-47: offered for a change
+    assert found[0].refusals == ()
+
+
 def test_device_refusals() -> None:
     root = disk(
         "nvme0n1",
@@ -541,7 +550,8 @@ def test_the_entry_point_may_be_named_unlike_the_tool(tmp_path: Path) -> None:
 def test_wizard_demo_host_offers_only_the_removable_drives() -> None:
     found = wizard.DemoHost().devices()
     usable = [d.path for d in found if not d.refusals]
-    assert usable == ["/dev/sda", "/dev/sdb"]  # the NVMe system disk stays refused
+    assert usable == ["/dev/sda", "/dev/sdb", "/dev/sdc"]  # the NVMe system disk stays refused
+    assert [d.stick for d in found if d.stick] == ["wd-anvil"]  # IMG-47: changeable instead
     assert model.validate(wizard.DEMO) == []
     assert cli.parser().parse_args([]).command is None  # no command opens the wizard
 

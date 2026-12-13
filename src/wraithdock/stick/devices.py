@@ -11,7 +11,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any
 
-COLUMNS = "NAME,PATH,SIZE,TYPE,RM,HOTPLUG,TRAN,MODEL,SERIAL,MOUNTPOINTS,FSTYPE"
+COLUMNS = "NAME,PATH,SIZE,TYPE,RM,HOTPLUG,TRAN,MODEL,SERIAL,MOUNTPOINTS,FSTYPE,LABEL,PARTLABEL"
 
 
 @dataclass(frozen=True)
@@ -22,6 +22,7 @@ class Device:
     serial: str
     removable: bool
     refusals: tuple[str, ...]
+    stick: str = ""  # the hostname of the WraithDock stick on it, if it is one (IMG-47)
 
     @property
     def label(self) -> str:
@@ -55,6 +56,11 @@ def parse(lsblk: str, allow_fixed: bool = False) -> list[Device]:
             refusals.append("part of a RAID or LVM set")
         if not removable and not allow_fixed:
             refusals.append("not removable (use --allow-fixed to override)")
+        root = next(
+            (d for d in tree if d.get("partlabel") == "wraithdock"
+             and d.get("fstype") == "crypto_LUKS"),
+            None,
+        )  # fmt: skip
         serial = disk.get("serial") or ""
         if not serial:
             refusals.append("reports no serial number, so a swap cannot be detected")
@@ -66,6 +72,7 @@ def parse(lsblk: str, allow_fixed: bool = False) -> list[Device]:
                 serial,
                 removable,
                 tuple(refusals),
+                (root.get("label") or "?") if root else "",
             )
         )
     return out

@@ -114,10 +114,43 @@ def parser() -> argparse.ArgumentParser:
     bt.add_argument("--hostname", required=True)
     bt.add_argument("--kernel", required=True)
     bt.add_argument("--options", required=True)
+    rp = sub.add_parser("read-profile", help="print an existing stick's profile (IMG-47)")
+    rp.add_argument("--device", required=True)
+    ch = sub.add_parser("change", help="apply the wizard's change to an existing stick (IMG-47)")
+    ch.add_argument("--device", required=True)
     m = sub.add_parser("manifest", help=argparse.SUPPRESS)
     m.add_argument("root", type=Path)
     m.add_argument("--workloads", default="")
     return p
+
+
+def existing(args: argparse.Namespace) -> int:  # pragma: no cover - root and a stick
+    """IMG-47: stdin carries the secrets (read-profile) or the wizard's change request."""
+    from wraithdock.stick import change, devices
+
+    if os.geteuid() != 0:
+        print("an existing stick is opened as root: run it through pkexec or sudo", file=sys.stderr)
+        return 4
+    found = devices.find(args.device)
+    if not found.stick or found.refusals:
+        why = "; ".join(found.refusals) or "no WraithDock stick on it"
+        print(f"refusing {args.device}: {why}", file=sys.stderr)
+        return 2
+    data = sys.stdin.buffer.read()
+    try:
+        if args.command == "change":
+            return change.change(args.device, data, lambda line: print(line, flush=True))
+        held = secrets.from_stream_bytes(data)
+        try:
+            if held.passphrase is None or not change.unlocks(args.device, held.passphrase):
+                print("the passphrase does not open this stick", file=sys.stderr)
+                return 5
+            print(change.show(args.device, held.passphrase, lambda _: None), end="")
+            return 0
+        finally:
+            held.wipe()
+    finally:
+        data = b"\0" * len(data)
 
 
 def gather(
@@ -358,6 +391,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         bootart.install(args.root, args.hostname, entries, args.options)
     elif args.command == "install-self":
         install_self(args.root)
+    elif args.command in ("read-profile", "change"):
+        return existing(args)
     elif args.command == "manifest":
         path = args.root / "var/lib/wraithdock/manifest.json"
         path.parent.mkdir(parents=True, exist_ok=True)
