@@ -1310,3 +1310,20 @@ def test_build_sources_takes_a_stage_the_repositories_and_the_specs() -> None:
     )
     assert args.stage == Path("/x") and args.repositories == "chaotic"
     assert args.specs == ["a", "git+https://h/b.git"]
+
+
+def test_the_wizard_verb_hands_node_and_stick_to_the_wizard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from wraithdock.stick import wizard
+
+    seen: list[list[str]] = []
+
+    def main(argv: list[str]) -> int:
+        seen.append(list(argv))
+        return 0
+
+    monkeypatch.setattr(wizard, "main", main)
+    assert cli.main(["wizard", "--node", "0b6f-node"]) == 0  # IMG-45: Configure… runs this
+    assert cli.main(["wizard", "--stick", "/dev/sdc"]) == 0  # IMG-47
+    assert seen == [["--node", "0b6f-node"], ["--stick", "/dev/sdc"]]
