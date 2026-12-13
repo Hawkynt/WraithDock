@@ -16,7 +16,18 @@ from pathlib import Path
 
 import pytest
 
-from wraithdock.stick import assets, build, cli, devices, model, secrets, sources, wizard, workloads
+from wraithdock.stick import (
+    assets,
+    build,
+    cli,
+    devices,
+    model,
+    reconfigure,
+    secrets,
+    sources,
+    wizard,
+    workloads,
+)
 
 DEV = model.StickConfig(hostname="wd-forge", users=(model.User("dev"),))
 
@@ -563,6 +574,12 @@ def test_the_identity_page_accepts_the_suggested_hostname_and_explains_refusals(
     assert not ok and "lowercase" in why
     ok, why = wizard.identity(replace(DEV, hostname="forge"), {"forge"})
     assert ok and "already called forge" in why  # a warning, not a refusal (IMG-28)
+
+
+def test_a_node_s_hostname_stays_and_the_identity_page_says_why() -> None:
+    """IMG-46: greyed out on a node or an existing stick, with the reason under it."""
+    ok, why = wizard.identity(replace(DEV, hostname="forge"), {"forge"}, fixed=True)
+    assert ok and why == reconfigure.FIXED["hostname"]
 
 
 def test_the_hostname_field_takes_only_what_a_hostname_may_hold() -> None:
@@ -1233,6 +1250,16 @@ def test_graphical_logins_get_the_console_keymaps_layout_and_us(
     assert "grp:" not in us["etc/X11/xorg.conf.d/00-keyboard.conf"]  # one layout, no switching
 
 
+def test_fish_finds_what_the_user_installed_for_themselves() -> None:
+    """IMG-27, PROF-08: the agents' installers and npm's prefix put their programs into
+    ~/.local/bin and tell only bash; the login shell is fish."""
+    from wraithdock.stick import build
+
+    files = build.system_files(DEV, build.Ids(), build.Target("/dev/null", 2**34, image=True))
+    fish = files["etc/fish/conf.d/50-wraithdock-user-path.fish"]
+    assert "fish_add_path --path --move $HOME/.local/bin" in fish
+
+
 def test_the_previous_kernel_hook_runs_before_mkinitcpio_removes_the_image() -> None:
     """IMG-04: pacman runs hooks of one phase in file-name order, and mkinitcpio's
     60-mkinitcpio-remove deletes /boot/vmlinuz-linux before the upgrade."""
@@ -1327,3 +1354,29 @@ def test_the_wizard_verb_hands_node_and_stick_to_the_wizard(
     assert cli.main(["wizard", "--node", "0b6f-node"]) == 0  # IMG-45: Configure… runs this
     assert cli.main(["wizard", "--stick", "/dev/sdc"]) == 0  # IMG-47
     assert seen == [["--node", "0b6f-node"], ["--stick", "/dev/sdc"]]
+
+
+def test_the_agents_appear_in_the_app_list_and_open_in_a_terminal(tmp_path: Path) -> None:
+    """PROF-30: a workload's command-line programs get desktop entries with Terminal=true, so
+    the node's app list (NODE-10) offers them; fish runs them, which finds ~/.local/bin."""
+    from wraithdock.node import sessions
+
+    catalog = workloads.catalog()
+    assert catalog["ai-agents"].terminal_apps["claude"] == "Claude Code"
+    config = replace(DEV, workloads=("core", "ai-agents"))
+    selection = workloads.resolve(config, catalog)
+    assert {"claude", "codex", "copilot", "agy", "opencode"} <= set(selection.terminal_apps)
+    steps = build.plan(config, selection, build.Target("x.img", 2**35, image=True), build.Ids())
+    files = {s.file: s.content for s in steps if s.file}
+    entry = files["usr/share/applications/wraithdock-claude.desktop"]
+    (tmp_path / "wraithdock-claude.desktop").write_text(entry)
+    app = sessions.desktop_entries([tmp_path])["wraithdock-claude.desktop"]
+    assert app["name"] == "Claude Code" and app["terminal"] == "true"
+    assert sessions.exec_argv(app["exec"]) == ["fish", "-c", "claude"]
+
+
+def test_a_terminal_app_must_be_a_plain_command_name() -> None:
+    text = 'schema = 1\nname = "x"\ndescription = "x"\npackages = []\n[terminal_apps]\n'
+    assert workloads.parse("x", text + 'tool = "Tool"\n').terminal_apps == {"tool": "Tool"}
+    with pytest.raises(ValueError, match="terminal_apps"):
+        workloads.parse("x", text + '"rm -rf ~" = "Gone"\n')

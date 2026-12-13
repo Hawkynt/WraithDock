@@ -465,6 +465,10 @@ def plan(
             write[f"usr/share/wraithdock/agents/skills/wraithdock-{wid}/SKILL.md"] = text
     gone_skills = [f"/usr/share/wraithdock/agents/skills/wraithdock-{w}" for w in so.skills
                    if w not in sn.skills]  # fmt: skip
+    apps0 = build.terminal_app_files(so.terminal_apps)  # PROF-30
+    apps1 = build.terminal_app_files(sn.terminal_apps)
+    write |= {path: entry[1] for path, entry in apps1.items() if apps0.get(path) != entry}
+    gone += [path for path in apps0 if path not in apps1]
     if sn.first_boot != so.first_boot:
         write["usr/share/wraithdock/first-boot.json"] = json.dumps(sn.first_boot) + "\n"
         run.append(

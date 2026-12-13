@@ -341,8 +341,11 @@ def hostname_keys(text: str) -> str:
     return "".join(c for c in text.lower() if c in HOSTNAME_KEYS)
 
 
-def identity(config: model.StickConfig, known: set[str]) -> tuple[bool, str]:
-    """Whether the identity page may go on, and what it says about the hostname (IMG-28)."""
+def identity(config: model.StickConfig, known: set[str], fixed: bool = False) -> tuple[bool, str]:
+    """Whether the identity page may go on, and what it says about the hostname (IMG-28); on
+    a node or an existing stick it cannot change, and the page says why (IMG-46)."""
+    if fixed:
+        return True, reconfigure.FIXED["hostname"]
     refused = [p.message for p in model.validate(config) if p.field == "hostname"]
     taken = [f"a known node is already called {config.hostname}"] * (config.hostname in known)
     return not refused, "\n".join(refused + taken)
@@ -1237,7 +1240,7 @@ class Wizard:
             self.device = self.found[row.get_index()] if row else None
             self.a.set_page_complete(self.pages["target"], self.device is not None)
             self.change_stick.set_sensitive(bool(self.device and self.device.stick))
-        named, why = identity(config, self.known_hostnames)
+        named, why = identity(config, self.known_hostnames, fixed=bool(self.base))
         self.problem_identity.set_text(why)
         self.a.set_page_complete(self.pages["identity"], named)
         phrase = secrets.Secret(self.passphrase.get_text())

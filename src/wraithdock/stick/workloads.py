@@ -96,9 +96,12 @@ class Workload:
     repositories: tuple[str, ...] = ()  # extra Arch repositories it needs, e.g. multilib
     mcp: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # server -> argv (PROF-27)
     skill: str = ""  # what an agent should know beyond the package list (PROF-27)
+    # command -> name: in the node's app list, opened in a terminal (PROF-30)
+    terminal_apps: Mapping[str, str] = field(default_factory=dict)
 
 
 REPOSITORIES = ("multilib",)
+COMMAND = re.compile(r"[a-z0-9][a-z0-9._+-]*")  # what a terminal app may run: one plain name
 
 
 def parse(workload_id: str, text: str) -> Workload:
@@ -109,6 +112,9 @@ def parse(workload_id: str, text: str) -> Workload:
     first_boot = {k: tuple(v) for k, v in data.pop("first_boot", {}).items()}
     licences = dict(data.pop("licences", {}))
     mcp = {name: tuple(argv) for name, argv in data.pop("mcp", {}).items()}
+    terminal_apps = {str(c): str(n) for c, n in data.pop("terminal_apps", {}).items()}
+    if odd := [c for c in terminal_apps if not COMMAND.fullmatch(c)]:
+        raise ValueError(f"workload {workload_id}: terminal_apps are command names, not {odd}")
     lists = {k: tuple(v) for k, v in data.items() if isinstance(v, list)}
     if bad := set(lists.get("repositories", ())) - set(REPOSITORIES):
         raise ValueError(f"workload {workload_id}: unknown repositories {sorted(bad)}")
@@ -119,6 +125,7 @@ def parse(workload_id: str, text: str) -> Workload:
         first_boot=first_boot,
         licences=licences,
         mcp=mcp,
+        terminal_apps=terminal_apps,
     )
 
 
@@ -159,6 +166,7 @@ class Selection:
     repositories: tuple[str, ...] = ()
     mcp: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # server -> argv
     skills: Mapping[str, str] = field(default_factory=dict)  # workload -> SKILL.md
+    terminal_apps: Mapping[str, str] = field(default_factory=dict)  # command -> name
 
 
 def skill(
@@ -246,6 +254,7 @@ def resolve(config: StickConfig, workloads: Mapping[str, Workload]) -> Selection
         },
         repositories=tuple(sorted({r for w in chosen for r in w.repositories})),
         mcp={n: argv for w in chosen for n, argv in w.mcp.items()},
+        terminal_apps={c: n for w in chosen for c, n in w.terminal_apps.items()},
         skills={
             w.id: skill(
                 w,

@@ -298,6 +298,25 @@ def keyboard_files(keymap: str) -> dict[str, str]:
     }
 
 
+def terminal_app_files(apps: Mapping[str, str]) -> dict[str, tuple[str, str]]:
+    """PROF-30: a desktop entry per command-line program a workload offers, so the node's app
+    list (NODE-10) shows it and opens it in a terminal. fish runs it: its PATH has ~/.local/bin,
+    where the agents' installers put them, and the entry is valid before they are installed."""
+    return {
+        f"usr/share/applications/wraithdock-{command}.desktop": (
+            name,
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            f"Name={name}\n"
+            f"Exec=fish -c {command}\n"
+            "Terminal=true\n"
+            "Icon=utilities-terminal\n"
+            "Categories=Development;ConsoleOnly;\n",
+        )
+        for command, name in sorted(apps.items())
+    }
+
+
 def system_files(config: StickConfig, ids: Ids, target: Target) -> dict[str, str]:
     """Identity, flash wear, internal-disk lockout (IMG-08, 09, 18, 21)."""
     stick = f'ENV{{ID_PART_TABLE_UUID}}=="{ids.disk}"'
@@ -318,6 +337,11 @@ def system_files(config: StickConfig, ids: Ids, target: Target) -> dict[str, str
         )
         + "\n",
         "etc/systemd/journald.conf.d/50-wraithdock.conf": "[Journal]\nSystemMaxUse=200M\n",
+        "etc/fish/conf.d/50-wraithdock-user-path.fish": (
+            "# What the user installs for themselves: the agents' installers and npm's prefix\n"
+            "# (PROF-08) go to ~/.local/bin and add it for bash only. Missing ones are skipped.\n"
+            "fish_add_path --path --move $HOME/.local/bin $HOME/.local/share/pnpm/bin\n"
+        ),
         "etc/udev/rules.d/60-wraithdock-disks.rules": (
             "# Only the boot stick is used: other disks are never auto-mounted (IMG-09).\n"
             f'SUBSYSTEM=="block", ENV{{DEVTYPE}}=="disk|partition", {stick.replace("==", "!=")}, '
@@ -713,6 +737,10 @@ def plan(
                 mode=0o644,
             )
         )
+    steps += [
+        Step(f"{name} in the app list", file=path, content=text, mode=0o644)
+        for path, (name, text) in terminal_app_files(selection.terminal_apps).items()
+    ]
     for workload_id, text in selection.skills.items():
         steps.append(
             Step(
