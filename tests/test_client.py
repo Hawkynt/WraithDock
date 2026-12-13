@@ -9,6 +9,7 @@ import json
 import random
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -648,3 +649,32 @@ def test_a_change_sends_the_sudo_password_then_the_request_on_stdin(
     assert argv.read_text() == "sudo -k -S --prompt= wraithdock-node config apply"
     monkeypatch.setattr(ssh, "ssh_argv", lambda *_a, **_k: ["sh", "-c", "read p; test $p = ok"])
     assert ssh.may_change(node, b"ok") and not ssh.may_change(node, b"bad")
+
+
+def test_each_request_keeps_its_own_output_while_others_run() -> None:
+    """The service answers requests on threads; a long one (an app start that waits for its
+    window) must not take the output of the status requests running meanwhile."""
+    import threading
+
+    both = threading.Barrier(2)
+
+    def request(tag: str) -> int:
+        print(f"{tag} begins")
+        both.wait(timeout=5)  # the two run at the same time
+        print(f"{tag} ends")
+        print(f"{tag} failed", file=sys.stderr)  # the UI shows why a request failed
+        return 0
+
+    got: dict[str, tuple[int, str, str]] = {}
+    threads = [
+        threading.Thread(target=lambda t=t: got.__setitem__(t, service.captured(request, t)))
+        for t in ("long", "status")
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5)
+    assert got == {
+        "long": (0, "long begins\nlong ends", "long failed"),
+        "status": (0, "status begins\nstatus ends", "status failed"),
+    }
