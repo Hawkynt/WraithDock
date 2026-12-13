@@ -18,6 +18,7 @@ STATES = (
     "auth-failed",
     "host-key-mismatch",
     "clock-skew",
+    "locked",  # waiting in its initramfs for the disk passphrase (IMG-32)
     "disconnected",
 )
 EVENTS = (
@@ -28,6 +29,7 @@ EVENTS = (
     "auth",
     "host-key",
     "skew",
+    "locked",
     "disconnect",
     "reconnect",
     "network",
@@ -39,6 +41,7 @@ _PROBE_RESULTS = {
     "auth": "auth-failed",
     "host-key": "host-key-mismatch",
     "skew": "clock-skew",
+    "locked": "locked",
 }
 
 TABLE: dict[tuple[str, str], str] = {}

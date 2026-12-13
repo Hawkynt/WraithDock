@@ -12,6 +12,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 import stat
 import subprocess
@@ -220,8 +221,17 @@ def askpass_script(tmp: Path) -> Path:
     return script
 
 
+UNLOCK_PIN = "unlock_host_key.pub"
+UNLOCK_KEY = "unlock_key"  # TRUST-23: this computer's own disk key for the node, 0600
+
+
 def store_cert(reg: registry.Registry, node: registry.Node, reply: dict[str, object]) -> None:
     (reg.keys(node.id) / "login-cert.pub").write_text(str(reply["login_cert"]) + "\n")
+    pin = str(reply.get("unlock_host_key", ""))
+    if re.fullmatch(
+        r"ssh-ed25519 [A-Za-z0-9+/]{68}(?:==|=)?", pin
+    ):  # IMG-32, apart from the node's
+        (reg.keys(node.id) / UNLOCK_PIN).write_text(pin + "\n")
     node.cert_expiry = str(reply.get("cert_valid_before", ""))
     node.principal = str(reply.get("principal", node.principal))
     node.user = str(reply.get("user", node.user))
@@ -255,6 +265,46 @@ def renew(reg: registry.Registry, node: registry.Node) -> None:
     if done.returncode != 0:
         raise ConnectionError(classify(done.stderr), done.stderr.strip())
     store_cert(reg, node, parse(done.stdout))
+
+
+def waits_for_unlock(reg: registry.Registry, node: registry.Node) -> bool:
+    """The node's address answers with the pinned initramfs key: it waits for its passphrase.
+    Only the host key is fetched (ssh-keyscan), so no login reaches the password agent."""
+    pin = reg.keys(node.id) / UNLOCK_PIN
+    if not pin.exists() or not node.addresses:
+        return False
+    want = pin.read_text().split()[:2]
+    done = subprocess.run(
+        ["ssh-keyscan", "-T", "5", "-t", "ed25519", "-p", str(node.port), node.addresses[0]],
+        capture_output=True, text=True, timeout=15, check=False,
+    )  # fmt: skip
+    return any(line.split()[1:3] == want for line in done.stdout.splitlines())
+
+
+def remember_unlock(reg: registry.Registry, node: registry.Node, passphrase: bytes) -> None:
+    """TRUST-23: over the renewal account, the passphrase on stdin; the node answers with a disk
+    key of this computer's own, kept like the login key."""
+    keys = reg.keys(node.id)
+    argv = [
+        "ssh", "-T", "-F", "none", "-p", str(node.port), "-i", str(keys / "enrollment"),
+        "-o", "IdentitiesOnly=yes",
+        "-o", f"UserKnownHostsFile={registry.config_home() / 'known_hosts'}",
+        "-o", f"HostKeyAlias={node.id}", "-o", "StrictHostKeyChecking=yes",
+        "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+        f"wd-renew@{node.addresses[0]}", "remember-unlock",
+    ]  # fmt: skip
+    done = subprocess.run(argv, input=passphrase + b"\n", capture_output=True, timeout=60,
+                          check=False)  # fmt: skip
+    if done.returncode != 0:
+        raise ConnectionError(classify(done.stderr.decode(errors="replace")))
+    reply = parse(done.stdout.decode(errors="replace"))
+    if "error" in reply or not str(reply.get("unlock_key", "")):
+        raise PermissionError(str(reply.get("error", "no disk key in the answer")))
+    target = keys / UNLOCK_KEY
+    fd = os.open(target.with_suffix(".tmp"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as out:
+        out.write(str(reply["unlock_key"]))
+    target.with_suffix(".tmp").replace(target)
 
 
 def revoke_self(reg: registry.Registry, node: registry.Node) -> bool:

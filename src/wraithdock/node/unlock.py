@@ -54,6 +54,25 @@ InitrdPath=/var/log/wtmp create=yes
 InitrdPath=/var/log/btmp create=yes
 """
 
+REBUILD = "wraithdock-unlock-keys"
+# A binding added or revoked changes the keys; the initramfs on the ESP must follow (TRUST-21).
+REBUILD_PATH = f"""[Unit]
+Description=WraithDock remote unlock keys changed
+
+[Path]
+PathChanged=/{BASE}/authorized_keys
+
+[Install]
+WantedBy=paths.target
+"""
+REBUILD_SERVICE = """[Unit]
+Description=Rebuild the initramfs with the current remote unlock keys (TRUST-21)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/mkinitcpio -P
+"""
+
 # Upstream's default matches eth* only; the initramfs names interfaces predictably (enp…).
 NETWORK = "[Match]\nType=ether\n\n[Network]\nDHCP=yes\n\n[DHCPv4]\nSendHostname=yes\n"
 
@@ -106,18 +125,32 @@ def setup(root: Path, chroot: tuple[str, ...] = ("arch-chroot",)) -> None:
     network = root / "etc/mkinitcpio-systemd-tool/network/initrd-network.network"
     network.parent.mkdir(parents=True, exist_ok=True)
     network.write_text(NETWORK)
-    unit = root / "etc/systemd/system" / UNIT
-    unit.parent.mkdir(parents=True, exist_ok=True)
-    unit.write_text(SERVICE)
-    subprocess.run(["systemctl", "--root", str(root), "enable", UNIT], check=True)
+    units = root / "etc/systemd/system"
+    units.mkdir(parents=True, exist_ok=True)
+    (units / UNIT).write_text(SERVICE)
+    (units / f"{REBUILD}.path").write_text(REBUILD_PATH)
+    (units / f"{REBUILD}.service").write_text(REBUILD_SERVICE)
+    subprocess.run(
+        ["systemctl", "--root", str(root), "enable", UNIT, f"{REBUILD}.path"], check=True
+    )
 
 
-def authorize(root: Path, login_pubkey: str) -> str:
-    """Adds one client key, forced to the password agent; returns the unlock host key."""
+def sync(root: Path, login_pubkeys: list[str]) -> bool:
+    """The initramfs's authorized keys: every bound manager's login key, forced to the password
+    agent (TRUST-21). Rewritten only on a change, which the path unit turns into a new initramfs."""
     keys = root / BASE / "authorized_keys"
-    line = f"{OPTIONS} {' '.join(login_pubkey.split()[:2])}\n"
-    if line not in keys.read_text():
-        keys.write_text(keys.read_text() + line)
+    text = "".join(f"{OPTIONS} {' '.join(k.split()[:2])}\n" for k in sorted(set(login_pubkeys)))
+    if keys.exists() and keys.read_text() == text:
+        return False
+    tmp = keys.with_suffix(".tmp")
+    tmp.write_text(text)
+    tmp.chmod(0o600)
+    tmp.replace(keys)
+    return True
+
+
+def pin(root: Path) -> str:
+    """The unlock host key the managers pin, apart from the node's own."""
     return " ".join((root / BASE / "host_key.pub").read_text().split()[:2])
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import secrets
+import shutil
 import subprocess
 import time
 from dataclasses import dataclass
@@ -13,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from wraithdock.common import records
-from wraithdock.node import cli, discovery, sessions, state, trust, unlock
+from wraithdock.node import cli, discovery, luks, sessions, state, trust, unlock
 
 
 @pytest.fixture
@@ -562,8 +563,7 @@ def test_workload_changes_are_recorded_in_the_manifest(tmp_path: Path) -> None:
     assert json.loads(path.read_text())["selected_workloads"] == ["core", "python"]
 
 
-def test_remote_unlock_carries_no_node_secret_and_forces_the_agent(node: state.State) -> None:
-    """IMG-32: own host key, hash-free accounts, each key forced to the password agent."""
+def _unlock_root(node: state.State) -> Path:
     root = node.root
     (root / "etc/passwd").write_text(
         "root:x:0:0::/root:/bin/bash\ndev:x:1000:1000::/home/dev:/bin/bash\n"
@@ -572,18 +572,107 @@ def test_remote_unlock_carries_no_node_secret_and_forces_the_agent(node: state.S
     (root / "etc/group").write_text("root:x:0:\ndev:x:1000:\nsystemd-network:x:192:\n")
     (root / "etc/shadow").write_text("root:$y$secret:20000::::::\ndev:$y$devsecret:20000::::::\n")
     unlock.setup(root, chroot=("true",))
+    return root
+
+
+def test_remote_unlock_carries_no_node_secret_and_forces_the_agent(node: state.State) -> None:
+    """IMG-32: own host key, hash-free accounts, each key forced to the password agent."""
+    root = _unlock_root(node)
     base = root / unlock.BASE
     assert "dev" not in (base / "passwd").read_text() + (base / "shadow").read_text()
     assert (base / "shadow").read_text().startswith("root:*:20000:")
     assert (base / "passwd").read_text().startswith("root:x:0:0::/root:/bin/sh\n")
     assert "$y$" not in (base / "shadow").read_text()
-    pin = unlock.authorize(root, "ssh-ed25519 AAAAC3client client@laptop")
-    assert pin != (root / "etc/ssh/ssh_host_ed25519_key.pub").read_text().strip()
-    unlock.authorize(root, "ssh-ed25519 AAAAC3client client@laptop")
+    assert unlock.pin(root) != (root / "etc/ssh/ssh_host_ed25519_key.pub").read_text().strip()
+    assert unlock.sync(root, ["ssh-ed25519 AAAAC3client client@laptop"] * 2)
+    assert not unlock.sync(root, ["ssh-ed25519 AAAAC3client other comment"])  # nothing changed
     (line,) = (base / "authorized_keys").read_text().splitlines()
     assert line.startswith('command="') and "--query" in line and "no-port-forwarding" in line
-    unit = root / "etc/systemd/system/sysinit.target.wants" / unlock.UNIT
-    assert unit.is_symlink() and "/etc/ssh/" not in unlock.SERVICE
+    wants = root / "etc/systemd/system/sysinit.target.wants" / unlock.UNIT
+    assert wants.is_symlink() and "/etc/ssh/" not in unlock.SERVICE
+    rebuild = root / "etc/systemd/system/paths.target.wants" / f"{unlock.REBUILD}.path"
+    assert rebuild.is_symlink() and f"/{unlock.BASE}/authorized_keys" in unlock.REBUILD_PATH
+
+
+def test_every_bound_manager_may_unlock_and_a_revoked_one_no_more(
+    node: state.State, tmp_path: Path
+) -> None:
+    """TRUST-21: the initramfs keys follow the bindings; each reply carries the unlock pin."""
+    root = _unlock_root(node)
+    keys = root / unlock.BASE / "authorized_keys"
+    ids = []
+    for name in ("a", "b"):
+        cid = secrets.token_hex(16)
+        request = {
+            "client_id": cid,
+            "client_name": name,
+            "enrollment_pubkey": keypair(tmp_path, f"e{name}"),
+            "login_pubkey": keypair(tmp_path, f"l{name}"),
+        }
+        reply = trust.handle(node, trust.ENROLL_USER, request | {"op": "enroll"}, "dev")
+        assert reply["unlock_host_key"] == unlock.pin(root)
+        ids.append((cid, request["login_pubkey"].split()[1]))
+    assert all(key in keys.read_text() for _, key in ids)
+    renewed = trust.handle(node, trust.RENEW_USER, {"op": "renew", "client_id": ids[0][0]}, "dev")
+    assert renewed["unlock_host_key"] == unlock.pin(root)  # managers bound before learn it here
+    trust.revoke(node, ids[0][0])
+    assert ids[0][1] not in keys.read_text() and ids[1][1] in keys.read_text()
+
+
+def _luks_image(path: Path, passphrase: bytes) -> str:
+    if not shutil.which("cryptsetup"):
+        pytest.skip("needs cryptsetup")
+    with path.open("wb") as f:
+        f.truncate(20 * 1024 * 1024)
+    subprocess.run(
+        ["cryptsetup", "luksFormat", "--batch-mode", "--type", "luks2", *luks.PBKDF,
+         "--key-file", "-", str(path)],
+        input=passphrase, check=True, capture_output=True,
+    )  # fmt: skip
+    return str(path)
+
+
+def _opens(device: str, secret: bytes) -> bool:
+    return (
+        subprocess.run(
+            ["cryptsetup", "open", "--test-passphrase", "--key-file", "-", device],
+            input=secret, capture_output=True, check=False,
+        ).returncode
+        == 0
+    )  # fmt: skip
+
+
+def test_a_manager_remembers_its_own_disk_key_and_loses_it_when_revoked(
+    node: state.State, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TRUST-23: a keyslot per manager, authorised by the passphrase, wiped on revocation."""
+    device = _luks_image(tmp_path / "disk.img", b"correct horse")
+    monkeypatch.setattr(luks, "root_device", lambda root=Path("/"): device)
+    cid = secrets.token_hex(16)
+    request = {
+        "client_id": cid,
+        "client_name": "laptop",
+        "enrollment_pubkey": keypair(tmp_path, "e"),
+        "login_pubkey": keypair(tmp_path, "l"),
+    }
+    trust.handle(node, trust.ENROLL_USER, request | {"op": "enroll"}, "dev")
+    ask = {"op": "remember-unlock", "client_id": cid, "passphrase": "wrong"}
+    with pytest.raises(PermissionError, match="not accepted"):
+        trust.handle(node, trust.RENEW_USER, ask, "dev")
+    with pytest.raises(PermissionError):  # only over the manager's own renewal key
+        trust.handle(node, trust.ENROLL_USER, ask | {"passphrase": "correct horse"}, "dev")
+    first = trust.handle(node, trust.RENEW_USER, ask | {"passphrase": "correct horse"}, "dev")
+    key = str(first["unlock_key"]).encode()
+    assert len(key) >= 64 and _opens(device, key) and luks.used(device) == {0, 1}
+    again = trust.handle(node, trust.RENEW_USER, ask | {"passphrase": "correct horse"}, "dev")
+    assert not _opens(device, key) and _opens(device, str(again["unlock_key"]).encode())
+    assert len(luks.used(device)) == 2  # replaced, not piled up
+    trust.revoke(node, cid)
+    assert luks.used(device) == {0} and _opens(device, b"correct horse")
+    with pytest.raises(PermissionError, match="last keyslot"):
+        luks.kill(device, 0)
+    with pytest.raises(LookupError):
+        trust.remember(node, cid, "correct horse")
 
 
 # -- hardware prerequisites (PRD-08 PROF-20) -----------------------------------------------------

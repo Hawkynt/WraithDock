@@ -26,6 +26,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from wraithdock.node import luks, unlock
 from wraithdock.node.state import State, write
 
 ENROLL_USER, RENEW_USER = "wd-enroll", "wd-renew"
@@ -262,6 +263,8 @@ def _sync(state: State) -> None:
         for x in current
     ]
     write(state.path("renew_keys"), "\n".join(renew) + ("\n" if renew else ""), 0o644)
+    if unlock.enabled(state.root):  # TRUST-21: every bound manager may unlock the initramfs
+        unlock.sync(state.root, [x.login_pubkey for x in current])
 
 
 def sign(state: State, b: Binding) -> str:
@@ -322,7 +325,7 @@ def reply(state: State, b: Binding, cert: str, port: int) -> dict[str, object]:
         "cert_valid_before": valid_before(cert),
         "ssh_port": port,
         "user": b.user,
-    }
+    } | ({"unlock_host_key": unlock.pin(state.root)} if unlock.enabled(state.root) else {})
 
 
 def enroll(
@@ -364,16 +367,38 @@ def revoke(state: State, client_id: str) -> None:
         capture_output=True,
     )
     pub.unlink()
+    slot = state.path("unlock-slots", client_id)
+    if slot.exists():  # TRUST-23: its disk key goes with it
+        luks.kill(luks.root_device(state.root), int(slot.read_text()))
+        slot.unlink()
     state.path("bindings", f"{client_id}.json").unlink()
     _sync(state)
+
+
+def remember(state: State, client_id: str, passphrase: str) -> dict[str, object]:
+    """TRUST-23: a disk key of this manager's own, in a keyslot of its own, authorised by the
+    passphrase the manager has just unlocked with; a key it held before is replaced."""
+    if client_id not in bindings(state):
+        raise LookupError("unknown or revoked binding")
+    if not passphrase or len(passphrase) > 512:
+        raise ValueError("no passphrase")
+    device = luks.root_device(state.root)
+    key = secrets.token_urlsafe(48)
+    slot = luks.add(device, passphrase.encode(), key.encode())
+    record = state.path("unlock-slots", client_id)
+    record.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if record.exists():
+        luks.kill(device, int(record.read_text()))
+    write(record, f"{slot}\n")
+    return {"v": 1, "unlock_key": key}
 
 
 # -- the signing helper's request handling -------------------------------------------------------
 
 ALLOWED = {
     ENROLL_USER: {"enroll"},
-    RENEW_USER: {"renew", "revoke-self"},
-    "root": {"enroll", "renew", "revoke-self", "revoke"},
+    RENEW_USER: {"renew", "revoke-self", "remember-unlock"},
+    "root": {"enroll", "renew", "revoke-self", "revoke", "remember-unlock"},
 }
 
 
@@ -390,5 +415,7 @@ def handle(
     cid = str(request.get("client_id", ""))
     if op == "renew":
         return renew(state, cid, port)
+    if op == "remember-unlock":
+        return remember(state, cid, str(request.get("passphrase", "")))
     revoke(state, cid)
     return {"v": 1, "revoked": cid}

@@ -80,7 +80,7 @@ Any page already passed, and any later one whose predecessors are complete, open
 | IMG-29 | **MUST** estimate the installed size from the selected workloads and refuse sticks smaller than estimate + 20 % headroom. Show the remaining free space. |
 | IMG-30 | **SHOULD** offer pre-binding of the creating client (TRUST-20). |
 | IMG-31 | **MAY** offer "remember machines" at first boot: enroll a TPM2-bound LUKS keyslot for the current PC (`systemd-cryptenroll --tpm2-device=auto`, PCR 7), so that PC unlocks without a passphrase. Other PCs still ask. List and remove these slots with `wraithdock-node machines`. |
-| IMG-32 | **SHOULD** support remote unlock: an initramfs SSH server (tinyssh or dropbear) that accepts only pre-bound client keys and runs `systemd-tty-ask-password-agent` as its only command. `wraithdock unlock <node>` sends the passphrase from the client, so headless PCs work. |
+| IMG-32 | **SHOULD** support remote unlock: an initramfs SSH server (tinyssh or dropbear) that accepts only bound client keys and runs `systemd-tty-ask-password-agent` as its only command. `wraithdock unlock <node>` sends the passphrase from the client, so headless PCs work; a client holding a disk key (TRUST-23) does so by itself at boot. On by default; every bound client may unlock (TRUST-21). |
 | IMG-33 | **MUST** show the node hostname at the local unlock prompt, so the user knows which stick is asking: the themed prompt (IMG-44) on a screen, the plain console prompt on a serial console. |
 
 ## Requirements — tuning for the stick's role

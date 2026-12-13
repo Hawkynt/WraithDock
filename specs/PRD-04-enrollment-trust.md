@@ -43,8 +43,9 @@ before the stick ever boots.
 | ID | Requirement |
 | --- | --- |
 | TRUST-20 | **SHOULD** let `wraithdock-stick` pre-bind the creating client when the user opts in (wizard page "Pairing"). The client generates its enrollment and login keys locally, the build signs the login certificate with the new node CA, installs the renewal key and principal on the stick, and registers the node in the client registry with the pinned host key. The CA private key exists only inside the encrypted root afterwards. |
-| TRUST-21 | **SHOULD** authorize the pre-bound client's enrollment key for initramfs remote unlock (IMG-32), restricted to the unlock command. Revoking the binding removes it from the initramfs on the next update. |
+| TRUST-21 | **SHOULD** authorize every bound client's login key for initramfs remote unlock (IMG-32), restricted to the unlock command, and send the unlock host key with every enrollment and renewal reply so the client pins it apart from the node's own. The keys follow the bindings: a new or revoked binding rebuilds the initramfs. While a node answers with that pinned key, the client shows it as `locked`, not as a host key mismatch, and finds this out from the host key alone (`ssh-keyscan`), without logging in. |
 | TRUST-22 | **MUST** still let other clients bind later through the normal pairing flow (TRUST-01…09). Pre-binding is a shortcut, not a second trust model. |
+| TRUST-23 | **SHOULD** let a client that has just unlocked a node with the passphrase ask, over its renewal key, for a disk key of its own: the node adds a LUKS keyslot for a random key and returns the key, which the client keeps like its login key (0600, its own directory). A client with a disk key unlocks the node by itself when it finds it `locked`, unless turned off in its settings. Revoking the binding wipes the keyslot; the last keyslot is never wiped. This is the one saved secret besides the SSH keys: losing the client means revoking it from the node, as for its login key. |
 
 ## Requirements — certificates and renewal
 

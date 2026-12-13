@@ -24,6 +24,7 @@ class Settings:
     frame_cap_node: int = 256  # MiB of frozen frames per node (RLY-09)
     frame_cap_total: int = 1024  # MiB of frozen frames for all nodes together
     check_updates: bool = True
+    auto_unlock: bool = True  # TRUST-23: unlock nodes this computer holds a disk key for
     terminal: str = ""  # empty: the first emulator found
 
 

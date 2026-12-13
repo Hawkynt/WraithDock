@@ -623,7 +623,7 @@ def plan(
             ),
         ),
     ]
-    if config.remote_unlock:  # IMG-32, before the pre-binding that authorises its key
+    if config.remote_unlock:  # IMG-32, before the pre-binding, whose keys it then carries
         steps.append(
             Step(
                 "remote unlock in the initramfs (IMG-32)",

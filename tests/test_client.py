@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import getpass
 import json
 import random
 import sqlite3
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
-from wraithdock.client import cli, discovery, machine, registry, ssh
+from wraithdock.client import cli, discovery, machine, registry, service, ssh
 from wraithdock.common.records import RecordError
 
 
@@ -94,6 +97,8 @@ def test_include_is_added_once_and_keeps_other_entries(tmp_path: Path) -> None:
         ("probing", "auth", "auth-failed"),
         ("probing", "host-key", "host-key-mismatch"),
         ("probing", "skew", "clock-skew"),
+        ("probing", "locked", "locked"),
+        ("locked", "probe", "probing"),
         ("online", "disconnect", "disconnected"),
         ("disconnected", "reconnect", "unknown"),
         ("offline", "probe", "probing"),
@@ -485,3 +490,100 @@ def test_a_bare_name_is_tried_as_local_when_it_does_not_resolve(
     ]
     with pytest.raises(LookupError, match="nobody"):
         cli.resolve_host("nobody")
+
+
+# -- remote unlock (IMG-32, TRUST-21, TRUST-23) -------------------------------------------------
+
+UNLOCK_KEY = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0 " + bytes(range(32))).decode()
+
+
+def test_the_unlock_pin_comes_with_every_certificate_and_only_a_real_key(
+    reg: registry.Registry,
+) -> None:
+    node = bound()
+    reply: dict[str, object] = {
+        "login_cert": "cert",
+        "unlock_host_key": f"ssh-ed25519 {UNLOCK_KEY}",
+    }
+    ssh.store_cert(reg, node, reply)
+    pin = reg.keys(node.id) / ssh.UNLOCK_PIN
+    assert pin.read_text() == f"ssh-ed25519 {UNLOCK_KEY}\n"
+    ssh.store_cert(reg, node, {"login_cert": "cert", "unlock_host_key": "ssh-rsa AAAA\nevil"})
+    assert pin.read_text() == f"ssh-ed25519 {UNLOCK_KEY}\n"  # kept, not overwritten
+
+
+def test_a_node_in_its_initramfs_is_locked_not_a_host_key_mismatch(
+    reg: registry.Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Dropbear answers with the pinned unlock key: TRUST-19's alarm is for any other key."""
+    node = bound()
+    reg.save(node)
+    (reg.keys(node.id) / ssh.UNLOCK_PIN).write_text(f"ssh-ed25519 {UNLOCK_KEY}\n")
+    monkeypatch.setattr(ssh, "renewal_due", lambda _expiry: False)
+
+    def refused(_node: registry.Node, _op: str) -> dict[str, object]:
+        raise ConnectionError("host-key", "Host key verification failed.")
+
+    monkeypatch.setattr(ssh, "rpc", refused)
+    scans: list[list[str]] = []
+
+    def keyscan(argv: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        scans.append(argv)
+        return subprocess.CompletedProcess(argv, 0, f"192.0.2.7 ssh-ed25519 {answer}\n", "")
+
+    monkeypatch.setattr(subprocess, "run", keyscan)
+    answer = UNLOCK_KEY
+    cli.probe(reg, node)
+    assert node.state == "locked" and scans[0][0] == "ssh-keyscan"
+    node.state = "unknown"
+    answer = KEY  # some other key: the alarm, as before
+    cli.probe(reg, node)
+    assert node.state == "host-key-mismatch"
+
+
+def test_unlock_uses_the_remembered_disk_key_unless_asked_to_type(
+    reg: registry.Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    node = bound()
+    reg.save(node)
+    sent: list[bytes] = []
+
+    def unlock(_r: registry.Registry, _n: registry.Node, _h: list[str], phrase: bytes,
+               _p: int = 22) -> int:  # fmt: skip
+        sent.append(phrase)
+        return 0
+
+    monkeypatch.setattr(cli, "unlock", unlock)
+    monkeypatch.setattr(getpass, "getpass", lambda _prompt: "typed")
+    (reg.keys(node.id) / ssh.UNLOCK_KEY).write_text("remembered-key")
+    monkeypatch.setattr(registry, "Registry", lambda: reg)
+    assert cli.main(["unlock", "forge"]) == 0
+    assert cli.main(["unlock", "forge", "--ask"]) == 0
+    assert sent == [b"remembered-key", b"typed"]
+
+
+def test_the_service_unlocks_a_locked_node_with_its_key_once_at_a_time(
+    reg: registry.Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    node = bound()
+    reg.save(node)
+    svc = service.Service()
+    assert not svc.auto_unlock(reg, node)  # no disk key remembered: nothing to send
+    (reg.keys(node.id) / ssh.UNLOCK_KEY).write_text("k\n")
+    gate, sent = threading.Event(), []
+
+    def unlock(_r: registry.Registry, _n: registry.Node, hosts: list[str], phrase: bytes,
+               _p: int = 22) -> int:  # fmt: skip
+        gate.wait(5)
+        sent.append((hosts, phrase))
+        return 0
+
+    monkeypatch.setattr(cli, "unlock", unlock)
+    assert svc.auto_unlock(reg, node)
+    assert not svc.auto_unlock(reg, node)  # one at a time
+    gate.set()
+    for _ in range(100):
+        if not svc.unlocking:
+            break
+        time.sleep(0.01)
+    assert sent == [(["192.0.2.7"], b"k")] and not svc.unlocking
