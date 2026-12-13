@@ -8,7 +8,6 @@ changes. The socket is the user's own (0600 directory), so no authentication bey
 
 from __future__ import annotations
 
-import contextlib
 import io
 import json
 import os
@@ -22,7 +21,9 @@ import sys
 import termios
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from wraithdock.client import machine, registry, ssh
 
@@ -135,6 +136,49 @@ def restore(reg: registry.Registry, nodes: list[registry.Node]) -> list[str]:
     return started
 
 
+class _Outputs(io.TextIOBase):
+    """The service's stdout: what a request thread prints goes to that request's own buffer.
+    contextlib.redirect_stdout swaps it for the whole process, so concurrent requests took
+    each other's output."""
+
+    def __init__(self, fallback: Any) -> None:
+        self.fallback = fallback
+        self.local = threading.local()
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        buffer = getattr(self.local, "buffer", None)
+        return int((buffer if buffer is not None else self.fallback).write(text))
+
+    def flush(self) -> None:
+        if getattr(self.local, "buffer", None) is None:
+            self.fallback.flush()
+
+
+_OUTPUTS_LOCK = threading.Lock()
+
+
+def captured(fn: Callable[[Any], int], arg: Any) -> tuple[int, str, str]:
+    """fn(arg) with what it prints on this thread captured: (its result, stdout, stderr)."""
+    with _OUTPUTS_LOCK:
+        if not isinstance(sys.stdout, _Outputs):
+            sys.stdout = _Outputs(sys.stdout)
+        if not isinstance(sys.stderr, _Outputs):
+            sys.stderr = _Outputs(sys.stderr)
+        streams = (sys.stdout, sys.stderr)
+    buffers = (io.StringIO(), io.StringIO())
+    for stream, buffer in zip(streams, buffers, strict=True):
+        stream.local.buffer = buffer
+    try:
+        code = fn(arg)
+    finally:
+        for stream in streams:
+            stream.local.buffer = None
+    return code, buffers[0].getvalue().strip(), buffers[1].getvalue().strip()
+
+
 class Service:
     def __init__(self) -> None:
         self.subscribers: list[socket.socket] = []
@@ -245,12 +289,9 @@ class Service:
                         self.subscribers.append(conn)
                     threading.Event().wait()  # held open; broadcast() writes to it
                 verb = [str(v) for v in request.get("verb", [])]
-                out = io.StringIO()
-                with contextlib.redirect_stdout(out):
-                    code = main(["--json", *verb])
-                f.write(
-                    (json.dumps({"code": code, "output": out.getvalue().strip()}) + "\n").encode()
-                )
+                code, output, error = captured(main, ["--json", *verb])
+                reply = {"code": code, "output": output, "error": error}
+                f.write((json.dumps(reply) + "\n").encode())
                 f.flush()
 
     def serve(self) -> None:

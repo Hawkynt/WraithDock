@@ -900,3 +900,99 @@ def test_a_failed_start_is_an_error_reply_naming_the_cause(
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     with pytest.raises(ValueError, match="no such option: -x"):
         sessions.launch("gui", argv=["xfce4-terminal", "-x", "fastfetch"])
+
+
+def fake_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, xprop: str) -> None:
+    for tool, script in (("systemctl", "exit 0"), ("xpra", "exit 0"), ("xprop", xprop)):
+        exe = tmp_path / tool
+        exe.write_text(f"#!/bin/sh\n{script}\n")
+        exe.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+
+
+def test_a_gui_start_waits_for_the_app_s_first_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The client's "starting" window stays until the app shows one: the display's window list
+    (EWMH _NET_CLIENT_LIST, which Xpra keeps) gains an id. Already open windows do not count."""
+    calls = tmp_path / "calls"
+    fake_tools(tmp_path, monkeypatch, (
+        f'echo x >> {calls}; n=$(wc -l < {calls})\n'
+        'if [ "$n" -ge 3 ]; then echo "_NET_CLIENT_LIST(WINDOW): window id # 0x400005, 0x600001"\n'
+        'else echo "_NET_CLIENT_LIST(WINDOW): window id # 0x400005"; fi'
+    ))  # fmt: skip
+    session, shown, code = sessions.launch_waiting("gui", argv=["blender"], wait=5)
+    assert (session, shown, code) == ("gui:100:blender", "shown", None)
+    assert len(calls.read_text().splitlines()) == 3  # before, then until the new one
+
+
+def test_an_app_without_a_window_is_reported_after_the_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_tools(tmp_path, monkeypatch, 'echo "_NET_CLIENT_LIST(WINDOW): window id #"')
+    clock = iter(float(t) for t in range(100))
+    _, shown, _ = sessions.launch_waiting(
+        "gui", argv=["daemon"], wait=3, now=lambda: next(clock), sleep=lambda _: None
+    )
+    assert shown == "late"
+
+
+def test_without_xprop_the_start_does_not_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_tools(tmp_path, monkeypatch, "exit 1")
+    assert sessions.launch_waiting("gui", argv=["app"], wait=60) == ("gui:100:app", "unknown", None)
+    assert sessions.client_list("_NET_CLIENT_LIST(WINDOW): window id # 0x1, 0x2a") == {
+        "0x1",
+        "0x2a",
+    }
+
+
+def test_the_display_request_starts_the_seamless_display(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = tmp_path / "started"
+    fake_tools(tmp_path, monkeypatch, "exit 0")
+    (tmp_path / "systemctl").write_text(f'#!/bin/sh\necho "$@" > {started}\n')
+    from wraithdock.node import cli as node_cli
+
+    assert node_cli.rpc("display", {}) == {"v": 1, "display": sessions.DISPLAY}
+    assert started.read_text().split() == ["--user", "start", "wraithdock-display@100"]
+
+
+def test_an_app_that_dies_while_starting_is_reported_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Xpra writes the pid of what it starts and keeps its exit code: a crash at start is said
+    now, with the code, instead of after the whole wait."""
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    runtime = tmp_path / "run"
+    (runtime / "xpra/100").mkdir(parents=True)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    fake_tools(tmp_path, monkeypatch, 'echo "_NET_CLIENT_LIST(WINDOW): window id #"')
+    (tmp_path / "xpra").write_text(
+        "#!/bin/sh\n"
+        f'if [ "$2" = ":100" ] && [ "$3" = "start" ]; then echo {gone.pid} > '
+        f"{runtime}/xpra/100/blender.pid; fi\n"
+        'if [ "$1" = "info" ]; then\n'
+        "  echo \"child.7.command='blender'\"; echo child.7.pid=" + str(gone.pid) + "\n"
+        "  echo child.7.dead=True; echo child.7.returncode=134\n"
+        "fi\n"
+    )
+    clock = iter(float(t) for t in range(100))
+    result = sessions.launch_waiting(
+        "gui", argv=["blender"], wait=60, now=lambda: next(clock), sleep=lambda _: None
+    )
+    assert result == ("gui:100:blender", "exited", 134)
+    assert next(clock) < 5  # said at once, not after the wait
+
+
+def test_a_launcher_that_hands_off_and_exits_cleanly_is_still_waited_for() -> None:
+    info = (
+        "child.3.command='code'\nchild.3.pid=111\nchild.3.dead=True\nchild.3.returncode=0\n"
+        "child.9.command='blender'\nchild.9.pid=222\nchild.9.dead=True\nchild.9.returncode=134\n"
+    )
+    assert sessions.child_exit(info, 111) == 0
+    assert sessions.child_exit(info, 222) == 134
+    assert sessions.child_exit(info, 333) is None

@@ -9,13 +9,14 @@ import json
 import random
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
 
 import pytest
 
-from wraithdock.client import cli, discovery, machine, registry, service, ssh
+from wraithdock.client import attachments, cli, discovery, machine, registry, service, ssh
 from wraithdock.common.records import RecordError
 
 
@@ -648,3 +649,63 @@ def test_a_change_sends_the_sudo_password_then_the_request_on_stdin(
     assert argv.read_text() == "sudo -k -S --prompt= wraithdock-node config apply"
     monkeypatch.setattr(ssh, "ssh_argv", lambda *_a, **_k: ["sh", "-c", "read p; test $p = ok"])
     assert ssh.may_change(node, b"ok") and not ssh.may_change(node, b"bad")
+
+
+def test_each_request_keeps_its_own_output_while_others_run() -> None:
+    """The service answers requests on threads; a long one (an app start that waits for its
+    window) must not take the output of the status requests running meanwhile."""
+    import threading
+
+    both = threading.Barrier(2)
+
+    def request(tag: str) -> int:
+        print(f"{tag} begins")
+        both.wait(timeout=5)  # the two run at the same time
+        print(f"{tag} ends")
+        print(f"{tag} failed", file=sys.stderr)  # the UI shows why a request failed
+        return 0
+
+    got: dict[str, tuple[int, str, str]] = {}
+    threads = [
+        threading.Thread(target=lambda t=t: got.__setitem__(t, service.captured(request, t)))
+        for t in ("long", "status")
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5)
+    assert got == {
+        "long": (0, "long begins\nlong ends", "long failed"),
+        "status": (0, "status begins\nstatus ends", "status failed"),
+    }
+
+
+def test_run_attaches_first_and_waits_for_the_window_on_the_node(
+    reg: registry.Registry, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The relay connects while the app starts, not after; the request waits as long as asked,
+    and its timeout covers the wait."""
+    node = bound()
+    reg.save(node)
+    order: list[str] = []
+    monkeypatch.setattr(registry, "Registry", lambda: reg)
+    monkeypatch.setattr(cli, "attach", lambda n: order.append("attach"))
+
+    def rpc(
+        n: registry.Node, op: str, body: dict[str, object] | None = None, timeout: float = 20
+    ) -> object:
+        order.append(f"{op} wait={(body or {}).get('wait')} timeout={timeout}")
+        return {"v": 1, "session": "gui:100:blender", "window": "shown", "display": 100}
+
+    monkeypatch.setattr(ssh, "rpc", rpc)
+    relay: list[int | None] = [4242]
+    monkeypatch.setattr(attachments, "running", lambda _id: relay[0])
+    assert cli.main(["--json", "run", "forge", "--app", "blender.desktop", "--wait", "60"]) == 0
+    assert order == ["attach", "launch wait=60.0 timeout=80.0", "attach"]
+    assert json.loads(capsys.readouterr().out)["window"] == "shown"
+    order.clear()
+    relay[0] = None  # no relay yet: the display must exist before it attaches
+    assert cli.main(["--json", "run", "forge", "--app", "blender.desktop", "--wait", "60"]) == 0
+    assert order == [
+        "display wait=None timeout=20", "attach", "launch wait=60.0 timeout=80.0", "attach"
+    ]  # fmt: skip

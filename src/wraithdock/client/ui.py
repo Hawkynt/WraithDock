@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
-import io
 import json
 import os
 import shutil
@@ -20,7 +19,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
-from contextlib import redirect_stdout, suppress
+from contextlib import suppress
 from dataclasses import fields
 from pathlib import Path
 from typing import Any
@@ -40,10 +39,8 @@ GIB = 1024 * 1024  # KiB per GiB
 def _in_process(argv: Sequence[str]) -> tuple[int, str]:
     from wraithdock.client.cli import main
 
-    out = io.StringIO()
-    with redirect_stdout(out):
-        code = main(["--json", *argv])
-    return code, out.getvalue().strip()
+    code, output, error = service.captured(main, ["--json", *argv])  # safe on any thread
+    return code, output if code == 0 or output else error
 
 
 class Backend:
@@ -55,7 +52,9 @@ class Backend:
                 s.connect(str(service.socket_path()))
                 s.sendall((json.dumps({"verb": list(argv)}) + "\n").encode())
                 reply = json.loads(s.makefile().readline())
-                return int(reply["code"]), str(reply["output"])
+                code, output = int(reply["code"]), str(reply["output"])
+                # a failed request says why on stderr; the service carries it as "error"
+                return code, output if code == 0 or output else str(reply.get("error", ""))
         except OSError:
             return _in_process(argv)
 
@@ -292,6 +291,107 @@ def app_icon(gtk: Any, app: Row) -> Any:
     return image
 
 
+START_WAIT = 60  # s: how long "starting" waits for an app's first window on the node
+
+
+def start_outcome(name: str, code: int, output: str) -> tuple[str, str] | None:
+    """What the starting window says once the node answered, or None: close it. The node
+    answers when the app showed its first window, when it has none to wait for, or after
+    START_WAIT."""
+    if code == 0:
+        try:
+            reply = json.loads(output)
+        except ValueError:
+            reply = {}
+        window = reply.get("window") if isinstance(reply, dict) else None
+        if window == "exited":
+            return (
+                f"<b>{_esc(name)}</b> quit while starting",
+                f"It ended with exit code {reply.get('returncode')}. The node's log "
+                "(journalctl --user) says why.",
+            )
+        if window != "late":
+            return None
+        return (
+            f"<b>{_esc(name)}</b> showed no window yet",
+            "It may still be starting, or it runs without a window: Sessions lists it.",
+        )
+    said = output.strip().splitlines()[-1] if output.strip() else ""
+    return f"Could not start <b>{_esc(name)}</b>", said or f"the node did not answer (exit {code})"
+
+
+def start_window(
+    gtk: Any, backend: Backend, node_id: str, node_name: str, app: Row, parent: Any = None
+) -> None:
+    """Opening an app: the request runs off the UI thread, and after a moment a small window
+    says what is starting until the node reports the app's first window, or why it failed."""
+    from gi.repository import GLib
+
+    name = str(app.get("name", app.get("id", "")))
+    kind = "--tui" if app.get("terminal") == "true" else "--gui"
+    w = gtk.Window(title=f"Starting {name}", resizable=False)
+    if parent is not None:
+        w.set_transient_for(parent)
+        w.set_position(gtk.WindowPosition.CENTER_ON_PARENT)
+    else:
+        w.set_position(gtk.WindowPosition.CENTER)
+    line = gtk.Box(spacing=16, margin=18)
+    line.pack_start(app_icon(gtk, app), False, False, 0)
+    text = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=8)
+    head_row = gtk.Box(spacing=8)
+    spinner = gtk.Spinner(active=True)
+    head = gtk.Label(xalign=0)
+    head.set_markup(f"Starting <b>{_esc(name)}</b> on {_esc(node_name)}…")
+    head_row.pack_start(spinner, False, False, 0)
+    head_row.pack_start(head, False, False, 0)
+    note = gtk.Label(
+        label="Its window opens here as soon as the node shows it.",
+        xalign=0, wrap=True, max_width_chars=50,
+    )  # fmt: skip
+    note.get_style_context().add_class("dim-label")
+    button = gtk.Button(label="Hide", halign=gtk.Align.END)
+    button.connect("clicked", lambda _b: w.destroy())
+    text.pack_start(head_row, False, False, 0)
+    text.pack_start(note, False, False, 0)
+    text.pack_start(button, False, False, 0)
+    line.pack_start(text, True, True, 0)
+    w.add(line)
+    state = {"done": False, "gone": False}
+    w.connect("destroy", lambda _w: state.update(gone=True))
+
+    def appear() -> bool:  # quick starts never flash a window
+        if not state["done"] and not state["gone"]:
+            w.show_all()
+        return False
+
+    def done(code: int, output: str) -> bool:
+        state["done"] = True
+        said = start_outcome(name, code, output)
+        if state["gone"]:
+            return False
+        if said is None:
+            w.destroy()
+            return False
+        spinner.stop()
+        spinner.hide()
+        head.set_markup(said[0])
+        note.set_text(said[1])
+        button.set_label("Close")
+        w.show_all()
+        spinner.hide()
+        return False
+
+    def work() -> None:
+        wait = str(START_WAIT if kind == "--gui" else 0)
+        code, output = backend.verb(
+            "run", "--node-id", node_id, kind, "--app", str(app["id"]), "--wait", wait
+        )
+        GLib.idle_add(done, code, output)
+
+    GLib.timeout_add(400, appear)
+    threading.Thread(target=work, daemon=True).start()
+
+
 GREY = "#757575"
 BADGE = {
     "online": "#2e7d32",
@@ -496,8 +596,8 @@ class Manager:
             for child in lb.get_children():
                 lb.remove(child)
             for a in ordered(self.backend.apps(node_id), search.get_text()):
-                kind = "--tui" if a.get("terminal") == "true" else "--gui"
-                run = later(self.act, "run", "--node-id", node_id, kind, "--app", a["id"])
+                name = self.apps_combo.get_active_text() or ""
+                run = later(start_window, self.Gtk, self.backend, node_id, name, a, self.win)
                 star = later(self.act, "favourite", "--node-id", node_id, a["id"])
                 info = f"{a['id']}  ·  {a.get('categories', '')}"
                 icon = app_icon(self.Gtk, a)

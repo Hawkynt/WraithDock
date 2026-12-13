@@ -6,6 +6,7 @@ Exit codes: 0 ok, 2 usage, 3 node offline, 4 auth, 5 host key, 6 remote error (C
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import getpass
 import json
@@ -78,6 +79,10 @@ def parser() -> argparse.ArgumentParser:
         help="a whole remote desktop, for programs that do not work as single windows",
     )  # fmt: skip
     r.add_argument("--app", default="", help="desktop entry id instead of a command")
+    r.add_argument(
+        "--wait", type=float, default=0, metavar="SECONDS",
+        help="return once the app shows its first window, or after this long",
+    )  # fmt: skip
     r.add_argument("argv", nargs="*")
     st = node_arg(sub.add_parser("stop", help="end one session on a node"))
     st.add_argument("session")
@@ -521,12 +526,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             return ssh.run_interactive(ssh_argv_tty(node, args.argv, not args.argv))
         elif cmd == "run":
             node = reg.get(args.node)
-            reply = ssh.rpc(
-                node, "launch", {"kind": args.kind or "gui", "app_id": args.app, "argv": args.argv}
-            )
             if (args.kind or "gui") == "gui":
-                attach(node)
-            elif args.kind == "desktop":  # CMP-04: stock Xpra shows the one desktop window
+                if attachments.running(node.id) is None:
+                    with contextlib.suppress(RuntimeError):  # a node from before the request
+                        ssh.rpc(node, "display")  # the relay needs the display to exist
+                attach(node)  # the relay connects while the app starts
+            body = {"kind": args.kind or "gui", "app_id": args.app, "argv": args.argv}
+            reply = ssh.rpc(node, "launch", body | {"wait": args.wait}, timeout=20 + args.wait)
+            if (args.kind or "gui") == "gui":
+                attach(node)  # nothing when the relay runs; else the display exists by now
+            if args.kind == "desktop":  # CMP-04: stock Xpra shows the one desktop window
                 display = str(reply["session"]).split(":")[1]
                 subprocess.Popen(
                     desktop_attach_argv(node, int(display)),

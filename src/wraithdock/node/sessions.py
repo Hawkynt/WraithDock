@@ -14,6 +14,8 @@ import os
 import re
 import shlex
 import subprocess
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -197,7 +199,7 @@ def launch(
     if not argv or not all(isinstance(a, str) for a in argv):
         raise ValueError("launch needs an argv list of strings")
     if kind == "gui":
-        _ensure_display(display)
+        ensure_display(display)
         _start(gui_argv(display, argv))
         return f"gui:{display}:{argv[0]}"
     if kind == "desktop":  # CMP-04: a whole virtual desktop, for apps seamless mode cannot show
@@ -224,6 +226,98 @@ def launch(
         _start(["systemd-run", "--user", "--collect", f"--unit={unit}", "--", *argv])
         return f"job:{unit}"
     raise ValueError(f"unknown launch kind {kind!r}")
+
+
+WINDOW_ID = re.compile(r"0x[0-9a-fA-F]+")
+WAIT_LIMIT = 120.0  # s: the longest a client may wait for an app's first window
+
+
+def client_list(text: str) -> set[str]:
+    """Window ids from `xprop -root _NET_CLIENT_LIST`."""
+    return set(WINDOW_ID.findall(text.partition("#")[2]))
+
+
+def windows(display: int) -> set[str] | None:
+    """The display's top-level windows: Xpra keeps the EWMH client list as a window manager
+    would. None when it cannot be read."""
+    try:
+        done = subprocess.run(
+            ["xprop", "-display", f":{display}", "-root", "_NET_CLIENT_LIST"],
+            capture_output=True, text=True, check=False, timeout=5,
+        )  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return client_list(done.stdout) if done.returncode == 0 else None
+
+
+CHILD = re.compile(r"^child\.(\d+)\.(pid|returncode)=(-?\d+)$", re.M)
+
+
+def child_exit(info: str, pid: int) -> int | None:
+    """The exit code `xpra info` keeps for the child it started as `pid`, or None."""
+    fields: dict[str, dict[str, int]] = {}
+    for index, key, value in CHILD.findall(info):
+        fields.setdefault(index, {})[key] = int(value)
+    for child in fields.values():
+        if child.get("pid") == pid:
+            return child.get("returncode")
+    return None
+
+
+def _started_pid(display: int, command: str) -> int | None:
+    """The pid Xpra wrote for the command it just started, while the command runs."""
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+    try:
+        return int((runtime / "xpra" / str(display) / f"{Path(command).name}.pid").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def launch_waiting(
+    kind: str,
+    app_id: str = "",
+    argv: list[str] | None = None,
+    wait: float = 0,
+    now: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> tuple[str, str, int | None]:
+    """`launch`, and for an app on the seamless display, until it shows its first window. The
+    answer: "shown"; "late" when `wait` ran out; "exited" with its exit code when it died
+    while starting; "unknown" when there was nothing to wait for or no window list to read.
+    The client shows "starting" meanwhile."""
+    if kind != "gui" or wait <= 0:
+        return launch(kind, app_id, argv), "unknown", None
+    ensure_display(DISPLAY)
+    before = windows(DISPLAY)
+    session = launch(kind, app_id, argv)
+    if before is None or not session.startswith("gui:"):
+        return session, "unknown", None
+    pid = _started_pid(DISPLAY, session.split(":", 2)[2])
+    deadline = now() + min(wait, WAIT_LIMIT)
+    while True:
+        current = windows(DISPLAY)
+        if current is None:
+            return session, "unknown", None
+        if current - before:
+            return session, "shown", None
+        if pid is not None and not _alive(pid):
+            code = child_exit(_run("xpra", "info", f":{DISPLAY}"), pid)
+            if code not in (None, 0):
+                return session, "exited", code
+            pid = None  # a launcher that handed off: its window may still come
+        if now() >= deadline:
+            return session, "late", None
+        sleep(0.1)
 
 
 def stop(session: str) -> None:
@@ -266,7 +360,7 @@ def desktop_argv(display: int, argv: list[str]) -> list[str]:
     ]  # fmt: skip
 
 
-def _ensure_display(display: int) -> None:
+def ensure_display(display: int) -> None:
     subprocess.run(["systemctl", "--user", "start", f"wraithdock-display@{display}"], check=True)
 
 
