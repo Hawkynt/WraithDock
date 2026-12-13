@@ -142,6 +142,25 @@ class Host:
                 line(raw.decode(errors="replace").rstrip())
             return proc.wait()
 
+    def build_sources(
+        self, specs: list[str], repositories: tuple[str, ...], line: Callable[[str], None]
+    ) -> dict[str, bytes] | None:  # pragma: no cover - root and a clean chroot
+        """AUR, Git and PKGBUILD components built on this machine for a node (#208): their
+        packages by file name, or None when the build failed."""
+        from wraithdock.stick import sources
+
+        stage = Path.home() / ".cache/wraithdock" / f"stage-{os.getpid()}-{time.monotonic_ns()}"
+        stage.mkdir(parents=True)
+        argv = [sys.executable, "-m", "wraithdock.stick.cli", "build-sources", "--stage",
+                str(stage), "--repositories", ",".join(repositories), "--", *specs]  # fmt: skip
+        try:
+            if self.create(argv, b"", line):
+                return None
+            built = stage / sources.BUILT
+            return {p.name: p.read_bytes() for p in sorted(built.glob("*.pkg.tar.*"))}
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+
     # a bound node's (NodeHost, IMG-45); a machine making sticks has none of them
     def profile(self) -> model.StickConfig:
         raise NotImplementedError
@@ -1080,6 +1099,24 @@ class Wizard:
         self.sudo = self.entry(secret=True, hint="empty if you log in to it without one")
         if self.base:
             self.confirm.set_no_show_all(True)
+        here = gtk.RadioButton(label="Build them on this machine and send the packages")
+        there = gtk.RadioButton(label=f"Build them on {self.config.hostname}", group=here)
+        self.build_here, self.build_there = here, there
+        self.build_choice = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=4)
+        self.build_choice.pack_start(
+            gtk.Label(label="Components built from source (AUR, Git, PKGBUILD):", xalign=0),
+            False, False, 0,
+        )  # fmt: skip
+
+        def toggled(radio: Any) -> None:
+            if radio.get_active():
+                self.summarise()
+
+        for radio in (here, there):
+            radio.connect("toggled", toggled)
+            self.build_choice.pack_start(radio, False, False, 0)
+        self.build_choice.set_no_show_all(True)
+        box.pack_start(self.build_choice, False, False, 0)
         if self.base and self.host.kind == "node":  # IMG-46: one sudo, its password on stdin
             g = self.grid(box)
             self.field(g, 0, f"Your password on {self.config.hostname}", self.sudo)
@@ -1411,6 +1448,12 @@ class Wizard:
                 held.wifi[name.get_text().strip()] = secrets.Secret(key.get_text())
         return held
 
+    def sources(self) -> str:
+        """#208: a node may build itself or take packages built here; a stick is built for here."""
+        here = getattr(self, "build_here", None)  # validation runs before the summary page exists
+        sent = self.host.kind == "node" and here is not None and here.get_active()
+        return "sent" if sent else "here"
+
     def change(self, c: model.StickConfig) -> tuple[reconfigure.Plan | None, list[model.Problem]]:
         """What Apply would do on the node, or why it may not (IMG-46)."""
         assert self.base is not None  # noqa: S101 - node mode only
@@ -1421,7 +1464,9 @@ class Wizard:
         if found:
             return None, found
         try:
-            return reconfigure.plan(self.base, c, given, catalog=self.catalog), []
+            plan = reconfigure.plan(self.base, c, given, catalog=self.catalog,
+                                    sources=self.sources())  # fmt: skip
+            return plan, []
         except ValueError as e:
             return None, [model.Problem("workloads", str(e))]
 
@@ -1440,9 +1485,13 @@ class Wizard:
             )
             if plan.notes:
                 text += "\n\n<b>Afterwards</b>\n" + "\n".join(f"• {_esc(n)}" for n in plan.notes)
-            if plan.skipped:
-                text += "\n\n<b>Not on a running node</b> (built from source by a new stick): "
-                text += _esc(", ".join(plan.skipped))
+            if plan.sources and self.sources() == "sent":
+                text = (f"<b>First, on this machine:</b> build {_esc(', '.join(plan.sources))} "
+                        "in a clean chroot\n\n") + text  # fmt: skip
+        if plan and plan.sources and self.host.kind == "node":  # #208: where to build them
+            self.build_choice.show_all()
+        else:
+            self.build_choice.hide()
         self.summary.set_markup(text)
         self.install_button.set_visible(False)
         self.missing: list[str] = []
@@ -1613,8 +1662,9 @@ class Wizard:
 
         assert self.base is not None  # noqa: S101 - node mode only
         config, held = self.read(), self.held()
-        request = configure.request(self.base, config, held)
-        held.wipe()
+        where = self.sources()
+        packages: dict[str, bytes] | None = None
+        plan, _ = self.change(config)
         password = self.sudo.get_text()
         keys = [key for _, key, _ in self.wifi_rows]
         for e in (self.current, self.passphrase, self.passphrase2, self.user_password,
@@ -1635,6 +1685,16 @@ class Wizard:
             self.GLib.idle_add(self.show_line, text, min(seen[0] / steps[0], 0.99))
 
         self.GLib.idle_add(self.start_clock)
+        if where == "sent" and plan is not None and plan.sources:
+            repositories = workloads.resolve(config, self.catalog).repositories
+            packages = self.host.build_sources(plan.sources, repositories, line)
+            if packages is None:
+                held.wipe()
+                line("building on this machine failed; the node was not changed")
+                self.GLib.idle_add(self.finished, 7, config, "")
+                return
+        request = configure.request(self.base, config, held, where, packages)
+        held.wipe()
         try:
             if not self.host.may_change(password):
                 line(f"sudo on {config.hostname} did not accept the password")

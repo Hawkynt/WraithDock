@@ -86,11 +86,12 @@ def read(root: Path = Path(MNT)) -> model.StickConfig:
 def change(device: str, request: bytes, log: Log) -> int:
     """Applies a wizard's change request (the node's own format) to the stick in `device`."""
     from wraithdock.node import configure
-    from wraithdock.stick import secrets
 
-    at = request.find(configure.MARK)
-    _, rest = configure.unframe(request[at + len(configure.MARK) :], 2)
-    held = secrets.from_stream_bytes(rest)
+    _, _, sources, _, held = configure.parse(request)
+    if sources != "here":  # a stick at rest is built for on this machine, which runs this (#208)
+        held.wipe()
+        log("refused: sources: a stick's components are built on the machine that changes it")
+        return 2
     if held.passphrase is None:
         log("refused: passphrase: the stick's passphrase is needed to open it")
         return 2

@@ -215,12 +215,16 @@ password-free login and SSH keys, root, the disk passphrase and recovery key, re
 locale, keymap, time zone, Wi-Fi, tuning, the desktop session and nightly updates can all change.
 Empty password fields keep what the node has. Changes that need a reboot or a new login are listed
 afterwards. The hostname and the package snapshot belong to the stick itself and stay as they are.
+When the change adds components built from source (AUR, Git, a PKGBUILD), the summary asks where to
+build them: on this machine, with the packages sent to the node, or on the node itself. Either way
+they are built in a clean chroot, as for a new stick.
 
 A stick that is not running can be changed the same way. The target page marks a WraithDock stick
 it finds, and **Change this stick instead…** (or `wraithdock-stick wizard --stick /dev/sdX`) opens
 it with its passphrase instead of erasing it. Apply changes its system in a chroot under the
 administrator prompt creation uses. What needs a running system, such as reloading Wi-Fi or
-starting a service now, happens when it next boots.
+starting a service now, happens when it next boots. Its components built from source are always
+built on this machine.
 
 | Security on a node | Summary on a node |
 | --- | --- |

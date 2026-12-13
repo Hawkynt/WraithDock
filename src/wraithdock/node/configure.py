@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -22,7 +23,8 @@ from wraithdock.stick import build, model, reconfigure, secrets
 MANIFEST = "var/lib/wraithdock/manifest.json"
 # The request's own start: sudo reads the password line before it only when PAM asks for one (an
 # empty password is accepted unasked), so whatever precedes the mark is dropped, never parsed.
-MARK = b"WRAITHDOCK-CONFIG-1\n"
+MARK = b"WRAITHDOCK-CONFIG-2\n"  # 2: options and packages built elsewhere follow the profiles
+PACKAGE = re.compile(r"^[A-Za-z0-9@_+][A-Za-z0-9@._+-]*\.pkg\.tar\.[a-z0-9]+$")
 
 
 def networks() -> list[str]:
@@ -50,11 +52,36 @@ def frame(*parts: bytes) -> bytes:
     return b"".join(len(p).to_bytes(4, "big") + p for p in parts)
 
 
-def request(base: model.StickConfig, new: model.StickConfig, held: secrets.Secrets) -> bytes:
-    """What the client sends after the sudo password line (IMG-46)."""
-    return (
-        MARK + frame(model.dumps(base).encode(), model.dumps(new).encode()) + (secrets.stream(held))
-    )
+def request(
+    base: model.StickConfig,
+    new: model.StickConfig,
+    held: secrets.Secrets,
+    sources: str = "here",
+    packages: dict[str, bytes] | None = None,
+) -> bytes:
+    """What the client sends after the sudo password line (IMG-46): the two profiles, where
+    source components are built (#208), the packages built here if any, then the secrets."""
+    built = packages or {}
+    options = json.dumps({"sources": sources, "packages": list(built)}).encode()
+    profiles = frame(model.dumps(base).encode(), model.dumps(new).encode(), options)
+    return MARK + profiles + frame(*built.values()) + secrets.stream(held)
+
+
+def parse(
+    request: bytes,
+) -> tuple[model.StickConfig, model.StickConfig, str, dict[str, bytes], secrets.Secrets]:
+    at = request.find(MARK)
+    if at < 0 or b"\n" in request[: max(at - 1, 0)]:
+        raise ValueError("not a configuration request")
+    (base_text, new_text, options_text), rest = unframe(request[at + len(MARK) :], 3)
+    options = json.loads(options_text)
+    sources, names = str(options.get("sources", "here")), [str(n) for n in options["packages"]]
+    if sources not in reconfigure.SOURCES or not all(PACKAGE.match(n) for n in names):
+        raise ValueError("a request names an unknown build place or package file")
+    blobs, rest = unframe(rest, len(names))
+    base, new = model.loads(base_text.decode()), model.loads(new_text.decode())
+    built = dict(zip(names, blobs, strict=True))
+    return base, new, sources, built, secrets.from_stream_bytes(rest)
 
 
 def unframe(data: bytes, count: int) -> tuple[list[bytes], bytes]:
@@ -100,12 +127,7 @@ def apply(
 ) -> int:
     """`shape` turns the node's plan into what runs: as it is on a node, `for_stick` on a stick
     at rest (IMG-47)."""
-    at = request.find(MARK)
-    if at < 0 or b"\n" in request[: max(at - 1, 0)]:
-        raise ValueError("not a configuration request")
-    (base_text, new_text), rest = unframe(request[at + len(MARK) :], 2)
-    base, new = model.loads(base_text.decode()), model.loads(new_text.decode())
-    held = secrets.from_stream_bytes(rest)
+    base, new, sources, packages, held = parse(request)
     try:
         given = reconfigure.Given.of(held)
         if found := reconfigure.problems(base, new, given):
@@ -113,15 +135,22 @@ def apply(
                 log(f"refused: {p.field}: {p.message}")
             return 2
         fstab = (root / "etc/fstab").read_text() if (root / "etc/fstab").exists() else ""
-        plan = reconfigure.plan(base, new, given, fstab)
+        plan = reconfigure.plan(base, new, given, fstab, sources=sources)
         plan.steps = shape(plan.steps)
-        for name in plan.skipped:
-            log(f"skipped: {name}: built from source, which only a new stick does")
+        if plan.sources and sources == "sent" and not packages:
+            log(f"refused: packages: {', '.join(plan.sources)} were to be sent, and none came")
+            return 2
         if not plan.steps:
             record(root, new)
             log("nothing to change")
             return 0
-        values = {}
+        values = {"root": str(root)}
+        if packages:  # built on the client: staged where the install step takes them from
+            staged = root / reconfigure.STAGED.lstrip("/")
+            shutil.rmtree(staged, ignore_errors=True)
+            staged.mkdir(parents=True)
+            for name, blob in packages.items():
+                (staged / name).write_bytes(blob)
         if any(reconfigure.DISK in a for s in plan.steps for a in s.argv):
             from wraithdock.node import luks
 

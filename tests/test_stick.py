@@ -1293,3 +1293,20 @@ def test_a_cut_off_download_is_tried_again(tmp_path: Path) -> None:
                           | {"RETRY_PAUSE": "0"})  # fmt: skip
     assert done.returncode == 0 and counter.read_text().strip() == "2", done.stderr
     assert "pacstrap failed, trying again (1 of 2)" in done.stderr
+
+
+def test_build_sources_takes_a_stage_the_repositories_and_the_specs() -> None:
+    args = cli.parser().parse_args(
+        [
+            "build-sources",
+            "--stage",
+            "/x",
+            "--repositories",
+            "chaotic",
+            "--",
+            "a",
+            "git+https://h/b.git",
+        ]
+    )
+    assert args.stage == Path("/x") and args.repositories == "chaotic"
+    assert args.specs == ["a", "git+https://h/b.git"]

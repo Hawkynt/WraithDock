@@ -114,6 +114,10 @@ def parser() -> argparse.ArgumentParser:
     bt.add_argument("--hostname", required=True)
     bt.add_argument("--kernel", required=True)
     bt.add_argument("--options", required=True)
+    bb = sub.add_parser("build-sources", help="build source components for a node (#208)")
+    bb.add_argument("--stage", type=Path, required=True)
+    bb.add_argument("--repositories", default="")
+    bb.add_argument("specs", nargs="+")
     rp = sub.add_parser("read-profile", help="print an existing stick's profile (IMG-47)")
     rp.add_argument("--device", required=True)
     ch = sub.add_parser("change", help="apply the wizard's change to an existing stick (IMG-47)")
@@ -122,6 +126,33 @@ def parser() -> argparse.ArgumentParser:
     m.add_argument("root", type=Path)
     m.add_argument("--workloads", default="")
     return p
+
+
+def build_sources(args: argparse.Namespace) -> int:  # pragma: no cover - root, clean chroot
+    """#208: what a node change needs from source, built here in a clean chroot as for a stick;
+    the stage is handed back to the user who asked, who sends the packages."""
+    from wraithdock.stick import sources
+
+    if os.geteuid() != 0:
+        print("building in a clean chroot needs root: run it through pkexec", file=sys.stderr)
+        return 4
+    stage: Path = args.stage
+    conf = stage / "pacman.conf"
+    repositories = tuple(r for r in args.repositories.split(",") if r)
+    conf.write_text(build.pacman_conf("", repositories))
+    code = 0
+    try:
+        for spec in args.specs:
+            print(f"==> build {spec} from source", flush=True)
+            record = sources.build(sources.parse(spec), stage, sources.CACHE, conf)
+            print(f"{spec}: {record['commit']} {', '.join(record['packages'])}", flush=True)
+    except (sources.BuildError, ValueError, subprocess.CalledProcessError) as e:
+        print(f"failed: {e}", flush=True)
+        code = 1
+    finally:
+        if user := secrets.invoker():
+            subprocess.run(["chown", "-R", f"{user}:", str(stage)], check=False)
+    return code
 
 
 def existing(args: argparse.Namespace) -> int:  # pragma: no cover - root and a stick
@@ -391,6 +422,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         bootart.install(args.root, args.hostname, entries, args.options)
     elif args.command == "install-self":
         install_self(args.root)
+    elif args.command == "build-sources":
+        return build_sources(args)
     elif args.command in ("read-profile", "change"):
         return existing(args)
     elif args.command == "manifest":

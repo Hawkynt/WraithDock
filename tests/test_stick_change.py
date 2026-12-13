@@ -85,6 +85,10 @@ def test_change_opens_the_stick_and_hands_the_request_to_the_node_s_apply(
     bare = configure.request(BASE, BASE, secrets.Secrets())
     assert change.change("/dev/sdb", bare, lines.append) == 2
     assert lines == ["refused: passphrase: the stick's passphrase is needed to open it"]
+    sent = configure.request(BASE, BASE, held, "sent", {"a-1-1-any.pkg.tar.zst": b""})
+    lines.clear()
+    assert change.change("/dev/sdb", sent, lines.append) == 2  # a stick builds here (#208)
+    assert lines and lines[0].startswith("refused: sources:")
 
 
 def test_a_stick_made_before_profiles_is_read_back(tmp_path: Path) -> None:
