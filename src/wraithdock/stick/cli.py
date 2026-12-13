@@ -106,6 +106,11 @@ def parser() -> argparse.ArgumentParser:
     cd.add_argument("root", type=Path)
     s = sub.add_parser("install-self", help=argparse.SUPPRESS)
     s.add_argument("root", type=Path)
+    bt = sub.add_parser("boot-theme", help=argparse.SUPPRESS)
+    bt.add_argument("root", type=Path)
+    bt.add_argument("--hostname", required=True)
+    bt.add_argument("--kernel", required=True)
+    bt.add_argument("--options", required=True)
     m = sub.add_parser("manifest", help=argparse.SUPPRESS)
     m.add_argument("root", type=Path)
     m.add_argument("--workloads", default="")
@@ -346,6 +351,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         for name in servers.localhost_only(args.root):
             print(f"{name}: {servers.NOTE}")
+    elif args.command == "boot-theme":
+        from wraithdock.stick import bootart
+
+        entries = build.boot_entries(args.hostname, args.kernel)
+        bootart.install(args.root, args.hostname, entries, args.options)
     elif args.command == "install-self":
         install_self(args.root)
     elif args.command == "manifest":

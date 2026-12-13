@@ -1,7 +1,7 @@
 """Stick creation (PRD-02 IMG-01..10, 16, 18, 21, 26..28, 33, 36..41; PRD-08 PROF-16, 19, 26).
 
 `plan()` turns a validated configuration into an ordered list of steps: argv lists for upstream
-tools (sfdisk, cryptsetup, mkfs, pacstrap, arch-chroot, bootctl, ssh-keygen) and files rendered
+tools (sfdisk, cryptsetup, mkfs, pacstrap, arch-chroot, ssh-keygen) and files rendered
 into the new root. The builder picks every UUID itself, so the plan is complete before anything
 runs: `--dry-run` prints exactly what a real run executes (IMG-13). Secrets reach tools only on
 stdin (IMG-14).
@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from wraithdock.stick import sources
+from wraithdock.stick import bootart, sources
 from wraithdock.stick.model import StickConfig
 from wraithdock.stick.secrets import Secrets
 from wraithdock.stick.workloads import Selection
@@ -109,8 +109,10 @@ def cmdline(config: StickConfig, ids: Ids, serial_console: bool = False) -> str:
         "noresume",
         "quiet",
     ]
-    if serial_console:
-        args += ["console=tty0", "console=ttyS0,115200"]
+    if serial_console:  # the plain prompt on the serial line, where the tests type (IMG-33)
+        args += ["console=tty0", "console=ttyS0,115200", "plymouth.enable=0"]
+    else:  # the themed prompt (IMG-44)
+        args.append("splash")
     return " ".join(args)
 
 
@@ -136,25 +138,31 @@ def mkinitcpio(config: StickConfig) -> str:
     return (
         "MODULES=(usb_storage uas xhci_pci ehci_pci ahci nvme sd_mod btrfs)\n"
         "BINARIES=()\nFILES=()\n"
-        "HOOKS=(base systemd keyboard sd-vconsole microcode modconf block sd-encrypt filesystems"
-        f" fsck{' systemd-tool' if config.remote_unlock else ''})\n"
+        "HOOKS=(base systemd plymouth keyboard sd-vconsole microcode modconf block sd-encrypt"
+        f" filesystems fsck{' systemd-tool' if config.remote_unlock else ''})\n"
     )
 
 
-def loader_entries(config: StickConfig, ids: Ids, serial_console: bool) -> dict[str, str]:
-    kernel, args = config.tuning.kernel, cmdline(config, ids, serial_console)
+def boot_entries(hostname: str, kernel: str) -> list[bootart.Entry]:
+    """The kernel and the one before it, under the stick's name (IMG-10, IMG-33)."""
+    return [
+        bootart.Entry(hostname, f"vmlinuz-{kernel}", f"initramfs-{kernel}.img",
+                      "os_wraithdock.png"),
+        bootart.Entry(f"{hostname} (previous kernel)", f"vmlinuz-{kernel}-previous",
+                      f"initramfs-{kernel}-previous.img", "os_previous.png"),
+    ]  # fmt: skip
 
-    def entry(title: str, suffix: str) -> str:
-        return (
-            f"title   {config.hostname} ({title})\nlinux   /vmlinuz-{kernel}{suffix}\n"
-            f"initrd  /initramfs-{kernel}{suffix}.img\noptions {args}\n"
-        )
 
-    return {
-        "boot/loader/loader.conf": "default wraithdock.conf\ntimeout 3\neditor no\n",
-        "boot/loader/entries/wraithdock.conf": entry(kernel, ""),
-        "boot/loader/entries/wraithdock-previous.conf": entry("previous kernel", "-previous"),
-    }
+REFIND_HOOK = f"""[Trigger]
+Type = Package
+Operation = Upgrade
+Target = refind
+
+[Action]
+Description = Updating rEFInd on the removable path (IMG-03)
+When = PostTransaction
+Exec = /usr/bin/install -m 0644 /usr/share/refind/refind_x64.efi /boot/{bootart.ESP_DIR}/BOOTX64.EFI
+"""
 
 
 PREVIOUS_KERNEL_HOOK = """[Trigger]
@@ -322,6 +330,7 @@ def system_files(config: StickConfig, ids: Ids, target: Target) -> dict[str, str
         "usr/local/lib/wraithdock/keep-previous-kernel.sh": KEEP_PREVIOUS_KERNEL,
         "etc/pacman.d/hooks/90-wraithdock-previous-modules.hook": PREVIOUS_MODULES_HOOK,
         "usr/local/lib/wraithdock/restore-previous-modules.sh": RESTORE_PREVIOUS_MODULES,
+        "etc/pacman.d/hooks/95-wraithdock-refind.hook": REFIND_HOOK,
     }
 
 
@@ -481,6 +490,7 @@ def plan(
         Step("mount the ESP", ("mount", "--mkdir", "-o", "umask=0077", esp, f"{MNT}/boot")),
     ]
     packages = [*selection.packages, t.kernel, f"{t.kernel}-headers"]
+    packages += ["refind", "plymouth", "ttf-dejavu"]  # the boot menu and prompt (IMG-03, 44)
     packages += ["dkms"] if any("dkms" in spec for spec in selection.aur) else []
     packages += ["mkinitcpio-systemd-tool", "dropbear"] if config.remote_unlock else []
     steps += [
@@ -710,14 +720,22 @@ def plan(
                 mode=0o644,
             )
         )
-    for name, content in loader_entries(config, ids, serial_console).items():
-        steps.append(Step(f"write /{name}", file=name, content=content))
     steps += [
-        Step("initramfs (generic)", (*chroot, "mkinitcpio", "-P")),
         Step(
-            "systemd-boot on the removable path",
-            (*chroot, "bootctl", "install", "--esp-path=/boot", "--no-variables", "--graceful"),
-        ),
+            "rEFInd on the removable path and the boot theme (IMG-03, IMG-44)",
+            (
+                *SELF,
+                "boot-theme",
+                MNT,
+                "--hostname",
+                config.hostname,
+                "--kernel",
+                config.tuning.kernel,
+                "--options",
+                cmdline(config, ids, serial_console),
+            ),
+        ),  # fmt: skip
+        Step("initramfs (generic)", (*chroot, "mkinitcpio", "-P")),
         Step("clean the package cache", (*chroot, "pacman", "-Scc", "--noconfirm")),
         Step("manifest", (*SELF, "manifest", MNT, "--workloads", ",".join(config.workloads))),
         Step(  # pacstrap -K leaves gpg-agent/dirmngr holding the target's keyring open

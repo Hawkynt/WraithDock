@@ -331,10 +331,16 @@ def test_plan_encrypts_by_uuid_and_feeds_secrets_on_stdin() -> None:
     assert all("passphrase" not in " ".join(s.argv) for s in steps)
     fstab = next(s for s in steps if s.file == "etc/fstab").content
     assert f"UUID={ids.btrfs} / btrfs noatime" in fstab and "/dev/" not in fstab
-    entry = next(s for s in steps if s.file == "boot/loader/entries/wraithdock.conf").content
-    assert f"rd.luks.name={ids.luks}=wd-forge" in entry and "noresume" in entry
-    assert any(s.argv[-3:] == ("--esp-path=/boot", "--no-variables", "--graceful") for s in steps)
-    assert "autodetect" not in next(s for s in steps if s.file == "etc/mkinitcpio.conf").content
+    theme = next(s for s in steps if "boot-theme" in s.argv)  # rEFInd and Plymouth (IMG-03, 44)
+    options = theme.argv[theme.argv.index("--options") + 1]
+    assert f"rd.luks.name={ids.luks}=wd-forge" in options and "noresume" in options
+    assert "splash" in options.split() and not any("bootctl" in s.argv for s in steps)
+    order = [s.what for s in steps]
+    assert order.index(theme.what) < order.index("initramfs (generic)")  # the theme goes in
+    hooks = next(s for s in steps if s.file == "etc/mkinitcpio.conf").content
+    assert "autodetect" not in hooks and "systemd plymouth keyboard" in hooks
+    pacstrap = next(s for s in steps if "pacstrap" in s.argv)
+    assert {"refind", "plymouth"} <= set(pacstrap.argv)
 
 
 def test_stick_gets_its_own_pacman_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
