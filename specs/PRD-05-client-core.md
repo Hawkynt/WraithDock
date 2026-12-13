@@ -40,7 +40,7 @@ States per node: `DISCOVERED → BOUND → CONNECTING → SYNCHRONIZING → ONLI
 | ID | Requirement |
 | --- | --- |
 | CLI-13 | **MUST** expose a D-Bus session API `io.github.hawkynt.WraithDock1` (or a Unix socket at `$XDG_RUNTIME_DIR/wraithdock.sock` with JSON lines). It carries methods for every CLI verb and signals for state changes. |
-| CLI-14 | **MUST** provide the CLI verbs: `discover`, `add`, `bind`, `nodes`, `terminal`, `run --gui/--tui/--job`, `sessions`, `disconnect`, `reconnect`, `stop`, `unbind`, `ssh`, `update` (PRD-08), `doctor`. All support `--json`. |
+| CLI-14 | **MUST** provide the CLI verbs: `discover`, `add`, `bind`, `nodes`, `terminal`, `run --gui/--tui/--job`, `sessions`, `disconnect`, `reconnect`, `stop`, `unbind`, `ssh`, `update` (PRD-08), `doctor`. All support `--json`. `add` takes what the user knows, an address or a name (a bare name is also tried as `<name>.local`), and tells a node met before by its host key: that node gets the address first, a new one is registered for binding. |
 | CLI-15 | **MUST** have `bind` accept a QR payload (`--qr-image <file>`, decoded locally with zbar) or a manual code, and show the fingerprint for confirmation before submitting (TRUST-06). |
 | CLI-16 | **MUST** have `doctor` print the versions (ssh, xpra, tmux, avahi), the registry schema, per-node state with the last error, and certificate expiry. Never secrets. |
 | CLI-17 | **MUST** use documented exit codes: 0 ok, 2 usage, 3 node offline, 4 auth, 5 host key, 6 remote error. |

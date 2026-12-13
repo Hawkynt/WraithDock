@@ -43,6 +43,7 @@ Make bound nodes feel like part of the local desktop. That means a node manager 
 | --- | --- |
 | DESK-17 | **MUST** support `--screenshot-demo=<scenario>:<output.png>`, which opens the real UI with a fake client-service backend in a deterministic state and writes the image (no network, no secrets). |
 | DESK-18 | **MUST** cover these scenarios: node manager (hero), binding, node console (synthetic QR), app catalog, disconnected window (needs Relay, PRD-07), reconciliation/recovery, settings. |
+| DESK-19 | **MUST** let the manager do without a terminal: **Add node…** (a name or an address, then binding when the node is new), **Unbind** per node, **Create a stick…** (the stick wizard), and with no node yet a welcome that names the three steps from stick to node. |
 
 ## Acceptance criteria
 
