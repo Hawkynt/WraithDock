@@ -220,20 +220,14 @@ def launch(
         display = free_display(used)
         _start(desktop_argv(display, argv))
         return f"desktop:{display}:{argv[0]}"
-    if kind == "tui":
+    if kind == "tui":  # its own session: the client opens a terminal on it, it ends with the app
         _ensure_tmux()
+        stem = re.sub(r"[^A-Za-z0-9_-]", "", Path(argv[0]).name)[:24] or "app"
+        name = f"{stem}-{os.urandom(2).hex()}"
         out = _run(
-            "tmux",
-            "new-window",
-            "-P",
-            "-F",
-            "#{session_name}:#{window_id}",
-            "-t",
-            "wd",
-            "--",
-            *argv,
+            "tmux", "new-session", "-d", "-P", "-F", "#{session_name}", "-s", name, "--", *argv
         )
-        return f"tui:{out.strip()}"
+        return f"tui:{out.strip() or name}"
     if kind == "job":
         unit = f"wd-job-{os.urandom(4).hex()}"
         _start(["systemd-run", "--user", "--collect", f"--unit={unit}", "--", *argv])
@@ -336,8 +330,10 @@ def launch_waiting(
 def stop(session: str) -> None:
     """Terminates exactly the named workload (NODE-12)."""
     kind, _, rest = session.partition(":")
-    if kind == "tui":
+    if kind == "tui" and ":" in rest:  # a window in a shared session, from before
         subprocess.run(["tmux", "kill-window", "-t", rest], check=True)
+    elif kind == "tui":
+        subprocess.run(["tmux", "kill-session", "-t", rest], check=True)
     elif kind == "job" and rest.startswith("wd-job-"):
         subprocess.run(["systemctl", "--user", "stop", rest], check=True)
     elif kind == "desktop":

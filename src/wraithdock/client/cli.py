@@ -478,12 +478,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             node = reg.get(args.node)
             if probe(reg, node) != ssh.EXIT_OK:  # DESK-10: a diagnostic, no remote workload
                 return diagnose(reg, node)
-            bridge = ["wraithdock", "attach", "--node-id", node.id, "--session", args.session]
-            if terminal_emulator() == ["vte"]:  # DESK-15: the embedded terminal
-                bridge = [sys.executable, "-m", "wraithdock.client.vte", node.id, args.session]
-                subprocess.Popen(bridge, start_new_session=True)
-            else:
-                subprocess.Popen([*terminal_emulator(), *bridge], start_new_session=True)
+            open_terminal(node, args.session)
         elif cmd == "attach":
             from wraithdock.client import service
 
@@ -535,6 +530,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             reply = ssh.rpc(node, "launch", body | {"wait": args.wait}, timeout=20 + args.wait)
             if (args.kind or "gui") == "gui":
                 attach(node)  # nothing when the relay runs; else the display exists by now
+            session = str(reply.get("session", ""))
+            if session.startswith("tui:") and ":" not in session[4:]:  # its own tmux session
+                open_terminal(node, session[4:])  # shown here; it closes when the app quits
             if args.kind == "desktop":  # CMP-04: stock Xpra shows the one desktop window
                 display = str(reply["session"]).split(":")[1]
                 subprocess.Popen(
@@ -774,6 +772,16 @@ def add(reg: registry.Registry, target: str) -> tuple[registry.Node, bool]:
     node = registry.Node(id=ssh.new_client_id(), name=name, addresses=[address, *named], port=port)
     reg.save(node)
     return node, False
+
+
+def open_terminal(node: registry.Node, session: str) -> None:
+    """A terminal window here on one tmux session of the node (DESK-13, 15)."""
+    bridge = ["wraithdock", "attach", "--node-id", node.id, "--session", session]
+    if terminal_emulator() == ["vte"]:  # DESK-15: the embedded terminal
+        bridge = [sys.executable, "-m", "wraithdock.client.vte", node.id, session]
+        subprocess.Popen(bridge, start_new_session=True)
+    else:
+        subprocess.Popen([*terminal_emulator(), *bridge], start_new_session=True)
 
 
 def attach(node: registry.Node) -> None:

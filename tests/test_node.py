@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import secrets
 import shutil
 import subprocess
@@ -1023,3 +1024,26 @@ def test_an_app_gets_its_remote_display_arguments_only_there(
     args.write_text("not json")  # a broken file never stops a start
     sessions.launch("gui", "blender.desktop")
     assert started[-1][-1] == "blender"
+
+
+def test_a_terminal_app_gets_its_own_tmux_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The client opens a terminal on exactly that session; it ends, and the terminal closes,
+    when the app quits. A window in the shared session had no terminal to show it."""
+    ran: list[tuple[str, ...]] = []
+    monkeypatch.setattr(sessions, "_ensure_tmux", lambda: None)
+
+    def tmux(*argv: str) -> str:
+        ran.append(argv)
+        return argv[argv.index("-s") + 1] + "\n"
+
+    monkeypatch.setattr(sessions, "_run", tmux)
+    session = sessions.launch("tui", argv=["/usr/bin/btop", "--utf-force"])
+    name = session.removeprefix("tui:")
+    assert re.fullmatch(r"btop-[0-9a-f]{4}", name)
+    assert ran[-1][:4] == ("tmux", "new-session", "-d", "-P")
+    assert ran[-1][-3:] == ("--", "/usr/bin/btop", "--utf-force")
+    stopped: list[list[str]] = []
+    monkeypatch.setattr(subprocess, "run", lambda argv, **_: stopped.append(argv))
+    sessions.stop(session)
+    sessions.stop("tui:wd:@6")  # a window from before: only that window
+    assert stopped == [["tmux", "kill-session", "-t", name], ["tmux", "kill-window", "-t", "wd:@6"]]
