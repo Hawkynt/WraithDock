@@ -49,6 +49,7 @@ def test_the_script_is_valid_bash_and_refuses_root() -> None:
     text = script.read_text()
     assert text.startswith("#!/usr/bin/env bash\n") and "set -euo pipefail" in text
     assert "EUID -eq 0" in text  # makepkg refuses root; the script asks for sudo itself
+    assert 'PATH="/usr/bin:$PATH"' in text  # never a pyenv/conda/venv python ahead of the system
 
 
 def test_fish_completions_come_from_the_parser() -> None:
