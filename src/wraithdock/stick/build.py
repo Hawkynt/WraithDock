@@ -298,6 +298,14 @@ def keyboard_files(keymap: str) -> dict[str, str]:
     }
 
 
+REMOTE_ARGS = "usr/share/wraithdock/remote-args.json"  # read by the node's launch (NODE-11)
+
+
+def remote_args_json(args: Mapping[str, tuple[str, ...]]) -> str:
+    apps = {app: list(extra) for app, extra in sorted(args.items())}
+    return json.dumps({"schema": 1, "apps": apps}) + "\n"
+
+
 def terminal_app_files(apps: Mapping[str, str]) -> dict[str, tuple[str, str]]:
     """PROF-30: a desktop entry per command-line program a workload offers, so the node's app
     list (NODE-10) shows it and opens it in a terminal. fish runs it: its PATH has ~/.local/bin,
@@ -734,6 +742,15 @@ def plan(
                 "MCP servers for the agents",
                 file="usr/share/wraithdock/agents/mcp.json",
                 content=json.dumps({"schema": 1, "servers": selection.mcp}) + "\n",
+                mode=0o644,
+            )
+        )
+    if selection.remote_args:  # NODE-11: what an app needs on the remote display
+        steps.append(
+            Step(
+                "app arguments on the remote display",
+                file=REMOTE_ARGS,
+                content=remote_args_json(selection.remote_args),
                 mode=0o644,
             )
         )

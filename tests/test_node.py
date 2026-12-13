@@ -996,3 +996,30 @@ def test_a_launcher_that_hands_off_and_exits_cleanly_is_still_waited_for() -> No
     assert sessions.child_exit(info, 111) == 0
     assert sessions.child_exit(info, 222) == 134
     assert sessions.child_exit(info, 333) is None
+
+
+def test_an_app_gets_its_remote_display_arguments_only_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Blender's Vulkan backend cannot present on Xpra's virtual display: started there it
+    takes OpenGL, as the 3D workload says; the node's own screen keeps its default."""
+    apps = tmp_path / "applications"
+    apps.mkdir()
+    (apps / "blender.desktop").write_text(
+        "[Desktop Entry]\nType=Application\nName=Blender\nExec=blender %F\n"
+    )
+    args = tmp_path / "remote-args.json"
+    args.write_text(
+        json.dumps({"schema": 1, "apps": {"blender.desktop": ["--gpu-backend", "opengl"]}})
+    )
+    read = sessions.desktop_entries
+    monkeypatch.setattr(sessions, "desktop_entries", lambda: read([apps]))
+    started: list[list[str]] = []
+    monkeypatch.setattr(sessions, "ensure_display", lambda _d: None)
+    monkeypatch.setattr(sessions, "_start", started.append)
+    monkeypatch.setattr(sessions, "REMOTE_ARGS", args)
+    sessions.launch("gui", "blender.desktop")
+    assert started[-1][-3:] == ["blender", "--gpu-backend", "opengl"]
+    args.write_text("not json")  # a broken file never stops a start
+    sessions.launch("gui", "blender.desktop")
+    assert started[-1][-1] == "blender"

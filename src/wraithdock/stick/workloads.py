@@ -98,6 +98,8 @@ class Workload:
     skill: str = ""  # what an agent should know beyond the package list (PROF-27)
     # command -> name: in the node's app list, opened in a terminal (PROF-30)
     terminal_apps: Mapping[str, str] = field(default_factory=dict)
+    # desktop id -> extra arguments when it starts on the remote display (NODE-11)
+    remote_args: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 REPOSITORIES = ("multilib",)
@@ -113,6 +115,11 @@ def parse(workload_id: str, text: str) -> Workload:
     licences = dict(data.pop("licences", {}))
     mcp = {name: tuple(argv) for name, argv in data.pop("mcp", {}).items()}
     terminal_apps = {str(c): str(n) for c, n in data.pop("terminal_apps", {}).items()}
+    remote_args: dict[str, tuple[str, ...]] = {}
+    for app, extra in data.pop("remote_args", {}).items():
+        if not isinstance(extra, list) or not all(isinstance(a, str) for a in extra):
+            raise ValueError(f"workload {workload_id}: remote_args of {app} is a list of words")
+        remote_args[str(app)] = tuple(extra)
     if odd := [c for c in terminal_apps if not COMMAND.fullmatch(c)]:
         raise ValueError(f"workload {workload_id}: terminal_apps are command names, not {odd}")
     lists = {k: tuple(v) for k, v in data.items() if isinstance(v, list)}
@@ -126,6 +133,7 @@ def parse(workload_id: str, text: str) -> Workload:
         licences=licences,
         mcp=mcp,
         terminal_apps=terminal_apps,
+        remote_args=remote_args,
     )
 
 
@@ -167,6 +175,7 @@ class Selection:
     mcp: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # server -> argv
     skills: Mapping[str, str] = field(default_factory=dict)  # workload -> SKILL.md
     terminal_apps: Mapping[str, str] = field(default_factory=dict)  # command -> name
+    remote_args: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # desktop id -> args
 
 
 def skill(
@@ -255,6 +264,7 @@ def resolve(config: StickConfig, workloads: Mapping[str, Workload]) -> Selection
         repositories=tuple(sorted({r for w in chosen for r in w.repositories})),
         mcp={n: argv for w in chosen for n, argv in w.mcp.items()},
         terminal_apps={c: n for w in chosen for c, n in w.terminal_apps.items()},
+        remote_args={a: x for w in chosen for a, x in w.remote_args.items()},
         skills={
             w.id: skill(
                 w,

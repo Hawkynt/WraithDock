@@ -22,6 +22,7 @@ from typing import Any
 from wraithdock import __version__
 
 DISPLAY = 100
+REMOTE_ARGS = Path("/usr/share/wraithdock/remote-args.json")  # from the workloads (NODE-11)
 FIELD_CODE = re.compile(r"^%[fFuUdDnNickvm]$")
 
 
@@ -174,6 +175,16 @@ def exec_argv(exec_line: str) -> list[str]:
     return [a.replace("%%", "%") for a in shlex.split(exec_line) if not FIELD_CODE.match(a)]
 
 
+def remote_args(app_id: str) -> list[str]:
+    """What the workloads add to this app's command on the remote display; a missing or
+    broken file adds nothing rather than stopping the start."""
+    try:
+        extra = json.loads(REMOTE_ARGS.read_text()).get("apps", {}).get(app_id, [])
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [a for a in extra if isinstance(a, str)] if isinstance(extra, list) else []
+
+
 def gui_argv(display: int, argv: list[str]) -> list[str]:
     """`xpra control` would take the app's own options (`-x`, `--title`) as its own."""
     return ["xpra", "control", f":{display}", "start", "--", *argv]
@@ -196,6 +207,8 @@ def launch(
             raise LookupError(f"no application {app_id!r}")
         argv = exec_argv(entry["exec"])
         kind = "tui" if entry["terminal"] == "true" and kind == "gui" else kind
+        if kind in ("gui", "desktop") and argv:  # the remote display, not the node's own screen
+            argv = [argv[0], *remote_args(app_id), *argv[1:]]
     if not argv or not all(isinstance(a, str) for a in argv):
         raise ValueError("launch needs an argv list of strings")
     if kind == "gui":

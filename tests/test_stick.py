@@ -1380,3 +1380,18 @@ def test_a_terminal_app_must_be_a_plain_command_name() -> None:
     assert workloads.parse("x", text + 'tool = "Tool"\n').terminal_apps == {"tool": "Tool"}
     with pytest.raises(ValueError, match="terminal_apps"):
         workloads.parse("x", text + '"rm -rf ~" = "Gone"\n')
+
+
+def test_the_3d_workload_starts_blender_with_opengl_on_the_remote_display() -> None:
+    """NODE-11: written where the node's launch reads it, for the selected workloads only."""
+    catalog = workloads.catalog()
+    assert catalog["3d"].remote_args["blender.desktop"] == ("--gpu-backend", "opengl")
+    config = replace(DEV, workloads=("core", "3d"))
+    selection = workloads.resolve(config, catalog)
+    steps = build.plan(config, selection, build.Target("x.img", 2**35, image=True), build.Ids())
+    files = {s.file: s.content for s in steps if s.file}
+    written = json.loads(files["usr/share/wraithdock/remote-args.json"])
+    assert written == {"schema": 1, "apps": {"blender.desktop": ["--gpu-backend", "opengl"]}}
+    with pytest.raises(ValueError, match="remote_args"):
+        workloads.parse("x", 'schema = 1\nname = "x"\ndescription = "x"\n'
+                        '[remote_args]\n"blender.desktop" = "--gpu-backend opengl"\n')  # fmt: skip

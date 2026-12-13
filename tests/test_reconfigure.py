@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -243,3 +244,17 @@ def test_terminal_apps_follow_their_workload() -> None:
     dropped = reconfigure.plan(new, BASE, Given(), FSTAB)
     rm = next(a for a in argvs(dropped) if a[:2] == ("rm", "-rf"))
     assert "/usr/share/applications/wraithdock-claude.desktop" in rm
+
+
+def test_remote_display_arguments_follow_their_workload() -> None:
+    new = replace(BASE, workloads=(*BASE.workloads, "3d"))
+    assert (
+        "blender.desktop"
+        in files(reconfigure.plan(BASE, new, Given(), FSTAB))[
+            "usr/share/wraithdock/remote-args.json"
+        ]
+    )
+    dropped = files(reconfigure.plan(new, BASE, Given(), FSTAB))[
+        "usr/share/wraithdock/remote-args.json"
+    ]
+    assert json.loads(dropped) == {"schema": 1, "apps": {}}

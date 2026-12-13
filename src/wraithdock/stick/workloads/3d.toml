@@ -16,5 +16,8 @@ a preview. The `blender` MCP server talks to a running Blender with its add-on e
 (/usr/share/mcp-for-blender/addon.py).
 """
 
+[remote_args]  # NODE-11: Vulkan cannot present on Xpra's virtual display; the node's own screen can
+"blender.desktop" = ["--gpu-backend", "opengl"]
+
 [mcp]  # PROF-27
 blender = ["mcp-for-blender"]
