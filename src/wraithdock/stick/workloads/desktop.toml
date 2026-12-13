@@ -4,7 +4,7 @@ description = "A local session for PCs with a screen: tileWin, KDE Plasma, GNOME
 packages = []  # the session and display manager follow the wizard's choice
 optional = ["plasma-meta", "gnome", "xfce4", "xfce4-goodies"]
 aur = []
-aur_optional = ["git+https://github.com/KsmBl/tileWin.git#subdir=packaging/aur"]
+aur_optional = ["git+https://github.com/KsmBl/tileWin.git#subdir=packaging/aur&release=latest"]
 services = []
 services_disabled = []
 requires = []

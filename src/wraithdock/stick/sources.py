@@ -53,6 +53,8 @@ class Source:
     kind: str  # aur | git | dir
     location: str  # clone URL, or the PKGBUILD directory on the builder
     subdir: str = ""  # where the PKGBUILD is inside the repository (`#subdir=`)
+    # `latest`: built at the repository's newest release tag, whatever version the PKGBUILD pins
+    release: str = ""
 
 
 def _name(name: str) -> str:
@@ -67,7 +69,8 @@ def bundled(name: str) -> Path:
 
 
 def parse(spec: str) -> Source:
-    """`name` or `aur:name` (AUR), `git+https://…[#subdir=path]` (a repository with a PKGBUILD),
+    """`name` or `aur:name` (AUR), `git+https://…[#subdir=path][&release=latest]` (a repository
+    with a PKGBUILD, optionally built at its newest release tag),
     `/abs/dir`, or `wd:name` (a PKGBUILD bundled with the stick tool)."""
     if spec.startswith("wd:"):
         here = bundled(spec.removeprefix("wd:"))
@@ -76,13 +79,21 @@ def parse(spec: str) -> Source:
         return Source(here.name, "dir", str(here))
     if spec.startswith("git+"):
         url, _, fragment = spec.removeprefix("git+").partition("#")
-        subdir = fragment.removeprefix("subdir=") if fragment else ""
-        if fragment and (subdir == fragment or not SUBDIR.match(subdir) or ".." in subdir):
+        fields = dict(part.partition("=")[::2] for part in fragment.split("&")) if fragment else {}
+        subdir, release = fields.pop("subdir", ""), fields.pop("release", "")
+        if (
+            fields
+            or (fragment and not subdir)
+            or (subdir and not SUBDIR.match(subdir))
+            or (".." in subdir)
+        ):
             raise ValueError(f"only #subdir=relative/path follows a Git URL: {spec!r}")
+        if release not in ("", "latest"):
+            raise ValueError(f"release=latest is the only release a source names: {spec!r}")
         if not HTTPS.match(url):
             raise ValueError(f"only https:// Git URLs are built: {spec!r}")
         name = _name(url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git"))
-        return Source(name, "git", url, subdir)
+        return Source(name, "git", url, subdir, release)
     if spec.startswith("/"):
         path = spec.rstrip("/")
         return Source(_name(path.rsplit("/", 1)[-1]), "dir", path)
@@ -193,11 +204,26 @@ def _checkout(source: Source, src: Path, run: Run) -> str:
         return digest(b"".join(p.name.encode() + p.read_bytes() for p in files))[:40]
     git = ["git", "-c", "safe.directory=*"]
     if (src / ".git").exists():
+        run([*git, "-C", str(src), "checkout", "--quiet", "--", "."])  # a release's rewrite
         run([*git, "-C", str(src), "pull", "--ff-only", "--quiet"])
     else:
         src.parent.mkdir(parents=True, exist_ok=True)
         run([*git, "clone", "--quiet", "--", source.location, str(src)])
+    if source.release:
+        return _release(source, src, git, run)
     return run([*git, "-C", str(src), "rev-parse", "HEAD"]).strip()
+
+
+def _release(source: Source, src: Path, git: list[str], run: Run) -> str:
+    """Upstream PKGBUILDs often pin an older `pkgver` than the newest tag: it is set to the
+    newest `v<version>` tag, and the cache keyed by that tag and the PKGBUILD as built."""
+    tags = run([*git, "-C", str(src), "tag", "--list", "v[0-9]*", "--sort=-v:refname"]).split()
+    if not tags:
+        raise BuildError(f"{source.name}: no release tag (v<version>) in {source.location}")
+    pkgbuild = src / source.subdir / "PKGBUILD"
+    text = re.sub(r"^pkgver=.*$", f"pkgver={tags[0][1:]}", pkgbuild.read_text(), flags=re.M)
+    pkgbuild.write_text(text)
+    return f"{tags[0]}-{digest(text.encode())[:12]}"
 
 
 def build(source: Source, root: Path, cache: Path, pacman_conf: Path, run: Run = run,

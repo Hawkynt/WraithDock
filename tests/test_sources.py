@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from wraithdock.stick import sources
+from wraithdock.stick import sources, workloads
 from wraithdock.stick.sources import Source
 
 
@@ -321,3 +322,51 @@ def test_the_aur_provider_prefers_the_prebuilt_package() -> None:
 
     assert sources.aur_provider("powershell", fetch) == "powershell-bin"
     assert sources.aur_provider("x", fetch) == "x-fork"  # no exact name: the most voted
+
+
+def test_a_source_may_ask_for_the_newest_release() -> None:
+    tile = sources.parse(
+        "git+https://github.com/KsmBl/tileWin.git#subdir=packaging/aur&release=latest"
+    )
+    assert tile.subdir == "packaging/aur" and tile.release == "latest"
+    with pytest.raises(ValueError):
+        sources.parse("git+https://x.org/a.git#subdir=p&release=v1.2")  # newest, or none at all
+    assert workloads.TILEWIN.endswith("&release=latest")
+
+
+def test_the_newest_release_is_built_and_cached_per_release(tmp_path: Path) -> None:
+    """A PKGBUILD that pins an old `pkgver` is built at the repository's newest version tag."""
+    pkgbuild = tmp_path / "c/src/tileWin/packaging/aur/PKGBUILD"
+    pkgbuild.parent.mkdir(parents=True)
+    pinned = 'pkgname=tilewin\npkgver=1.11\nsource=("tileWin::git+https://x#tag=v$pkgver")\n'
+    built: list[str] = []
+
+    def runner(tags: str) -> Callable[..., str]:
+        def run(argv: list[str], env: dict[str, str] | None = None, cwd: Path | None = None,
+                log: Path | None = None) -> str:  # fmt: skip
+            if argv[0] == "git" and "clone" in argv:
+                pkgbuild.write_text(pinned)
+            if argv[0] == "git" and "checkout" in argv:
+                pkgbuild.write_text(pinned)  # local edits are dropped before the pull
+            if argv[0] == "git" and "tag" in argv:
+                return tags
+            if argv[0] == "makechrootpkg":
+                assert env is not None and cwd is not None
+                built.append((cwd / "PKGBUILD").read_text().splitlines()[1])
+                Path(env["PKGDEST"], "tilewin-1-1-x86_64.pkg.tar.zst").write_bytes(b"p")
+            return "c0ffee\n" if "rev-parse" in argv else ""
+
+        return run
+
+    source = sources.parse(
+        "git+https://github.com/KsmBl/tileWin.git#subdir=packaging/aur&release=latest"
+    )
+    for stick, tags in (("a", "v1.14\nv1.13\nv1.9\n"), ("b", "v1.14\nv1.13\n"),
+                        ("c", "v1.15\nv1.14\n")):  # fmt: skip
+        record = sources.build(source, tmp_path / stick, tmp_path / "c", tmp_path / "p.conf",
+                               runner(tags), user="u")  # fmt: skip
+    assert built == ["pkgver=1.14", "pkgver=1.15"]  # the second stick came from the cache
+    assert record["commit"].startswith("v1.15-")
+    with pytest.raises(sources.BuildError, match="no release"):
+        sources.build(source, tmp_path / "d", tmp_path / "c", tmp_path / "p.conf", runner(""),
+                      user="u")  # fmt: skip

@@ -48,7 +48,8 @@ class Session:
     companions: tuple[str, ...] = ()  # what its own defaults open, removable like any package
 
 
-TILEWIN = "git+https://github.com/KsmBl/tileWin.git#subdir=packaging/aur"  # panel included
+# panel included; its PKGBUILD pins an older version than the newest release
+TILEWIN = "git+https://github.com/KsmBl/tileWin.git#subdir=packaging/aur&release=latest"
 # tileWin's config opens xfce4-terminal and `xfce4-terminal -e btop` (Task Manager); the rest are
 # the optional dependencies its taskbar flyouts call
 TILEWIN_COMPANIONS = (
