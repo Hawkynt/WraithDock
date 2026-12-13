@@ -1014,13 +1014,13 @@ def test_a_session_brings_what_its_own_defaults_open() -> None:
 
 
 def test_a_tilewin_session_starts_the_node_status_helper() -> None:
-    """NODE-17: the status panel with the network state and fastfetch, hardware widgets."""
+    """NODE-17: the status widget with the network state and fastfetch, hardware widgets."""
     steps, _ = make_plan(TILE)
     files = {s.file: s.content for s in steps if s.file}
     entry = files["etc/xdg/autostart/wraithdock-desktop.desktop"]
     assert "Exec=wraithdock-node desktop" in entry and "OnlyShowIn=tileWin;" in entry
     packages = workloads.resolve(TILE, workloads.catalog()).packages
-    assert {"fastfetch", "gtk-layer-shell", "python-gobject", "python-cairo"} <= set(packages)
+    assert {"fastfetch", "gcc", "pkgconf"} <= set(packages)
     steps, _ = make_plan(replace(TILE, desktop_session="gnome", display_manager="gdm"))
     assert not any(s.file == "etc/xdg/autostart/wraithdock-desktop.desktop" for s in steps)
 

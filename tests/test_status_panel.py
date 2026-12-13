@@ -93,14 +93,38 @@ def test_the_hour_and_the_day_survive_a_restart(tmp_path: Path) -> None:
     assert not stale.row("cpu").series.tiers[1]
 
 
-def test_rates_scale_per_time_scale_and_heads_grow_with_their_lines() -> None:
+def test_the_card_grows_with_its_rows_and_the_head_with_its_lines() -> None:
     row = panel.Row("net", "Network", panel.RATE, panel.COLORS["net"])
-    assert panel.scale(row, []) == 1000.0
-    assert panel.scale(row, [(10.0, 5000.0)]) == 5500.0
     assert panel.big(row) == "0 B/s" and panel.human_rate(1_500_000) == "1.5 MB/s"
     one = panel.Header(True, "x", ("a",))
     three = panel.Header(False, "x", ("a", "b", "c"))
     assert panel.height(three, 4) - panel.height(one, 4) == 2 * panel.LINE
+    assert panel.cells(5) == (5, 6)  # 500 x 590 pixels of the widget at scale 1
+    assert panel.cells(7)[1] > panel.cells(5)[1]
+
+
+def test_the_status_file_says_what_the_widget_draws() -> None:
+    """Schema 1 of wraithdock-status.c: one item a line, tab-separated rows, the time scales
+    oldest first, no tab or line break inside a field."""
+    head = panel.Header(False, "No network\tconnection", ("Plug in\na cable.", "Arch"))
+    cpu = panel.Row("cpu", "CPU", panel.PERCENT, (0.07, 0.49, 0.73), subtitle="i5\t13500T")
+    for value in (10.0, 30.0):
+        cpu.series.add(value)
+    cpu.series.tiers[1].append((20.0, 30.0))
+    text = panel.snapshot(head, [cpu])
+    assert text.splitlines() == [
+        "wraithdock-status 1",
+        "head 0",
+        "title No network connection",
+        "line Plug in a cable.",
+        "line Arch",
+        "row CPU\tpercent\t0.070 0.490 0.730\t30%\ti5 13500T",
+        "tier",
+        "tier 20.00,30.00",
+        "tier 10.00,10.00 30.00,30.00",
+    ]
+    assert "wraithdock-status.c" in panel.WIDGET + ".c"
+    assert "TW_WIDGET_CLASS" in panel.widget_source()
 
 
 def test_the_disk_is_the_device_under_the_root_mount(tmp_path: Path) -> None:

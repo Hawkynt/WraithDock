@@ -42,7 +42,7 @@ version = { file = "VERSION" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-wraithdock = ["py.typed", "**/*.toml", "**/*.txt", "**/*.json", "**/*.service", "**/*.socket", "**/PKGBUILD"]
+wraithdock = ["py.typed", "**/*.toml", "**/*.txt", "**/*.json", "**/*.service", "**/*.socket", "**/PKGBUILD", "**/*.c"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

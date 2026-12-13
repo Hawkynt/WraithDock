@@ -7,8 +7,9 @@ the way history gets less detailed the older it is: the last two minutes second 
 last hour minute by minute, the last day per quarter hour (average, with the peak drawn over it).
 The hour and the day survive a restart of the session (~/.local/state/wraithdock/history.json).
 
-This module reads the counters and keeps the history; `draw` paints with cairo alone, and
-`show` puts the picture on the desktop's bottom layer (gtk-layer-shell), under every window.
+This module reads the counters and keeps the history; the tileWin code widget
+`wraithdock-status` (tilewin/wraithdock-status.c) draws it from the status file this module
+writes once a second to the runtime directory.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import os
 import shutil
 import time
 from collections import deque
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -325,14 +326,14 @@ def space(root: Path) -> str:
     return f"{usage.used / 2**30:.0f} of {usage.total / 2**30:.0f} GiB used"
 
 
-# -- the picture ---------------------------------------------------------------------------------
+# -- what the tileWin widget shows ----------------------------------------------------------------
 
-WIDTH = 500
+WIDGET = "wraithdock-status"  # code:wraithdock-status, ~/.config/tileWin/widgets/<WIDGET>.c
+WIDTH = 500  # the widget's own geometry (wraithdock-status.c), for the size of its card
 LINE = 22  # the header's small lines
 ROW = 84
 MARGIN = 14
-SHARES = (0.28, 0.28, 0.44)  # the day, the hour, the minutes
-LABELS = ("24 h", "1 h", "2 min")
+CELL = 100  # a desktop cell, in the widget's pixels at scale 1
 
 
 @dataclass(frozen=True)
@@ -342,219 +343,50 @@ class Header:
     lines: tuple[str, ...]  # under the title: what to do or how to find it, what the node is
 
 
-def header_height(header: Header) -> int:
-    return 70 + LINE * len(header.lines)
-
-
 def height(header: Header, rows: int) -> int:
-    return header_height(header) + rows * ROW + MARGIN
+    return 70 + LINE * len(header.lines) + rows * ROW + MARGIN
 
 
-def scale(row: Row, tier: Iterable[tuple[float, float]]) -> float:
-    """100 for percentages; for rates the largest value of that time scale, at least 1 KB/s,
-    so the morning's download does not flatten the last two minutes."""
-    if row.kind == PERCENT:
-        return 100.0
-    return max((p for _, p in tier), default=0.0) * 1.1 or 1000.0
+def cells(rows: int, lines: int = 3) -> tuple[int, int]:
+    """The card's size in desktop cells, columns x rows, for the most lines the head has."""
+    return WIDTH // CELL, -(-height(Header(False, "", ("",) * lines), rows) // CELL)
 
 
 def big(row: Row) -> str:
     return f"{row.series.now:.0f}%" if row.kind == PERCENT else human_rate(row.series.now)
 
 
-def draw(cr: Any, header: Header, rows: Iterable[Row]) -> None:  # pragma: no cover - cairo
-    """The whole panel, painted on a cairo context of WIDTH x height(len(rows))."""
-    import math
-
-    rows = list(rows)
-    h, top = height(header, len(rows)), header_height(header)
-    cr.save()
-    _rounded(cr, 0, 0, WIDTH, h, 12)
-    cr.set_source_rgba(0.06, 0.07, 0.09, 0.82)
-    cr.fill()
-    # header: a coloured state, how to find the node, what it is
-    _rounded(cr, 8, 8, WIDTH - 16, top - 16, 9)
-    if header.online:
-        cr.set_source_rgba(0.10, 0.36, 0.18, 0.95)
-    else:
-        cr.set_source_rgba(0.62, 0.12, 0.10, 0.95)
-    cr.fill()
-    cr.set_source_rgb(1, 1, 1)
-    cr.arc(30, 34, 7, 0, 2 * math.pi)
-    cr.fill()
-    _text(cr, 46, 41, header.title, 19, bold=True)
-    for i, line in enumerate(header.lines):
-        last = i == len(header.lines) - 1  # what the node is: quieter
-        _text(cr, 22, 68 + LINE * i, line, 12 if last else 13.5, alpha=0.75 if last else 1.0,
-              fit=WIDTH - 44)  # fmt: skip
-    for i, row in enumerate(rows):
-        _row(cr, top + i * ROW, row)
-    cr.restore()
+def _clean(text: str) -> str:
+    return " ".join(text.split())  # one field: no tabs, no line breaks
 
 
-def _row(cr: Any, top: float, row: Row) -> None:  # pragma: no cover - cairo
-    left, label_w = MARGIN, 128
-    r, g, b = row.color
-    _text(cr, left, top + 20, row.title, 14, bold=True)
-    cr.set_source_rgb(r, g, b)
-    _text(cr, left, top + 46, big(row), 22, bold=True, color=(r * 0.6 + 0.4, g * 0.6 + 0.4,
-                                                             b * 0.6 + 0.4))  # fmt: skip
-    _text(cr, left, top + 66, row.detail or row.subtitle, 10.5, alpha=0.7, fit=label_w - 6)
-    x0, y0 = left + label_w, top + 8
-    w, h = WIDTH - MARGIN - x0, ROW - 18
-    cr.set_source_rgba(1, 1, 1, 0.04)
-    cr.rectangle(x0, y0, w, h)
-    cr.fill()
-    x = float(x0)
-    oldest_first = zip(reversed(row.series.tiers), SHARES, LABELS, reversed(TIERS), strict=True)
-    for tier, share, label, (every, slots) in oldest_first:
-        seg = w * share
-        _grid(cr, x, y0, seg, h)
-        points = list(tier)
-        top_value = max(scale(row, points), 1e-9)
-        step = seg / max(1, slots - 1)
-        start = x + seg - step * (len(points) - 1)
-        for which, alpha in ((0, 1.0), (1, 0.45)):  # the average, then the peak above it
-            if which == 1 and (every == 1 or len(points) < 2):
-                continue  # single seconds have no peak of their own
-            cr.new_path()
-            for j, point in enumerate(points):
-                px = start + j * step
-                py = y0 + h - h * min(1.0, point[which] / top_value)
-                (cr.move_to if j == 0 else cr.line_to)(px, py)
-            if which == 0 and points:
-                cr.set_source_rgba(r, g, b, 0.95)
-                cr.set_line_width(1.4)
-                path = cr.copy_path()
-                cr.stroke()
-                cr.append_path(path)
-                cr.line_to(start + step * (len(points) - 1), y0 + h)
-                cr.line_to(start, y0 + h)
-                cr.close_path()
-                cr.set_source_rgba(r, g, b, 0.28)
-                cr.fill()
-            elif points:
-                cr.set_source_rgba(r, g, b, alpha)
-                cr.set_line_width(0.8)
-                cr.stroke()
-        _text(cr, x + 3, y0 + h - 3, label, 9, alpha=0.45)
-        x += seg
-        if share != SHARES[-1]:
-            cr.set_source_rgba(1, 1, 1, 0.25)
-            cr.set_line_width(1)
-            cr.move_to(x + 0.5, y0)
-            cr.line_to(x + 0.5, y0 + h)
-            cr.stroke()
-    cr.set_source_rgba(r, g, b, 0.9)
-    cr.set_line_width(1)
-    cr.rectangle(x0 + 0.5, y0 + 0.5, w - 1, h - 1)
-    cr.stroke()
+def snapshot(header: Header, rows: Sequence[Row]) -> str:
+    """The status file the widget reads (schema 1, see wraithdock-status.c); the time scales
+    oldest first, as the widget draws them left to right."""
+    out = [
+        f"wraithdock-status {SCHEMA}",
+        f"head {int(header.online)}",
+        f"title {_clean(header.title)}",
+        *(f"line {_clean(line)}" for line in header.lines),
+    ]
+    for row in rows:
+        color = " ".join(f"{c:.3f}" for c in row.color)
+        fields = (_clean(row.title), row.kind, color, _clean(big(row)),
+                  _clean(row.detail or row.subtitle))  # fmt: skip
+        out.append("row " + "\t".join(fields))
+        for tier in reversed(row.series.tiers):
+            out.append(" ".join(["tier", *(f"{a:.2f},{p:.2f}" for a, p in tier)]).rstrip())
+    return "\n".join(out) + "\n"
 
 
-def _grid(cr: Any, x: float, y: float, w: float, h: float) -> None:  # pragma: no cover - cairo
-    cr.set_source_rgba(1, 1, 1, 0.07)
-    cr.set_line_width(1)
-    for i in range(1, 4):
-        cr.move_to(x, y + h * i / 4 + 0.5)
-        cr.line_to(x + w, y + h * i / 4 + 0.5)
-    cr.stroke()
+def publish(path: Path, text: str) -> None:
+    """Replaced whole: the widget reads it once a second, on the taskbar's own thread."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
 
 
-def _rounded(cr: Any, x: float, y: float, w: float, h: float, r: float) -> None:  # pragma: no cover
-    import math
-
-    cr.new_sub_path()
-    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
-    cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
-    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
-    cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
-    cr.close_path()
-
-
-def _text(
-    cr: Any,
-    x: float,
-    y: float,
-    text: str,
-    size: float,
-    bold: bool = False,
-    alpha: float = 1.0,
-    fit: float = 0,
-    color: tuple[float, float, float] = (1, 1, 1),
-) -> None:  # pragma: no cover - cairo
-    import cairo
-
-    weight = cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL
-    cr.select_font_face("sans-serif", cairo.FONT_SLANT_NORMAL, weight)
-    cr.set_font_size(size)
-    if fit:
-        while len(text) > 3 and cr.text_extents(text).x_advance > fit:
-            text = text[:-2].rstrip() + "…"
-    cr.set_source_rgba(*color, alpha)
-    cr.move_to(x, y)
-    cr.show_text(text)
-
-
-def show(
-    sampler: Sampler,
-    head: Callable[[], Header],
-    probe: Callable[[], bool],
-    history: Path,
-) -> int:  # pragma: no cover - GTK and the compositor
-    """The panel on the desktop's bottom layer, top right, under every window; a sample a
-    second, the network every five, the history saved every minute and at the end."""
-    import gi
-
-    gi.require_version("Gtk", "3.0")
-    gi.require_version("GtkLayerShell", "0.1")
-    from gi.repository import GLib, Gtk, GtkLayerShell
-
-    window = Gtk.Window(title="WraithDock node status")
-    if not GtkLayerShell.is_supported():
-        print("no layer-shell compositor: the status panel needs a Wayland session")
-        return 1
-    GtkLayerShell.init_for_window(window)
-    GtkLayerShell.set_namespace(window, "wraithdock-status")
-    GtkLayerShell.set_layer(window, GtkLayerShell.Layer.BOTTOM)
-    for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.RIGHT):
-        GtkLayerShell.set_anchor(window, edge, True)
-        GtkLayerShell.set_margin(window, edge, 16)
-    GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.NONE)
-    visual = window.get_screen().get_rgba_visual()
-    if visual is not None:
-        window.set_visual(visual)
-    window.set_app_paintable(True)
-    area = Gtk.DrawingArea()
-    window.add(area)
-
-    def paint(_: Any, cr: Any) -> bool:
-        draw(cr, head(), sampler.rows)
-        return False
-
-    def resize() -> None:
-        area.set_size_request(WIDTH, height(head(), len(sampler.rows)))
-
-    ticks = [0]
-
-    def tick() -> bool:
-        sampler.tick()
-        ticks[0] += 1
-        if ticks[0] % 5 == 0:
-            probe()
-            resize()
-        if ticks[0] % 60 == 0:
-            sampler.save(history)
-        area.queue_draw()
-        return True
-
-    area.connect("draw", paint)
-    window.connect("destroy", lambda *_: Gtk.main_quit())
-    resize()
-    sampler.tick()
-    window.show_all()
-    GLib.timeout_add(1000, tick)
-    try:
-        Gtk.main()
-    finally:
-        sampler.save(history)
-    return 0
+def widget_source() -> str:
+    """The widget's C source, as it ships in this package."""
+    return (Path(__file__).parent / "tilewin" / f"{WIDGET}.c").read_text(encoding="utf-8")

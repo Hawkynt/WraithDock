@@ -66,9 +66,8 @@ TILEWIN_COMPANIONS = (
     "xdg-desktop-portal-gtk",
     "noto-fonts-emoji",
     "fastfetch",  # what the node is, in the status panel's head (NODE-17)
-    "gtk-layer-shell",  # the status panel sits on the desktop's bottom layer
-    "python-gobject",
-    "python-cairo",
+    "gcc",  # the taskbar compiles code widgets, the node's status widget among them
+    "pkgconf",
 )
 SESSIONS = {
     "tilewin": Session("tileWin", TILEWIN, "wayland-sessions/tilewin.desktop", TILEWIN_COMPANIONS),

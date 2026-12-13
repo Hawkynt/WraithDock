@@ -5,18 +5,23 @@ theme's or the user's. The helper:
 
 - puts CPU, memory, disk-space, GPU-load and VRAM widgets on the taskbar for the PC the stick
   boots on, added to the user's own layout without touching the rest of it;
-- shows the status panel (`panel`) on the desktop: online or plainly offline and what to do, how
-  a client finds the node, what the machine is, and a Task Manager-like graph per resource with
-  its history. The header follows network changes within seconds.
+- installs and places the status widget (a tileWin code widget, `panel`) on the desktop and feeds
+  it: online or plainly offline and what to do, how a client finds the node, what the machine
+  is, and a Task Manager-like graph per resource with its history. The head follows network
+  changes within seconds.
 """
 
 from __future__ import annotations
 
+import itertools
 import json
+import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -38,6 +43,8 @@ NOISE = re.compile(r"\((?:R|TM|C)\)|®|™")
 DEFAULT_TASKBAR = Path("/usr/share/tileWin/config/taskbar.conf")
 FULL_EVERY = 300.0  # seconds between fastfetch runs: what it says hardly changes
 HISTORY = Path("~/.local/state/wraithdock/history.json")
+DESK_MARK = "# >>> wraithdock status widget"
+DESK_END = "# <<< wraithdock status widget"
 
 
 @dataclass(frozen=True)
@@ -159,11 +166,15 @@ def widget_block(found: Sequence[Gpu]) -> str:
     return f"{MARK}\n{body}{END}\n"
 
 
-def taskbar(conf: Path, found: Sequence[Gpu]) -> None:
-    """Adds the hardware widgets to the window mode's right section and their blocks at the end;
-    widgets of cards no longer present go, everything else the user set stays."""
+def taskbar(conf: Path, found: Sequence[Gpu], card: tuple[int, int] | None = None) -> None:
+    """Adds the hardware widgets to the window mode's right section and their blocks at the end,
+    and the status widget (a card of `card` cells, top right) to the desktop; widgets of cards
+    no longer present go, everything else the user set stays, a status widget they placed too."""
     text = conf.read_text(encoding="utf-8")
     text = re.sub(rf"\n?{re.escape(MARK)}\n.*?{re.escape(END)}\n", "\n", text, flags=re.S)
+    text = re.sub(
+        rf"[ \t]*{re.escape(DESK_MARK)}\n.*?{re.escape(DESK_END)}\n", "", text, flags=re.S
+    )
     lines = text.splitlines(keepends=True)
     inside = False
     for i, line in enumerate(lines):
@@ -181,8 +192,19 @@ def taskbar(conf: Path, found: Sequence[Gpu]) -> None:
             lines[i] = f"{indent}right {' '.join(words)}\n"
             break
     text = "".join(lines).rstrip("\n") + "\n"
-    if found:
-        text += "\n" + widget_block(found)
+    own = re.search(r"^[ \t]*desktop_widgets\s*\{[^\n]*\n", text, re.M)
+    entry = ""
+    if card and f"code:{panel.WIDGET}" not in text:  # one the user placed is theirs to keep
+        cols, rows = card
+        entry = (f"\t{DESK_MARK}\n\tcode:{panel.WIDGET} {{ column -{cols}; row 0; "
+                 f"size {cols}x{rows}; background no }}\n\t{DESK_END}\n")  # fmt: skip
+    if entry and own:
+        text = text[: own.end()] + entry + text[own.end() :]
+    block = widget_block(found) if found or (entry and not own) else ""
+    if entry and not own:
+        block = block.replace(f"{END}\n", f"desktop_widgets {{\n{entry}}}\n{END}\n")
+    if block:
+        text += "\n" + block
     if text != conf.read_text(encoding="utf-8"):
         tmp = conf.with_suffix(".wraithdock")
         tmp.write_text(text, encoding="utf-8")
@@ -208,12 +230,30 @@ def _wifi() -> tuple[str, ...]:
     return tuple(r.rsplit(":", 1)[0] for r in rows if r.endswith(":802-11-wireless"))
 
 
+def install_widget(home: Path) -> Path:
+    """The widget's source in tileWin's widgets folder; the taskbar compiles it when it changes."""
+    path = home / ".config/tileWin/widgets" / f"{panel.WIDGET}.c"
+    source = panel.widget_source()
+    if not path.exists() or path.read_text(encoding="utf-8") != source:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")  # not .c: the taskbar compiles every .c it sees saved
+        tmp.write_text(source, encoding="utf-8")
+        tmp.replace(path)
+    return path
+
+
+def status_path() -> Path:
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return Path(runtime) / "wraithdock" / "status"
+
+
 def run(
     once: bool = False,
     home: Path | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
-    """Sets the taskbar up once, then shows the panel for the life of the session."""
+    """Sets the taskbar and the status widget up, then feeds the widget for the life of the
+    session: a sample a second, the network every five, the history saved every minute."""
     home = home or Path.home()
     conf = home / ".config/tileWin/taskbar.conf"
     if not conf.exists() and DEFAULT_TASKBAR.exists():
@@ -221,34 +261,43 @@ def run(
         shutil.copyfile(DEFAULT_TASKBAR, conf)
     smi = ["nvidia-smi", "--query-gpu=index,name,memory.total", "--format=csv,noheader"]
     nvidia = _out(smi) if shutil.which("nvidia-smi") else ""
+    sources = panel.find_gpus(Path("/"), nvidia)
+    sampler = panel.Sampler(gpus=sources, nvidia=_nvidia_all)
+    install_widget(home)
     if conf.exists():
-        taskbar(conf, gpus(nvidia=nvidia))
+        taskbar(conf, gpus(nvidia=nvidia), panel.cells(len(sampler.rows)))
     if once:
         return 0
     hostname = socket.gethostname()
     lines = summary(_out(["fastfetch", "--pipe", "--logo", "none"]))
-    sources = panel.find_gpus(Path("/"), nvidia)
-    sampler = panel.Sampler(gpus=sources, nvidia=_nvidia_all)
     sampler.row("cpu").subtitle = value(lines, "CPU")
     names = [v for line in lines if (v := value([line], "GPU"))]
     for source, name in zip(sources, names, strict=False):
         sampler.row(source.key).subtitle = name
     history = Path(str(HISTORY).replace("~", str(home), 1))
     sampler.restore(history)
-    state = {"lines": lines, "stamp": time.monotonic(), "head": header(hostname, _probe(),
-                                                                       lines, _wifi())}  # fmt: skip
-
-    def head() -> panel.Header:
-        return state["head"]  # type: ignore[return-value]
-
-    def probe() -> bool:
-        if time.monotonic() - float(state["stamp"]) > FULL_EVERY:  # type: ignore[arg-type]
-            state["lines"] = summary(_out(["fastfetch", "--pipe", "--logo", "none"]))
-            state["stamp"] = time.monotonic()
-        state["head"] = header(hostname, _probe(), state["lines"], _wifi())  # type: ignore[arg-type]
-        return True
-
-    return panel.show(sampler, head, probe, history)
+    status, stamp = status_path(), time.monotonic()
+    head = header(hostname, _probe(), lines, _wifi())
+    # the session's end saves the history
+    before = signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        for tick in itertools.count(1):
+            sampler.tick()
+            panel.publish(status, panel.snapshot(head, sampler.rows))
+            if tick % 5 == 0:
+                if time.monotonic() - stamp > FULL_EVERY:
+                    lines, stamp = (
+                        summary(_out(["fastfetch", "--pipe", "--logo", "none"])),
+                        time.monotonic(),
+                    )
+                head = header(hostname, _probe(), lines, _wifi())
+            if tick % 60 == 0:
+                sampler.save(history)
+            sleep(1)
+    finally:
+        signal.signal(signal.SIGTERM, before)
+        sampler.save(history)
+    return 0  # pragma: no cover - the loop ends by an exception
 
 
 def _nvidia_all() -> str:

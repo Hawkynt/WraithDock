@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import socket
 from pathlib import Path
+
+import pytest
 
 from wraithdock.node import desktop
 
@@ -108,3 +111,61 @@ def test_the_node_cli_offers_the_desktop_helper() -> None:
     args = cli.parser().parse_args(["desktop", "--once"])
     assert args.command == "desktop" and args.once
     assert cli.parser().parse_args(["gpu-usage", "nv0", "vram"]).card == "nv0"
+
+
+def test_the_status_widget_goes_top_right_on_the_desktop(tmp_path: Path) -> None:
+    conf = tmp_path / "taskbar.conf"
+    conf.write_text("layout window {\n\tright tray clock\n}\n")
+    desktop.taskbar(conf, (), (5, 6))
+    text = conf.read_text()
+    entry = "\tcode:wraithdock-status { column -5; row 0; size 5x6; background no }\n"
+    assert text.count("desktop_widgets {") == 1 and entry in text
+    desktop.taskbar(conf, (), (5, 6))
+    assert conf.read_text() == text  # the next login changes nothing
+    desktop.taskbar(conf, (), (5, 7))  # a PC with one more GPU row
+    assert "size 5x7" in conf.read_text() and "size 5x6" not in conf.read_text()
+
+
+def test_the_widget_joins_a_desktop_block_of_the_users_own(tmp_path: Path) -> None:
+    conf = tmp_path / "taskbar.conf"
+    conf.write_text("desktop_widgets {\n\tclock { style analog; column 0; row 0 }\n}\n")
+    desktop.taskbar(conf, (), (5, 6))
+    text = conf.read_text()
+    assert text.count("desktop_widgets {") == 1  # tileWin keeps one
+    assert "clock { style analog; column 0; row 0 }" in text and "code:wraithdock-status" in text
+    mine = "desktop_widgets {\n\tcode:wraithdock-status { column 0; row 3; size 6x6 }\n}\n"
+    conf.write_text(mine)
+    desktop.taskbar(conf, (), (5, 6))
+    assert conf.read_text() == mine  # placed by the user: theirs to keep
+
+
+def test_the_helper_installs_the_widget_and_feeds_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    monkeypatch.setattr(desktop, "_probe", lambda: desktop.Net(True, ("192.168.0.131",)))
+    monkeypatch.setattr(desktop, "_wifi", lambda: ())
+    monkeypatch.setattr(desktop, "_out", lambda argv: "OS: Arch Linux x86_64\n")
+    monkeypatch.setattr(desktop, "DEFAULT_TASKBAR", tmp_path / "none")
+    conf = tmp_path / "home/.config/tileWin/taskbar.conf"
+    conf.parent.mkdir(parents=True)
+    conf.write_text("layout window {\n\tright tray clock\n}\n")
+    ticks: list[float] = []
+
+    class Done(Exception):
+        pass
+
+    def sleep(seconds: float) -> None:
+        ticks.append(seconds)
+        if len(ticks) == 3:
+            raise Done
+
+    with pytest.raises(Done):
+        desktop.run(home=tmp_path / "home", sleep=sleep)
+    widget = tmp_path / "home/.config/tileWin/widgets/wraithdock-status.c"
+    assert "TW_WIDGET_CLASS" in widget.read_text()
+    assert "code:wraithdock-status" in conf.read_text()
+    status = (tmp_path / "run/wraithdock/status").read_text().splitlines()
+    assert status[:3] == ["wraithdock-status 1", "head 1", "title " + socket.gethostname()
+                          + " is online"]  # fmt: skip
+    assert (tmp_path / "home/.local/state/wraithdock/history.json").exists()  # saved at the end
