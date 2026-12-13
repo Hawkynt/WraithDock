@@ -318,6 +318,11 @@ def system_files(config: StickConfig, ids: Ids, target: Target) -> dict[str, str
         )
         + "\n",
         "etc/systemd/journald.conf.d/50-wraithdock.conf": "[Journal]\nSystemMaxUse=200M\n",
+        "etc/fish/conf.d/50-wraithdock-user-path.fish": (
+            "# What the user installs for themselves: the agents' installers and npm's prefix\n"
+            "# (PROF-08) go to ~/.local/bin and add it for bash only. Missing ones are skipped.\n"
+            "fish_add_path --path --move $HOME/.local/bin $HOME/.local/share/pnpm/bin\n"
+        ),
         "etc/udev/rules.d/60-wraithdock-disks.rules": (
             "# Only the boot stick is used: other disks are never auto-mounted (IMG-09).\n"
             f'SUBSYSTEM=="block", ENV{{DEVTYPE}}=="disk|partition", {stick.replace("==", "!=")}, '

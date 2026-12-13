@@ -1250,6 +1250,16 @@ def test_graphical_logins_get_the_console_keymaps_layout_and_us(
     assert "grp:" not in us["etc/X11/xorg.conf.d/00-keyboard.conf"]  # one layout, no switching
 
 
+def test_fish_finds_what_the_user_installed_for_themselves() -> None:
+    """IMG-27, PROF-08: the agents' installers and npm's prefix put their programs into
+    ~/.local/bin and tell only bash; the login shell is fish."""
+    from wraithdock.stick import build
+
+    files = build.system_files(DEV, build.Ids(), build.Target("/dev/null", 2**34, image=True))
+    fish = files["etc/fish/conf.d/50-wraithdock-user-path.fish"]
+    assert "fish_add_path --path --move $HOME/.local/bin" in fish
+
+
 def test_the_previous_kernel_hook_runs_before_mkinitcpio_removes_the_image() -> None:
     """IMG-04: pacman runs hooks of one phase in file-name order, and mkinitcpio's
     60-mkinitcpio-remove deletes /boot/vmlinuz-linux before the upgrade."""
