@@ -1,4 +1,4 @@
-"""The tileWin session's node status: wallpaper, how to find the node, hardware widgets."""
+"""The tileWin session's node status: the panel's head, hardware widgets on the taskbar."""
 
 from __future__ import annotations
 
@@ -37,14 +37,27 @@ def test_fastfetch_keeps_the_summary_and_drops_what_changes_every_minute() -> No
     assert desktop.summary(out) == ["OS: Arch Linux x86_64", "CPU: i5-13500T"]
 
 
-def test_the_wallpaper_says_plainly_when_there_is_no_network() -> None:
-    lines = ["OS: Arch <Linux> & co"]
-    off = desktop.wallpaper("wd-anvil", desktop.Net(False, ()), lines, ("Home Wi-Fi",))
-    assert "No network connection" in off and "Home Wi-Fi" in off
-    assert "Arch &lt;Linux&gt; &amp; co" in off  # fastfetch text is escaped
-    on = desktop.wallpaper("wd-anvil", desktop.Net(True, ("192.168.0.131",)), lines, ())
-    assert "No network" not in on
-    assert "wd-anvil.local" in on and "192.168.0.131" in on and on.startswith("<svg")
+FACTS = ["OS: Arch Linux x86_64", "Host: OptiPlex Micro Plus 7010", "Kernel: Linux 7.3.8",
+         "CPU: 13th Gen Intel(R) Core(TM) i5-13500T (20) @ 4.60 GHz"]  # fmt: skip
+
+
+def test_the_head_says_plainly_when_there_is_no_network() -> None:
+    off = desktop.header("wd-anvil", desktop.Net(False, ()), FACTS, ("Home Wi-Fi",))
+    assert not off.online and off.title == "No network connection"
+    assert "cable" in off.lines[0] and "Home Wi-Fi" in off.lines[1]
+    assert off.lines[-1] == "Arch Linux x86_64 · Linux 7.3.8 · OptiPlex Micro Plus 7010"
+    alone = desktop.header("wd-anvil", desktop.Net(False, ()), FACTS, ())
+    assert "no Wi-Fi network" in alone.lines[1]
+
+
+def test_the_head_says_how_to_find_the_node_in_one_line() -> None:
+    net = desktop.Net(True, ("192.168.0.131", "2a02:8109::3873"))
+    on = desktop.header("wd-anvil", net, FACTS, ())
+    assert on.online and on.title == "wd-anvil is online"
+    assert on.lines[0] == "Find it: wd-anvil.local · 192.168.0.131"  # IPv6 only without IPv4
+    v6 = desktop.header("wd-anvil", desktop.Net(True, ("fd00::7",)), FACTS, ())
+    assert v6.lines[0] == "Find it: wd-anvil.local · fd00::7"
+    assert desktop.value(FACTS, "CPU") == "13th Gen Intel Core i5-13500T (20) @ 4.60 GHz"
 
 
 def _card(root: Path, n: int, vendor: str, busy: bool, vram: bool) -> None:
