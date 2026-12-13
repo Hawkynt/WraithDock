@@ -484,8 +484,7 @@ class Wizard:
         )
         box.pack_start(self.recovery, False, False, 0)
         self.remote = gtk.CheckButton(
-            label="Remote unlock: this machine may type the passphrase over the network "
-            "(needs pre-binding)",
+            label="Remote unlock: bound computers may unlock the disk over the network",
             active=self.config.remote_unlock,
         )
         box.pack_start(self.remote, False, False, 0)

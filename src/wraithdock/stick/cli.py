@@ -61,7 +61,10 @@ def parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Docker per user instead of the root-equivalent docker group (PROF-07)",
     )
-    pr.add_argument("--remote-unlock", action="store_true", help="SSH unlock from the initramfs")
+    pr.add_argument(
+        "--no-remote-unlock", dest="remote_unlock", action="store_false",
+        help="no SSH unlock from the initramfs (on by default: bound managers may unlock)",
+    )  # fmt: skip
     pr.add_argument("-o", "--output", type=Path, required=True)
     c = sub.add_parser("create", help="create a stick or an image file")
     c.add_argument("--profile", type=Path, required=True)
@@ -157,9 +160,6 @@ def create(args: argparse.Namespace) -> int:
         for problem in problems:
             print(f"{args.profile}: {problem.field}: {problem.message}", file=sys.stderr)
         return 2
-    if config.remote_unlock and not args.prebind:
-        print("note: remote unlock accepts only pre-bound clients; without --prebind it stays "
-              "unused until the stick is created again", file=sys.stderr)  # fmt: skip
     selection = workloads.resolve(config, workloads.catalog())
     if pending := workloads.unaccepted(config, workloads.catalog()):  # PROF-21
         for name, terms in pending.items():

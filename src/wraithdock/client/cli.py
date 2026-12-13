@@ -22,13 +22,14 @@ from pathlib import Path
 
 from wraithdock import __version__
 from wraithdock.client import attachments, discovery, machine, registry, ssh
-from wraithdock.common.records import parse
+from wraithdock.common.records import RecordError, parse
 
 CODES = {
     "unreachable": ssh.EXIT_OFFLINE,
     "auth": ssh.EXIT_AUTH,
     "skew": ssh.EXIT_AUTH,
     "host-key": ssh.EXIT_HOSTKEY,
+    "locked": ssh.EXIT_OFFLINE,
 }
 
 
@@ -106,6 +107,11 @@ def parser() -> argparse.ArgumentParser:
     un.add_argument("--address", help="the node's address while it waits in the initramfs")
     un.add_argument("--port", type=int, default=22)
     un.add_argument("--passphrase-fd", type=int, help="read the passphrase from this descriptor")
+    un.add_argument("--ask", action="store_true", help="type the passphrase, not the disk key")
+    un.add_argument(
+        "--remember", action="store_true",
+        help="afterwards, let the node give this computer a disk key of its own (TRUST-23)",
+    )  # fmt: skip
     return p
 
 
@@ -161,6 +167,9 @@ def _probe(reg: registry.Registry, node: registry.Node) -> int:
         node_state(reg, node, "ok")
         return 0
     except ConnectionError as e:
+        if e.args[0] == "host-key" and ssh.waits_for_unlock(reg, node):  # not a swapped key
+            node_state(reg, node, "locked", "waiting for its disk passphrase")
+            return ssh.EXIT_OFFLINE
         node_state(reg, node, e.args[0], e.args[1] if len(e.args) > 1 else "")
         return CODES.get(e.args[0], ssh.EXIT_OFFLINE)
 
@@ -322,8 +331,6 @@ def prebind_import(reg: registry.Registry, reply_file: Path) -> registry.Node:
     if not re.fullmatch(r"[0-9a-f]{32}", client_id) or not tmp_keys.is_dir():
         raise LookupError("no pending pre-binding for this reply")
     node = register(reg, client_id, tmp_keys, reply, f"{hostname}.local", hostname)
-    if key := str(reply.get("unlock_host_key", "")):  # IMG-32: pinned apart from the node's
-        (reg.keys(node.id) / "unlock_host_key.pub").write_text(key + "\n")
     reply_file.unlink()
     return node
 
@@ -333,9 +340,9 @@ def unlock_argv(
 ) -> list[str]:
     """ssh to the initramfs: its own pinned host key, the client's login key, nothing else."""
     keys = reg.keys(node.id)
-    pin = keys / "unlock_host_key.pub"
+    pin = keys / ssh.UNLOCK_PIN
     if not pin.exists():
-        raise LookupError(f"{node.alias} has no remote unlock (a pre-bound stick created with it)")
+        raise LookupError(f"{node.alias} has no remote unlock (a stick created with it)")
     alias = f"wd-unlock-{node.id}"
     known = keys / "unlock_known_hosts"
     known.write_text(f"{alias} {pin.read_text().strip()}\n")
@@ -375,6 +382,25 @@ def unlock(
                 continue
             if proc.wait(timeout=60) == 0:
                 return 0
+    return 1
+
+
+def remember_after_boot(
+    reg: registry.Registry, node: registry.Node, phrase: bytes, wait: float = 300
+) -> int:
+    """Once the node is up, trade the passphrase just typed for a disk key (TRUST-23)."""
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        try:
+            ssh.remember_unlock(reg, node, phrase)
+            print(f"{node.alias}: this computer unlocks it from now on", file=sys.stderr)
+            return 0
+        except PermissionError as e:
+            print(f"{node.alias}: no disk key: {e}", file=sys.stderr)
+            return 1
+        except (ConnectionError, OSError, subprocess.TimeoutExpired, RecordError):
+            time.sleep(5)  # still booting
+    print(f"{node.alias}: did not come up to give a disk key", file=sys.stderr)
     return 1
 
 
@@ -458,14 +484,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             return service.terminal(reg, reg.get(args.node), args.session)
         elif cmd == "unlock":
             node = reg.get(args.node)
+            key = reg.keys(node.id) / ssh.UNLOCK_KEY
+            remembered = args.passphrase_fd is None and not args.ask and key.exists()
             if args.passphrase_fd is not None:
                 with os.fdopen(args.passphrase_fd, "rb") as source:
                     phrase = source.read().rstrip(b"\n")
+            elif remembered:
+                phrase = key.read_bytes().strip()
             else:
                 phrase = getpass.getpass(f"Passphrase for {node.name}: ").encode()
             hosts = [args.address] if args.address else [*node.addresses, node.name]
             code = unlock(reg, node, hosts, phrase, args.port)
             print(f"{node.alias}: {'unlocked' if code == 0 else 'not unlocked'}", file=sys.stderr)
+            if code == 0 and args.remember and not remembered:
+                return remember_after_boot(reg, node, phrase)
             return code
         elif cmd == "diagnose":
             return diagnose(reg, reg.get(args.node))

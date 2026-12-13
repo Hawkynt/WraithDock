@@ -45,6 +45,7 @@ ICONS = {
     "auth-failed": WARN,
     "host-key-mismatch": WARN,
     "clock-skew": WARN,
+    "locked": "changes-prevent",
 }
 
 
@@ -141,6 +142,7 @@ class Service:
         self.rng = random.SystemRandom()
         self.attempts: dict[str, int] = {}
         self.due: dict[str, float] = {}
+        self.unlocking: set[str] = set()
 
     def broadcast(self, event: dict[str, object]) -> None:
         line = (json.dumps(event) + "\n").encode()
@@ -166,11 +168,35 @@ class Service:
                 n = self.attempts[node.id] = self.attempts.get(node.id, 0) + 1
                 self.due[node.id] = now + machine.backoff(n, random.SystemRandom(), cap=3600)
 
+    def auto_unlock(self, reg: registry.Registry, node: registry.Node) -> bool:
+        """TRUST-23: a node waiting for its passphrase gets this computer's disk key, once at a
+        time, in the background (the agent's prompt can take a moment)."""
+        from wraithdock.client.cli import unlock
+
+        key = reg.keys(node.id) / ssh.UNLOCK_KEY
+        if node.id in self.unlocking or not key.exists():
+            return False
+        self.unlocking.add(node.id)
+
+        def run() -> None:
+            try:
+                code = unlock(reg, node, list(node.addresses), key.read_bytes().strip(), node.port)
+                self.broadcast({"event": "unlock", "node": node.name, "ok": code == 0})
+            except (OSError, LookupError, subprocess.SubprocessError):
+                self.broadcast({"event": "unlock", "node": node.name, "ok": False})
+            finally:
+                self.unlocking.discard(node.id)
+                self.due.pop(node.id, None)  # probe again right away: it should be booting
+
+        threading.Thread(target=run, daemon=True).start()
+        return True
+
     def tick(self, now: float) -> None:
         from wraithdock.client import settings
         from wraithdock.client.cli import probe  # the CLI owns the probe/renew sequence
 
-        cap = settings.load().retry_cap
+        prefs = settings.load()
+        cap = prefs.retry_cap
         reg = registry.Registry()
         self.revoke_pending(reg, now)
         for node in reg.nodes():
@@ -188,6 +214,8 @@ class Service:
             else:
                 n = self.attempts[node.id] = self.attempts.get(node.id, 0) + 1
                 self.due[node.id] = now + machine.backoff(n, self.rng, cap=cap)
+            if node.state == "locked" and prefs.auto_unlock:
+                self.auto_unlock(reg, node)
             if node.state == "online":
                 restore(reg, [node])  # a relay that gave up before its first session
             write_launchers(node, node.favourites)  # icons follow the state (DESK-09)

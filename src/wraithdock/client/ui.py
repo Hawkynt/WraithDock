@@ -15,6 +15,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Sequence
 from contextlib import redirect_stdout
@@ -70,6 +71,14 @@ class Backend:
         os.write(w, code.encode() + b"\n")
         os.close(w)
         return _in_process([*argv, "--code-fd", str(r)])
+
+    def unlock(self, node_id: str, passphrase: str, remember: bool) -> tuple[int, str]:
+        """In-process like `bind`: the passphrase goes through a pipe only (TRUST-09)."""
+        r, w = os.pipe()
+        os.write(w, passphrase.encode() + b"\n")
+        os.close(w)
+        argv = ["unlock", "--node-id", node_id, "--passphrase-fd", str(r)]
+        return _in_process([*argv, "--remember"] if remember else argv)
 
     def rows(self, *argv: str) -> list[Row]:
         code, out = self.verb(*argv)
@@ -156,6 +165,14 @@ class DemoBackend(Backend):
             cert="2026-12-02T08:45:00",
             error="certificate expired; renewal refused: binding revoked",
         ),
+        _node(
+            "lab-rack",
+            "locked",
+            ("AMD EPYC 4364P (16)", 128, "none"),
+            "2026-12-09 07:58",
+            ip="192.168.1.52",
+            error="waiting for its disk passphrase",
+        ),
     ]
     DISCOVERED = [
         {
@@ -192,6 +209,9 @@ class DemoBackend(Backend):
 
     def bind(self, argv: list[str], code: str) -> tuple[int, str]:
         return 0, "{}"
+
+    def unlock(self, node_id: str, passphrase: str, remember: bool) -> tuple[int, str]:
+        return 0, ""
 
     def nodes(self) -> list[Row]:
         return self.NODES
@@ -247,6 +267,7 @@ SETTING_LABELS = {
     "frame_cap_node": "Frozen window pictures per node (MiB)",
     "frame_cap_total": "Frozen window pictures for all nodes (MiB)",
     "check_updates": "Check nodes for updates",
+    "auto_unlock": "Unlock nodes at boot with the disk key this computer remembered",
     "terminal": "Terminal emulator (empty: first one found; vte: built in)",
 }
 
@@ -370,7 +391,7 @@ class Manager:
         scroll, box = self.page()
         tools = gtk.Box(spacing=8)
         for label, action in (
-            ("Add node…", later(self.add_dialog)),
+            ("Add node…", later(self.present, self.add_dialog)),
             ("Create a stick…", later(create_stick)),
         ):
             button = gtk.Button(label=label)
@@ -395,6 +416,11 @@ class Manager:
                 ("Sessions", later(self.show, "sessions", nid)),
                 ("Unbind", later(self.confirm_unbind, nid, n["name"])),
             ]
+            if n.get("state") == "locked":  # IMG-32: it waits in its initramfs
+                actions = [
+                    ("Unlock…", later(self.present, self.unlock_dialog, nid, n["name"])),
+                    actions[-1],
+                ]
             self.row(lb, n["name"], f"{hardware(n)}\n{seen}{err}", n.get("state", "?"), actions)
         if self.backend.preferences().discovery:
             self.heading(box, "Discovered on this network, not bound")
@@ -559,6 +585,10 @@ class Manager:
         d.connect("response", respond)
         return d
 
+    def present(self, make: Callable[..., Any], *args: Any) -> None:
+        """Builds a dialog and shows it; its own response handler closes it."""
+        make(*args).show()
+
     def run_bind(self, found: Row) -> None:
         self.bind_dialog(found).run()
         self.refresh()
@@ -604,6 +634,57 @@ class Manager:
                 address = node["addresses"][0]
                 self.run_bind({**node, "address": address, "port": node.get("port", 22)})
             self.refresh()
+
+        d.connect("response", respond)
+        return d
+
+    def unlock_dialog(self, node_id: str, name: str) -> Any:
+        """The disk passphrase from here (IMG-32); remembered, this computer then unlocks the
+        node by itself at every boot (TRUST-23)."""
+        gtk = self.Gtk
+        from gi.repository import GLib
+
+        d = gtk.Dialog(title=f"Unlock {name}", transient_for=self.win, modal=True)
+        d.add_buttons("Cancel", gtk.ResponseType.CANCEL, "Unlock", gtk.ResponseType.OK)
+        body = d.get_content_area()
+        body.set_spacing(10)
+        for side in ("start", "end", "top"):
+            getattr(body, f"set_margin_{side}")(18)
+        body.add(gtk.Label(label=f"{name} waits for its disk passphrase.", xalign=0))
+        entry = gtk.Entry(visibility=False, activates_default=True, placeholder_text="Passphrase")
+        body.add(entry)
+        keep = gtk.CheckButton(label="Remember: unlock it from this computer at every boot")
+        keep.set_active(True)
+        body.add(keep)
+        status = gtk.Label(xalign=0, wrap=True)
+        body.add(status)
+        d.set_default_response(gtk.ResponseType.OK)
+        body.show_all()
+
+        def done(code: int) -> bool:
+            if code == 0:
+                d.destroy()
+                self.refresh()
+            else:
+                d.set_response_sensitive(gtk.ResponseType.OK, True)
+                status.set_markup('<span foreground="#c62828">not unlocked: check the '
+                                  "passphrase and that the node is reachable</span>")  # fmt: skip
+            return False
+
+        def respond(_d: Any, response: int) -> None:
+            if response != gtk.ResponseType.OK:
+                d.destroy()
+                return
+            phrase, remember = entry.get_text(), keep.get_active()
+            entry.set_text("")
+            d.set_response_sensitive(gtk.ResponseType.OK, False)
+            status.set_text("Unlocking…" + (" then waiting for it to boot" if remember else ""))
+
+            def work() -> None:
+                code, _ = self.backend.unlock(node_id, phrase, remember)
+                GLib.idle_add(done, code)
+
+            threading.Thread(target=work, daemon=True).start()
 
         d.connect("response", respond)
         return d

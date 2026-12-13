@@ -327,8 +327,6 @@ def prebind(root: Path, user: str, request: bytes, reply_path: Path) -> None:
         "client_id": body["client_id"],
         "hostname": st.node()["hostname"],
     }
-    if unlock.enabled(root):  # IMG-32: the pre-bound client may also unlock the initramfs
-        answer["unlock_host_key"] = unlock.authorize(root, str(body["login_pubkey"]))
     # A new file only, never through a link: this runs as root on a path the user chose
     fd = os.open(reply_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as out:
@@ -415,12 +413,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             request = parse(sys.stdin.buffer.read(LIMIT + 1), LIMIT)
             return _out(_ask_helper(request | {"op": "enroll"}))
         case "renew":
-            op = (
-                "revoke-self"
-                if os.environ.get("SSH_ORIGINAL_COMMAND") == "revoke-self"
-                else "renew"
-            )
-            return _out(_ask_helper({"op": op, "client_id": args.client_id}))
+            wanted = os.environ.get("SSH_ORIGINAL_COMMAND", "")
+            ask: dict[str, object] = {"client_id": args.client_id}
+            if wanted == "remember-unlock":  # TRUST-23: the passphrase arrives on stdin
+                phrase = sys.stdin.buffer.read(513).decode(errors="replace").rstrip("\n")
+                ask |= {"op": "remember-unlock", "passphrase": phrase}
+            else:
+                ask["op"] = "revoke-self" if wanted == "revoke-self" else "renew"
+            return _out(_ask_helper(ask))
         case "sign-helper":
             return sign_helper(st)
         case "update":

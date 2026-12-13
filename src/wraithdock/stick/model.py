@@ -85,7 +85,7 @@ class StickConfig:
     remove_packages: tuple[str, ...] = ()
     tuning: Tuning = field(default_factory=Tuning)
     archive_date: str = ""  # YYYY/MM/DD pins every package (IMG-17)
-    remote_unlock: bool = False
+    remote_unlock: bool = True  # IMG-32: every bound manager may unlock it (TRUST-21)
     recovery_key: bool = False  # a second LUKS key from systemd-cryptenroll, shown once (IMG-25)
     docker_rootless: bool = False  # PROF-07: Docker per user instead of a root-equivalent group
     start_services: tuple[str, ...] = ()  # PROF-19: server services the user starts at boot
