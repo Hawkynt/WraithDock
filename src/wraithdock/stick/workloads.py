@@ -64,6 +64,7 @@ TILEWIN_COMPANIONS = (
     "pacman-contrib",
     "xdg-desktop-portal-gtk",
     "noto-fonts-emoji",
+    "fastfetch",  # the node's summary on the status wallpaper (NODE-17)
 )
 SESSIONS = {
     "tilewin": Session("tileWin", TILEWIN, "wayland-sessions/tilewin.desktop", TILEWIN_COMPANIONS),
