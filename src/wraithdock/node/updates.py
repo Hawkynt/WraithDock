@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import json
 import shutil
+import socket
 import subprocess
 import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 FIRST_BOOT = Path("/usr/share/wraithdock/first-boot.json")
 AGENT_CONTEXT = Path("/usr/share/wraithdock/agents")
@@ -84,14 +86,49 @@ def _wanted(manifest: Path) -> dict[str, list[str]]:
     return {k: [str(x) for x in v] for k, v in data.items() if isinstance(v, list)}
 
 
+NETWORK_WAIT = 600.0  # seconds first boot waits for DHCP and DNS after an automatic login
+
+
+def resolves(host: str) -> bool:
+    try:
+        socket.getaddrinfo(host, 443)
+    except OSError:
+        return False
+    return True
+
+
+def _hosts(wanted: dict[str, list[str]]) -> list[str]:
+    hosts = ["registry.npmjs.org"] if wanted.get("npm") else []
+    for item in wanted.get("installer", []):
+        host = urlsplit(item.partition("=")[2]).hostname
+        if host and host not in hosts:
+            hosts.append(host)
+    return hosts
+
+
+def wait_online(hosts: list[str], limit: float = NETWORK_WAIT) -> bool:
+    """True once every name the installs need resolves; False after `limit` seconds. A user
+    unit cannot wait for the system's network-online.target, so first boot waits here."""
+    deadline = time.monotonic() + limit
+    while not all(resolves(h) for h in hosts):
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(5)
+    return True
+
+
 def first_boot(home: Path, manifest: Path = FIRST_BOOT, run: Run = _run) -> int:
     """Once per user: the marker is written only when every install succeeded, so a failed
     first boot (no network yet) simply tries again next boot; a tool already there is kept."""
     marker = home / ".local/state/wraithdock/first-boot.done"
     if marker.exists() or not manifest.exists():
         return 0
+    wanted = _wanted(manifest)
+    if not wait_online(_hosts(wanted)):
+        log("first boot: no network yet; trying again in a few minutes", run)
+        return 1
     failed = []
-    for tool in tools(_wanted(manifest), home):
+    for tool in tools(wanted, home):
         if version(tool, home, run) != "-":
             continue
         done = run(tool.install)
