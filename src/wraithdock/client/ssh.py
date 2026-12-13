@@ -296,7 +296,8 @@ def remember_unlock(reg: registry.Registry, node: registry.Node, passphrase: byt
     done = subprocess.run(argv, input=passphrase + b"\n", capture_output=True, timeout=60,
                           check=False)  # fmt: skip
     if done.returncode != 0:
-        raise ConnectionError(classify(done.stderr.decode(errors="replace")))
+        said = done.stderr.decode(errors="replace").strip().splitlines()
+        raise ConnectionError(classify("\n".join(said)), said[-1] if said else "")
     reply = parse(done.stdout.decode(errors="replace"))
     if "error" in reply or not str(reply.get("unlock_key", "")):
         raise PermissionError(str(reply.get("error", "no disk key in the answer")))

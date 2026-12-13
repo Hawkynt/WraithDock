@@ -592,6 +592,8 @@ def test_remote_unlock_carries_no_node_secret_and_forces_the_agent(node: state.S
     assert wants.is_symlink() and "/etc/ssh/" not in unlock.SERVICE
     rebuild = root / "etc/systemd/system/paths.target.wants" / f"{unlock.REBUILD}.path"
     assert rebuild.is_symlink() and f"/{unlock.BASE}/authorized_keys" in unlock.REBUILD_PATH
+    network = root / "etc/mkinitcpio-systemd-tool/network/initrd-network.network"
+    assert "ClientIdentifier=mac" in network.read_text()  # the running node's lease (#197)
 
 
 def test_every_bound_manager_may_unlock_and_a_revoked_one_no_more(
