@@ -189,11 +189,12 @@ def agent_context(
     )
     servers = {n: argv for n, argv in servers.items() if argv and found(argv[0])}
     for agent in agents:
+        exe = found(agent) or agent  # ~/.local/bin is not on a user unit's PATH
         for name, argv in servers.items():
             if agent == "claude":
-                done = run(["claude", "mcp", "add", "--scope", "user", name, "--", *argv])
+                done = run([exe, "mcp", "add", "--scope", "user", name, "--", *argv])
             elif agent == "codex":
-                done = run(["codex", "mcp", "add", name, "--", *argv])
+                done = run([exe, "mcp", "add", name, "--", *argv])
             else:
                 continue
             out = (done.stderr or done.stdout).strip()

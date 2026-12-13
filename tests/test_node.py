@@ -438,10 +438,17 @@ def test_first_boot_gives_every_agent_the_workloads_mcp_servers_and_skills(
     updates.agent_context(
         home, root, run, which=lambda c: f"/usr/bin/{c}" if c in present else None
     )
-    assert ["claude", "mcp", "add", "--scope", "user", "ghidra", "--", "bridge-mcp-ghidra"] in (
-        run.calls
-    )
-    assert ["codex", "mcp", "add", "ghidra", "--", "bridge-mcp-ghidra"] in run.calls
+    assert [
+        "/usr/bin/claude",
+        "mcp",
+        "add",
+        "--scope",
+        "user",
+        "ghidra",
+        "--",
+        "bridge-mcp-ghidra",
+    ] in (run.calls)
+    assert ["/usr/bin/codex", "mcp", "add", "ghidra", "--", "bridge-mcp-ghidra"] in run.calls
     assert not [c for c in run.calls if "mcp-server-git" in c]  # its runner is not installed
     copilot = json.loads((home / ".copilot/mcp-config.json").read_text())["mcpServers"]
     assert copilot["ghidra"] == {
