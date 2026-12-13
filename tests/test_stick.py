@@ -140,6 +140,7 @@ def test_version_control_3d_and_reverse_engineering_are_workloads_of_their_own()
         catalog["repositories"].packages
     )
     assert "git" not in catalog["core"].packages  # a stick may carry no VCS at all
+    assert "htop" in catalog["core"].packages  # the process viewer on every stick
     assert "repositories" in model.StickConfig("x", (model.User("dev"),)).workloads
     assert "blender" in catalog["3d"].packages
     rev = catalog["reverse-engineering"]
@@ -162,12 +163,12 @@ def test_resolution_keeps_provenance_and_applies_changes() -> None:
     config = replace(
         DEV,
         workloads=("core", "remote-gui", "rust", "dos-basic"),
-        add_packages=("htop", "qb64"),
+        add_packages=("btop", "qb64"),
         remove_packages=("sccache",),
     )
     sel = workloads.resolve(config, workloads.catalog())
     assert sel.packages["openssh"] == ("core",)
-    assert sel.packages["htop"] == ("optional",)
+    assert sel.packages["btop"] == ("optional",)
     assert "sccache" not in sel.packages
     assert set(sel.aur) == {"dosbox-x", "qb64"}
     with pytest.raises(ValueError, match="required by core"):
