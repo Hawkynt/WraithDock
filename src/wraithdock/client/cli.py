@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -39,7 +40,9 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("discover", help="nodes announcing themselves on the local network")
     a = sub.add_parser("add", help="a node by address (no scanning)")
     a.add_argument("address", help="host[:port]")
-    a.add_argument("--node", help="a known node mDNS does not reach: the address goes first on it")
+    a.add_argument(
+        "--node", dest="into", help="a known node mDNS does not reach: the address goes first on it"
+    )
     b = sub.add_parser("bind", help="pair with a node whose pairing window is open")
     b.add_argument("node", nargs="?", help="discovered name, address, or wraithdock:// link")
     b.add_argument("--qr-image", type=Path)
@@ -397,27 +400,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 or "no nodes seen",
             )
-        elif cmd == "add" and args.node:
+        elif cmd == "add" and args.into:
             host, _, port = args.address.partition(":")
-            known = reg.get(args.node)
-            known.addresses = [host, *(a for a in known.addresses if a != host)]
-            known.port = int(port or known.port)
-            reg.save(known)
-            emit(args, asdict(known), f"{known.alias} is reached at {args.address} first")
+            into = reg.get(args.into)
+            into.addresses = [host, *(a for a in into.addresses if a != host)]
+            into.port = int(port or into.port)
+            reg.save(into)
+            emit(args, asdict(into), f"{into.alias} is reached at {args.address} first")
         elif cmd == "add":
-            host, _, port = args.address.partition(":")
-            node = registry.Node(
-                id=ssh.new_client_id(),
-                name=host.split(".")[0].lower(),
-                addresses=[host],
-                port=int(port or 22),
-            )
-            reg.save(node)
-            emit(
-                args,
-                asdict(node),
-                f"added {node.name}; bind it with: wraithdock bind {args.address}",
-            )
+            node, known = add(reg, args.address)
+            hint = "" if known else f"; bind it with: wraithdock bind {node.addresses[0]}"
+            what = "is reached at" if known else "added at"
+            emit(args, asdict(node), f"{node.alias} {what} {node.addresses[0]}{hint}")
         elif cmd == "bind":
             return bind(args, reg)
         elif cmd == "nodes":
@@ -684,6 +678,47 @@ def desktop_attach_argv(node: registry.Node, display: int) -> list[str]:
     conf = registry.config_home() / "ssh_config"
     return ["xpra", "attach", f"ssh://{node.alias}/{display}", f"--ssh=ssh -F {conf}",
             "--splash=no"]  # fmt: skip
+
+
+def resolve_host(host: str) -> str:
+    """The address a name or address reaches: as given, else a bare name as `<name>.local`."""
+    tries = [host] + ([f"{host}.local"] if "." not in host and ":" not in host else [])
+    for name in tries:
+        try:
+            found = socket.getaddrinfo(name, None, proto=socket.IPPROTO_TCP)
+        except (socket.gaierror, UnicodeError):
+            continue
+        if found:
+            return str(found[0][4][0])
+    raise LookupError(f"cannot find {host}: no address answers to that name")
+
+
+def add(reg: registry.Registry, target: str) -> tuple[registry.Node, bool]:
+    """A node from what the user knows, an address or a name (CLI-14). Its host key tells whether
+    it is a node met before (a pre-bound stick, another network): then the address goes first on
+    that node. Otherwise it is a new node, ready to bind."""
+    host, _, port_text = target.partition(":")
+    address = resolve_host(host)
+    port = int(port_text or 22)
+    key = ssh.scan(address, port, attempts=1)
+    named = [host] if host != address else []
+    for node in reg.nodes():
+        if node.host_key and node.host_key.split()[1:2] == [key]:
+            first = [address, *named]
+            node.addresses = first + [a for a in node.addresses if a not in first]
+            node.port = int(port_text) if port_text else node.port
+            reg.save(node)
+            return node, True
+    if named:
+        name = host.split(".")[0].lower()
+    else:
+        try:
+            name = socket.gethostbyaddr(address)[0].split(".")[0].lower()
+        except OSError:
+            name = "node-" + re.sub(r"[^0-9a-f]+", "-", address.lower())
+    node = registry.Node(id=ssh.new_client_id(), name=name, addresses=[address, *named], port=port)
+    reg.save(node)
+    return node, False
 
 
 def attach(node: registry.Node) -> None:

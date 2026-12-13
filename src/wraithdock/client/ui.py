@@ -11,7 +11,9 @@ import argparse
 import io
 import json
 import os
+import shutil
 import socket
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -364,10 +366,25 @@ class Manager:
     # pages (DESK-01, 03, 04, 05) -------------------------------------------------------------
 
     def nodes_page(self) -> Any:
+        gtk = self.Gtk
         scroll, box = self.page()
+        tools = gtk.Box(spacing=8)
+        for label, action in (
+            ("Add node…", later(self.add_dialog)),
+            ("Create a stick…", later(create_stick)),
+        ):
+            button = gtk.Button(label=label)
+            button.connect("clicked", _clicked, action)
+            tools.pack_start(button, False, False, 0)
+        box.pack_start(tools, False, False, 0)
+        nodes = self.backend.nodes()
+        if not nodes:
+            intro = gtk.Label(xalign=0, wrap=True)
+            intro.set_markup(WELCOME)
+            box.pack_start(intro, False, False, 0)
         self.heading(box, "Bound nodes")
         lb = self.listbox(box)
-        for n in self.backend.nodes():
+        for n in nodes:
             nid = n["id"]
             seen = f"last seen {n.get('last_seen') or 'never'}"
             seen += f"  ·  certificate until {n.get('cert_expiry') or '-'}"
@@ -376,6 +393,7 @@ class Manager:
                 ("Terminal", later(self.act, "terminal", "--node-id", nid)),
                 ("Apps", later(self.show, "apps", nid)),
                 ("Sessions", later(self.show, "sessions", nid)),
+                ("Unbind", later(self.confirm_unbind, nid, n["name"])),
             ]
             self.row(lb, n["name"], f"{hardware(n)}\n{seen}{err}", n.get("state", "?"), actions)
         if self.backend.preferences().discovery:
@@ -543,6 +561,81 @@ class Manager:
 
     def run_bind(self, found: Row) -> None:
         self.bind_dialog(found).run()
+        self.refresh()
+
+    def add_dialog(self) -> Any:
+        """A node by what the user knows: the name or an address its screen shows (CLI-14).
+        A node met before gets the address; a new one goes on to binding."""
+        gtk = self.Gtk
+        d = gtk.Dialog(title="Add a node", transient_for=self.win, modal=True)
+        d.add_buttons("Cancel", gtk.ResponseType.CANCEL, "Add", gtk.ResponseType.OK)
+        body = d.get_content_area()
+        body.set_spacing(10)
+        for side in ("start", "end", "top"):
+            getattr(body, f"set_margin_{side}")(18)
+        hint = gtk.Label(xalign=0, wrap=True)
+        hint.set_markup(
+            "Type the node's <b>name</b> or one of its <b>addresses</b>: both are on the\n"
+            "node's screen, e.g. <tt>wd-ivory-anvil</tt> or <tt>192.168.0.131</tt>."
+        )
+        body.add(hint)
+        entry = gtk.Entry(
+            placeholder_text="wd-ivory-anvil or 192.168.0.131", activates_default=True
+        )
+        body.add(entry)
+        error = gtk.Label(xalign=0, wrap=True)
+        body.add(error)
+        d.set_default_response(gtk.ResponseType.OK)
+        body.show_all()
+
+        def respond(_d: Any, response: int) -> None:
+            target = entry.get_text().strip()
+            if response != gtk.ResponseType.OK:
+                d.destroy()
+                return
+            status, out = self.backend.verb("add", target) if target else (2, "")
+            if status != 0:
+                why = out or "type a name or an address"
+                error.set_markup(f'<span foreground="#c62828">{_esc(why)}</span>')
+                return
+            d.destroy()
+            node = json.loads(out) if out.startswith("{") else {}
+            if node and not node.get("client_id"):  # not met before: bind it now
+                address = node["addresses"][0]
+                self.run_bind({**node, "address": address, "port": node.get("port", 22)})
+            self.refresh()
+
+        d.connect("response", respond)
+        return d
+
+    def confirm_unbind(self, node_id: str, name: str) -> None:
+        gtk = self.Gtk
+        d = gtk.MessageDialog(
+            transient_for=self.win,
+            modal=True,
+            message_type=gtk.MessageType.QUESTION,
+            buttons=gtk.ButtonsType.OK_CANCEL,
+            text=f"Unbind {name}?",
+        )
+        d.format_secondary_text(
+            "This computer can no longer reach it until you bind it again with a new pairing "
+            "code. Programs on the node keep running."
+        )
+        if d.run() == gtk.ResponseType.OK:
+            self.act("unbind", "--node-id", node_id)
+            self.refresh()
+        d.destroy()
+
+    def refresh(self) -> None:
+        """The Nodes page again, after a node was added, bound or unbound."""
+        old = self.stack.get_child_by_name("nodes")
+        if old is not None:
+            self.stack.remove(old)
+        page = self.nodes_page()
+        self.stack.add_titled(page, "nodes", "Nodes")
+        self.stack.child_set_property(page, "position", 0)
+        page.show_all()
+        self.stack.set_visible_child(page)
 
     def confirm_stop(self, node_id: str, session: str) -> None:
         gtk = self.Gtk
@@ -564,6 +657,23 @@ class Manager:
     def show(self, page: str, node_id: str) -> None:
         self.stack.set_visible_child_name(page)
         (self.apps_combo if page == "apps" else self.sessions_combo).set_active_id(node_id)
+
+
+WELCOME = (
+    "<big><b>Welcome to WraithDock</b></big>\n\n"
+    "A node is a PC started from a WraithDock USB stick. Its programs show up here as\n"
+    "windows and terminals, even when the PC is somewhere else on your network.\n\n"
+    "<b>1.</b> <b>Create a stick…</b> makes one: it asks a few questions and writes the stick.\n"
+    "<b>2.</b> Start any PC from the stick and type its passphrase.\n"
+    "<b>3.</b> <b>Add node…</b> and type the name or address the node's screen shows."
+)
+
+
+def create_stick() -> None:
+    """The stick wizard, as its own window: it asks for administrator rights itself."""
+    exe = shutil.which("wraithdock-stick")
+    argv = [exe, "wizard"] if exe else [sys.executable, "-m", "wraithdock.stick.cli", "wizard"]
+    subprocess.Popen(argv, start_new_session=True)
 
 
 # -- the tray (DESK-06) ---------------------------------------------------------------------------
@@ -641,7 +751,7 @@ def tray(backend: Backend) -> int:
 
 # -- screenshots (DESK-17, 18) -------------------------------------------------------------------
 
-SCENARIOS = ("manager", "binding", "console", "catalog", "sessions", "settings")
+SCENARIOS = ("manager", "binding", "add", "console", "catalog", "sessions", "settings")
 
 
 def console_window() -> Any:
@@ -687,6 +797,8 @@ def screenshot(scenario: str, output: Path) -> None:
         m.stack.set_visible_child_name("settings")
     elif scenario == "binding":
         target = m.bind_dialog(DemoBackend.DISCOVERED[0])
+    elif scenario == "add":
+        target = m.add_dialog()
     elif scenario == "console":
         m.win.hide()
         target = console_window()

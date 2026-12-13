@@ -381,3 +381,52 @@ def test_add_gives_a_known_node_an_address_mdns_does_not_reach(
     assert cli.main(["add", "192.168.0.131", "--node", "wd-anvil"]) == 0  # no duplicate
     assert registry.Registry().get("wd-anvil").addresses == ["192.168.0.131", "wd-anvil.local"]
     assert cli.main(["add", "10.0.0.9", "--node", "nobody"]) == 2
+
+
+def test_add_finds_a_known_node_by_its_host_key_from_an_ip_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CLI-14: the user knows an address or a name; the host key tells which node it is."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    key = "AAAAC3NzaC1lZDI1NTE5AAAAIOnode"
+    known = registry.Node(
+        id="n1", name="wd-anvil", addresses=["wd-anvil.local"], client_id="c1",
+        host_key=f"ssh-ed25519 {key}",
+    )  # fmt: skip
+    registry.Registry().save(known)
+    monkeypatch.setattr(cli, "resolve_host", lambda host: "192.168.0.131")
+    monkeypatch.setattr(ssh, "scan", lambda host, port, attempts=3: key)
+    assert cli.main(["add", "192.168.0.131"]) == 0
+    nodes = list(registry.Registry().nodes())
+    assert len(nodes) == 1 and nodes[0].bound
+    assert nodes[0].addresses == ["192.168.0.131", "wd-anvil.local"]
+    assert cli.main(["add", "wd-anvil"]) == 0  # the name alone: resolved, same node
+    assert registry.Registry().get("wd-anvil").addresses == [
+        "192.168.0.131", "wd-anvil", "wd-anvil.local"
+    ]  # fmt: skip
+    monkeypatch.setattr(ssh, "scan", lambda host, port, attempts=3: "AAAAother")
+    assert cli.main(["add", "forge"]) == 0  # a node not met before: ready to bind
+    fresh = registry.Registry().get("forge")
+    assert not fresh.bound and fresh.addresses == ["192.168.0.131", "forge"]
+
+
+def test_a_bare_name_is_tried_as_local_when_it_does_not_resolve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import socket
+
+    asked: list[str] = []
+
+    def lookup(host: str, *_: object, **__: object) -> list[tuple[object, ...]]:
+        asked.append(host)
+        if host != "wd-anvil.local":
+            raise socket.gaierror("no")
+        return [(socket.AF_INET, 0, 0, "", ("192.168.0.131", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    assert cli.resolve_host("wd-anvil") == "192.168.0.131" and asked == [
+        "wd-anvil",
+        "wd-anvil.local",
+    ]
+    with pytest.raises(LookupError, match="nobody"):
+        cli.resolve_host("nobody")

@@ -156,6 +156,11 @@ every branch push.
 | --- | --- |
 | ![Sessions on a node: tmux terminals, Xpra displays and background jobs with hide, reattach and stop](docs/screenshots/sessions.png) | ![Settings: discovery, reconnect policy, launchers, certificate display, preview cache, updates and terminal](docs/screenshots/settings.png) |
 
+Adding a node takes what its screen shows, its name or an address. A node met before (a pre-bound
+stick, or one on another network) is recognised by its host key; a new one goes on to binding:
+
+![Adding a node by its name or an address, as the node's screen shows them](docs/screenshots/add.png)
+
 The other end of a binding is the node's own console, where `sudo wraithdock-node pair` shows the
 host-key fingerprint, the one-time code and the same as a QR code (synthetic values here):
 
