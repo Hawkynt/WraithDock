@@ -94,6 +94,7 @@ def write_launchers(
             partial.replace(path)
         if desktop:
             (desktop / name).write_text(entry)
+            (desktop / name).chmod(0o755)  # desktops launch only executable ones from there
             if shutil.which("gio"):
                 trust = ["gio", "set", str(desktop / name), "metadata::trusted", "true"]
                 subprocess.run(trust, capture_output=True, check=False)

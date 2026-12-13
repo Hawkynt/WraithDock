@@ -276,6 +276,25 @@ def test_launchers_go_on_the_desktop_except_on_gnome(
     assert settings.load().desktop_icons is False  # what the user chose wins
 
 
+def test_a_desktop_copy_is_executable_so_desktops_launch_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """tileWin, KDE and Xfce start a .desktop file on the desktop only when it is executable."""
+    from wraithdock.client import service
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "tileWin")
+    apps, desk = tmp_path / "apps", tmp_path / "Desktop"
+    desk.mkdir()
+    monkeypatch.setattr(service, "APPS", apps)
+    monkeypatch.setattr(service, "desktop_dir", lambda: desk)
+    node = registry.Node(id="n7", name="anvil", client_id="c", state="online")
+    assert service.write_launchers(node, [], apps) == 1
+    copy = desk / "wraithdock-node-n7.desktop"
+    assert copy.read_text() == (apps / copy.name).read_text()
+    assert copy.stat().st_mode & 0o111 == 0o111
+
+
 def test_alias_does_not_double_the_prefix() -> None:
     assert registry.Node(id="1", name="wd-hawk-test").alias == "wd-hawk-test"
     assert registry.Node(id="2", name="forge").alias == "wd-forge"
