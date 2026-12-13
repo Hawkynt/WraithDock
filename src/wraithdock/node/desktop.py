@@ -262,7 +262,7 @@ def run(
     smi = ["nvidia-smi", "--query-gpu=index,name,memory.total", "--format=csv,noheader"]
     nvidia = _out(smi) if shutil.which("nvidia-smi") else ""
     sources = panel.find_gpus(Path("/"), nvidia)
-    sampler = panel.Sampler(gpus=sources, nvidia=_nvidia_all)
+    sampler = panel.Sampler(gpus=sources, nvidia=_nvidia_all, iw=_iw_link)
     install_widget(home)
     if conf.exists():
         taskbar(conf, gpus(nvidia=nvidia), panel.cells(len(sampler.rows)))
@@ -300,6 +300,11 @@ def run(
     return 0  # pragma: no cover - the loop ends by an exception
 
 
+def _iw_link(interface: str) -> str:
+    """`iw dev <if> link` for the Wi-Fi bitrate; nothing without iw."""
+    return _out(["iw", "dev", interface, "link"]) if shutil.which("iw") else ""
+
+
 def _nvidia_all() -> str:
-    query = "--query-gpu=index,utilization.gpu,memory.used,memory.total"
+    query = "--query-gpu=index,utilization.gpu,memory.used,memory.total,temperature.gpu"
     return _out(["nvidia-smi", query, "--format=csv,noheader,nounits"])

@@ -166,6 +166,6 @@ def test_the_helper_installs_the_widget_and_feeds_it(
     assert "TW_WIDGET_CLASS" in widget.read_text()
     assert "code:wraithdock-status" in conf.read_text()
     status = (tmp_path / "run/wraithdock/status").read_text().splitlines()
-    assert status[:3] == ["wraithdock-status 1", "head 1", "title " + socket.gethostname()
+    assert status[:3] == ["wraithdock-status 2", "head 1", "title " + socket.gethostname()
                           + " is online"]  # fmt: skip
     assert (tmp_path / "home/.local/state/wraithdock/history.json").exists()  # saved at the end
