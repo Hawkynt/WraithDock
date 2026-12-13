@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=WraithDock tray
+Name=WraithDock Tray
 Comment=Node states and quick terminals
 Exec=wraithdock-ui --tray
 Icon=network-server
