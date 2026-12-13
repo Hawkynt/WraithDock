@@ -53,6 +53,8 @@ All queries arrive over SSH as `wraithdock-node rpc <verb>` with bounded JSON on
 | --- | --- |
 | NODE-15 | **MUST** show a status screen on the local console/tty1 (`issue`-style or a small TUI): name, IPs, SSH host key fingerprint (SHA256), bindings count, enrollment state and identity warnings. |
 | NODE-16 | **MUST** start the pairing window only by local action (console key or `sudo wraithdock-node pair`). The window shows the code and QR (PRD-04). |
+| NODE-17 | **SHOULD** show the node's state on its own screen in a tileWin session: a wallpaper that says plainly when the node has no network and what to do (cable, the taskbar's Wi-Fi flyout, the Wi-Fi networks the stick knows), and that turns into the normal picture once it is online; over either, fastfetch's summary and how a client finds the node (`<hostname>.local` and its addresses). It follows network changes within seconds. |
+| NODE-18 | **SHOULD** add CPU, memory and disk-space widgets to the tileWin taskbar, and a load and a video-memory widget for every GPU that reports them (sysfs, `nvidia-smi`), worked out at every login for the PC the stick runs on; the user's own taskbar layout stays. |
 
 ## Acceptance criteria
 

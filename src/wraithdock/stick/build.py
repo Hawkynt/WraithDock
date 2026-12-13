@@ -1103,7 +1103,25 @@ def default_session(config: StickConfig) -> list[Step]:
         )
     if config.autologin:
         steps += autologin(config.display_manager, user, name)
+    if config.desktop_session == "tilewin":  # NODE-17: tileWin starts XDG autostart entries
+        steps.append(
+            Step(
+                "the node's state on its own screen",
+                file="etc/xdg/autostart/wraithdock-desktop.desktop",
+                content=DESKTOP_HELPER,
+            )
+        )
     return steps
+
+
+DESKTOP_HELPER = """[Desktop Entry]
+Type=Application
+Name=WraithDock node status
+Comment=Network state, fastfetch and how to find this node on the wallpaper; hardware widgets
+Exec=wraithdock-node desktop
+OnlyShowIn=tileWin;
+NoDisplay=true
+"""
 
 
 def autologin(manager: str, user: str, session: str) -> list[Step]:

@@ -1012,6 +1012,17 @@ def test_a_session_brings_what_its_own_defaults_open() -> None:
     assert "btop" not in workloads.resolve(dropped, workloads.catalog()).packages
 
 
+def test_a_tilewin_session_starts_the_node_status_helper() -> None:
+    """NODE-17: wallpaper with the network state and fastfetch, hardware widgets."""
+    steps, _ = make_plan(TILE)
+    files = {s.file: s.content for s in steps if s.file}
+    entry = files["etc/xdg/autostart/wraithdock-desktop.desktop"]
+    assert "Exec=wraithdock-node desktop" in entry and "OnlyShowIn=tileWin;" in entry
+    assert "fastfetch" in workloads.resolve(TILE, workloads.catalog()).packages
+    steps, _ = make_plan(replace(TILE, desktop_session="gnome", display_manager="gdm"))
+    assert not any(s.file == "etc/xdg/autostart/wraithdock-desktop.desktop" for s in steps)
+
+
 def test_no_session_means_no_display_manager() -> None:
     plain = replace(TILE, desktop_session="", display_manager="sddm")
     assert "sddm" not in workloads.resolve(plain, workloads.catalog()).services

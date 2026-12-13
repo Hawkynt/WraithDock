@@ -244,6 +244,11 @@ def parser() -> argparse.ArgumentParser:
     mo.add_argument("action", choices=["list", "use", "tune", "stop", "status"])
     mo.add_argument("model", nargs="?", default="")
     mo.add_argument("--context", default="256k", help="256k, 512k or 1m")
+    dk = sub.add_parser("desktop", help="status wallpaper and hardware widgets (tileWin session)")
+    dk.add_argument("--once", action="store_true", help="draw once and end")
+    gu = sub.add_parser("gpu-usage", help=argparse.SUPPRESS)  # a taskbar widget's command
+    gu.add_argument("card")
+    gu.add_argument("what", choices=["vram"])
     rpc = sub.add_parser("rpc", help="one JSON request on stdin, one reply on stdout")
     rpc.add_argument("op", nargs="?", default="")
     return p
@@ -364,6 +369,17 @@ def rpc(op: str, body: dict[str, object]) -> object:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    if args.command in ("desktop", "gpu-usage"):  # the user's session, no node state
+        from wraithdock.node import desktop
+
+        if args.command == "gpu-usage":
+            try:
+                print(desktop.vram_percent(args.card))
+            except (OSError, ValueError) as e:  # a card that reports no video memory
+                print(f"{args.card}: {e}", file=sys.stderr)
+                return 1
+            return 0
+        return desktop.run(once=args.once)
     st = state.State()
     match args.command:
         case "init":
