@@ -75,7 +75,7 @@ WraithDock/install.sh
 - makes nodes on the network findable: it enables Avahi, puts `mdns_minimal` into nsswitch.conf, switches systemd-resolved's own mDNS responder off and opens mDNS in firewalld or ufw;
 - starts the client's user service.
 
-Afterwards *WraithDock* and *WraithDock stick creator* are in the application menu, and `wraithdock`, `wraithdock-ui` and `wraithdock-stick` are in every terminal, with fish completions. Run it again to update. To install the packages by hand instead, run `makepkg -si` in `packaging/arch` and pick `wraithdock-stick`, `wraithdock-node` and/or `wraithdock-client`.
+Afterwards *WraithDock Manager* and *WraithDock Stick Creator* are in the application menu, and `wraithdock`, `wraithdock-ui` and `wraithdock-stick` are in every terminal, with fish completions. Run it again to update. To install the packages by hand instead, run `makepkg -si` in `packaging/arch` and pick `wraithdock-stick`, `wraithdock-node` and/or `wraithdock-client`.
 
 - **Node:** x86-64 PC, USB boot support, wired Ethernet or configured Wi-Fi, sufficient RAM for the chosen workload. UEFI first; legacy BIOS support follows. Use a quality USB 3.x SSD or high-end flash drive, preferably 128 GB or larger for the full development profile. ARM64 and arbitrary GPU hardware are not initial guarantees.
 - **Client:** Arch Linux with a graphical session, OpenSSH, a local terminal emulator and a supported launcher integration. Other Linux distributions can follow without changing the protocols.

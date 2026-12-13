@@ -93,8 +93,8 @@ main() {
   build
   discovery
   service
-  say "Done. Open WraithDock from the application menu, or run 'wraithdock-ui'."
-  echo "    To make a stick: WraithDock stick creator in the menu (or 'Create a stick…' in the app)."
+  say "Done. Open WraithDock Manager from the application menu, or run 'wraithdock-ui'."
+  echo "    To make a stick: WraithDock Stick Creator in the menu (or 'Create a stick…' in the app)."
   echo "    Nodes on this network appear by themselves; one elsewhere: Add node, then its address."
 }
 

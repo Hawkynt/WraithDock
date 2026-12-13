@@ -1,8 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=WraithDock
+Name=WraithDock Manager
+GenericName=Remote Development Nodes
 Comment=Nodes, apps and sessions on your WraithDock sticks
 Exec=wraithdock-ui
 Icon=network-server
-Categories=Network;System;
-Keywords=ssh;remote;node;stick;
+Categories=Development;
+Keywords=wd;manager;wraithdock;ssh;remote;node;stick;
