@@ -12,6 +12,7 @@ import base64
 import binascii
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -205,6 +206,8 @@ class DemoBackend(Backend):
     }
 
     def verb(self, *argv: str) -> tuple[int, str]:
+        if argv[:1] == ("apps",):  # the picker asks the node through the service
+            return 0, json.dumps(self.APPS)
         return 0, "[]"
 
     def fingerprint(self, address: str, port: int) -> str:
@@ -321,7 +324,13 @@ def start_outcome(name: str, code: int, output: str) -> tuple[str, str] | None:
 
 
 def start_window(
-    gtk: Any, backend: Backend, node_id: str, node_name: str, app: Row, parent: Any = None
+    gtk: Any,
+    backend: Backend,
+    node_id: str,
+    node_name: str,
+    app: Row,
+    parent: Any = None,
+    on_close: Callable[[], None] | None = None,
 ) -> None:
     """Opening an app: the request runs off the UI thread, and after a moment a small window
     says what is starting until the node reports the app's first window, or why it failed."""
@@ -358,6 +367,8 @@ def start_window(
     w.add(line)
     state = {"done": False, "gone": False}
     w.connect("destroy", lambda _w: state.update(gone=True))
+    if on_close is not None:  # also when it closes before it ever showed
+        w.connect("destroy", lambda _w: on_close())
 
     def appear() -> bool:  # quick starts never flash a window
         if not state["done"] and not state["gone"]:
@@ -390,6 +401,224 @@ def start_window(
 
     GLib.timeout_add(400, appear)
     threading.Thread(target=work, daemon=True).start()
+
+
+def match_rank(text: str, typed: str) -> tuple[int] | None:
+    """How well an app's name matches what was typed: (0,) at its start, (1,) at a word's
+    start, (2,) anywhere in it; None when it does not hold it."""
+    t, n = typed.strip().casefold(), text.casefold()
+    if not t or n.startswith(t):
+        return (0,)
+    if any(word.startswith(t) for word in re.split(r"[\s\-_.:/()]+", n)):
+        return (1,)
+    return (2,) if t in n else None
+
+
+def category_text(categories: str) -> str:
+    """A desktop entry's categories as a reader wants them: no desktop-internal ones."""
+    shown = [
+        c for c in categories.split(";") if c and not c.startswith("X-") and c != "ConsoleOnly"
+    ]
+    return " · ".join(shown)
+
+
+def offline_note(node: Row | None) -> str | None:
+    """Why the picker shows no apps for this node (DESK-10), or None when it is online."""
+    if node is None:
+        return "This node is not bound on this computer."
+    name, state = str(node.get("name", "")), str(node.get("state", "unknown"))
+    if state == "online":
+        return None
+    if state == "locked":
+        return f"{name} is locked: it waits for its disk passphrase."
+    error = str(node.get("last_error", "")).strip().rstrip(".")
+    seen = str(node.get("last_seen", ""))[:16].replace("T", " ")
+    return (
+        f"{name} is {state}" + (f": {error}" if error else "") + "."
+        + (f" Last seen {seen}." if seen else "")
+    )  # fmt: skip
+
+
+def picker(backend: Backend, node_id: str) -> Any:
+    """What a node's launcher opens: its apps with their icons, filtered as you type; Enter or a
+    double click starts one (with the starting window) and closes the picker. The terminal is
+    the first entry. A node that is not online shows why, with Retry (DESK-10)."""
+    gtk = _gtk()
+    from gi.repository import Gdk, GLib
+
+    w = gtk.Window(title="WraithDock apps", default_width=480, default_height=600)
+    w.set_position(gtk.WindowPosition.CENTER)
+    w.set_icon_name("network-server")
+    box = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=8, margin=12)
+    w.add(box)
+    search = gtk.SearchEntry(placeholder_text="Type to find an app")
+    box.pack_start(search, False, False, 0)
+    status_line = gtk.Box(spacing=8)
+    spinner = gtk.Spinner()
+    status = gtk.Label(xalign=0, wrap=True)
+    retry = gtk.Button(label="Retry")
+    status_line.pack_start(spinner, False, False, 0)
+    status_line.pack_start(status, True, True, 0)
+    status_line.pack_start(retry, False, False, 0)
+    box.pack_start(status_line, False, False, 0)
+    scroll = gtk.ScrolledWindow(vexpand=True)
+    lb = gtk.ListBox(activate_on_single_click=False)
+    lb.set_selection_mode(gtk.SelectionMode.BROWSE)
+    scroll.add(lb)
+    box.pack_start(scroll, True, True, 0)
+    apps_of: dict[Any, Row] = {}
+    node: dict[str, Any] = {"name": "", "busy": False}
+
+    def rank(row: Any) -> tuple[int, ...] | None:
+        """The terminal first, then by name, then a match only in the desktop id."""
+        app, typed = apps_of[row], search.get_text()
+        by_name = match_rank(str(app["name"]), typed)
+        if by_name is None and app.get("id") != TERMINAL:
+            by_name = (3,) if match_rank(str(app["id"]), typed) is not None else None
+        if by_name is None:
+            return None
+        return ((-1,) if app.get("id") == TERMINAL else ()) + by_name
+
+    def order(a: Any, b: Any) -> int:
+        ka = (rank(a) or (9,), str(apps_of[a]["name"]).casefold())
+        kb = (rank(b) or (9,), str(apps_of[b]["name"]).casefold())
+        return -1 if ka < kb else int(ka > kb)
+
+    def matching() -> list[Any]:
+        return sorted(
+            (r for r in lb.get_children() if rank(r) is not None),
+            key=lambda r: (rank(r), str(apps_of[r]["name"]).casefold()),
+        )  # fmt: skip
+
+    def refilter(*_a: Any) -> None:
+        lb.invalidate_filter()
+        lb.invalidate_sort()
+        rows = matching()
+        lb.select_row(rows[0] if rows else None)
+
+    lb.set_filter_func(lambda row: rank(row) is not None)
+    lb.set_sort_func(order)
+    search.connect("search-changed", refilter)
+
+    def launch(row: Any) -> None:
+        app = apps_of.get(row)
+        if app is None:
+            return
+        w.hide()
+        if app.get("id") == TERMINAL:
+            subprocess.Popen(
+                ["wraithdock", "terminal", "--node-id", node_id], start_new_session=True
+            )  # fmt: skip
+            gtk.main_quit()
+            return
+        start_window(gtk, backend, node_id, node["name"], app, None, gtk.main_quit)
+
+    lb.connect("row-activated", lambda _lb, row: launch(row))
+    search.connect("activate", lambda _s: launch(lb.get_selected_row()))
+
+    def key(_w: Any, event: Any) -> bool:
+        if event.keyval == Gdk.KEY_Escape:
+            gtk.main_quit()
+            return True
+        if event.keyval in (Gdk.KEY_Down, Gdk.KEY_Up) and search.has_focus():
+            rows = matching()
+            if rows:
+                now = lb.get_selected_row()
+                i = rows.index(now) if now in rows else -1
+                i = min(i + 1, len(rows) - 1) if event.keyval == Gdk.KEY_Down else max(i - 1, 0)
+                lb.select_row(rows[i])
+                rows[i].grab_focus()
+                search.grab_focus_without_selecting()
+            return True
+        return False
+
+    w.connect("key-press-event", key)
+    w.connect("destroy", lambda _w: gtk.main_quit())
+
+    def add(app: Row, subtitle: str) -> None:
+        row = gtk.ListBoxRow()
+        line = gtk.Box(spacing=12, margin=6)
+        line.pack_start(app_icon(gtk, app), False, False, 0)
+        text = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=2)
+        head = gtk.Label(xalign=0)
+        head.set_markup(f"<b>{_esc(app['name'])}</b>")
+        sub = gtk.Label(label=subtitle, xalign=0, ellipsize=3)  # END
+        sub.get_style_context().add_class("dim-label")
+        text.pack_start(head, False, False, 0)
+        text.pack_start(sub, False, False, 0)
+        line.pack_start(text, True, True, 0)
+        row.add(line)
+        apps_of[row] = app
+        lb.add(row)
+
+    def busy(text: str) -> None:
+        status.set_text(text)
+        spinner.start()
+        spinner.show()
+        retry.hide()
+
+    def failed(text: str) -> None:
+        status.set_text(text)
+        spinner.stop()
+        spinner.hide()
+        retry.show()
+
+    def shown(code: int, output: str, found: Row | None) -> bool:
+        node["busy"] = False
+        for row in lb.get_children():
+            lb.remove(row)
+        apps_of.clear()
+        why = offline_note(found)
+        if why is not None:
+            failed(why)
+            return False
+        if code != 0:
+            failed(output.strip().splitlines()[-1] if output.strip() else "the node did not answer")
+            return False
+        try:
+            rows = json.loads(output)
+        except ValueError:
+            rows = []
+        apps = [a for a in rows if isinstance(a, dict) and "id" in a and "name" in a]
+        add({"id": TERMINAL, "name": "Terminal", "terminal": "true"}, f"a shell on {node['name']}")
+        for app in ordered(apps, ""):
+            add(app, category_text(str(app.get("categories", ""))))
+        status_line.hide()
+        lb.show_all()
+        refilter()
+        search.grab_focus()
+        return False
+
+    def load(probe: bool = False) -> None:
+        if node["busy"]:
+            return
+        node["busy"] = True
+        status_line.show()
+        busy(f"Loading apps from {node['name'] or 'the node'}…")
+
+        def work() -> None:
+            if probe:
+                backend.verb("probe")
+            found = next((n for n in backend.nodes() if n.get("id") == node_id), None)
+            if found is not None:
+                node["name"] = str(found.get("name", ""))
+                GLib.idle_add(w.set_title, f"Apps on {node['name']}")
+            code, output = (
+                backend.verb("apps", "--node-id", node_id)
+                if found is not None and found.get("state") == "online"
+                else (0, "[]")
+            )  # fmt: skip
+            GLib.idle_add(shown, code, output, found)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    retry.connect("clicked", lambda _b: load(probe=True))
+    w.show_all()
+    load()
+    return w
+
+
+TERMINAL = "\x00terminal"  # the picker's own entry: no desktop id can hold a NUL
 
 
 GREY = "#757575"
@@ -989,7 +1218,7 @@ def tray(backend: Backend) -> int:
 
 # -- screenshots (DESK-17, 18) -------------------------------------------------------------------
 
-SCENARIOS = ("manager", "binding", "add", "console", "catalog", "sessions", "settings")
+SCENARIOS = ("manager", "binding", "add", "console", "catalog", "sessions", "settings", "picker")
 
 
 def console_window() -> Any:
@@ -1040,6 +1269,9 @@ def screenshot(scenario: str, output: Path) -> None:
     elif scenario == "console":
         m.win.hide()
         target = console_window()
+    elif scenario == "picker":  # what a node's launcher opens
+        m.win.hide()
+        target = picker(DemoBackend(), node)
     target.show_all()
     target.set_focus(None)
     deadline = time.monotonic() + 1.5
@@ -1059,9 +1291,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="wraithdock-ui", description="the WraithDock node manager")
     p.add_argument("--screenshot-demo", metavar="SCENARIO:FILE.png")
     p.add_argument("--tray", action="store_true", help="a tray icon with node states (DESK-06)")
+    p.add_argument("--apps", metavar="NODE_ID", help="pick an app on this node (DESK-08)")
     args = p.parse_args(argv)
     if args.tray:
         return tray(Backend())
+    if args.apps:
+        picker(Backend(), args.apps)
+        _gtk().main()
+        return 0
     if args.screenshot_demo:
         scenario, _, out = args.screenshot_demo.partition(":")
         screenshot(scenario, Path(out or f"{scenario}.png"))

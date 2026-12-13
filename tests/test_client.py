@@ -206,7 +206,8 @@ def test_launchers_carry_only_the_uuid_and_follow_state(tmp_path: Path) -> None:
     (tmp_path / "wraithdock-node-0b6f-mine.desktop").write_text("[Desktop Entry]\nName=mine\n")
     assert service.write_launchers(node, favs, tmp_path) == 3
     main = (tmp_path / "wraithdock-node-0b6f.desktop").read_text().splitlines()
-    assert "Exec=wraithdock terminal --node-id 0b6f" in main and service.MANAGED in main
+    assert "Exec=wraithdock-ui --apps 0b6f" in main and service.MANAGED in main  # the app picker
+    assert "Comment=Apps on hawk" in main
     evil = (tmp_path / "wraithdock-node-0b6f-xrm-rff.desktop").read_text().splitlines()
     assert [x for x in evil if x.startswith("Exec=")] == [
         "Exec=wraithdock run --node-id 0b6f --app xrm-rff"

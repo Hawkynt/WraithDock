@@ -163,6 +163,12 @@ every branch push.
 | --- | --- |
 | ![Sessions on a node: tmux terminals, Xpra displays and background jobs with hide, reattach and stop](docs/screenshots/sessions.png) | ![Settings: discovery, reconnect policy, launchers, certificate display, preview cache, updates and terminal](docs/screenshots/settings.png) |
 
+A node's launcher, on the desktop and in the menu, opens its apps directly: type to narrow the
+list, Enter starts the first match, and a small window says what is starting until its window
+appears, or why it did not. The terminal is the first entry:
+
+![A node's launcher: its apps with their icons, filtered as you type, the terminal first](docs/screenshots/picker.png)
+
 Adding a node takes what its screen shows, its name or an address. A node met before (a pre-bound
 stick, or one on another network) is recognised by its host key; a new one goes on to binding:
 
@@ -354,7 +360,7 @@ A bound client is authorized to access a persistent development account on a nod
 
 ### Desktop integration
 
-The client uses XDG directories, `xdg-user-dir DESKTOP`, `.desktop` launchers and `~/.local/share/applications`. Each bound node gets a stable terminal launcher keyed by UUID, with cached hardware/OS data, themed or desaturated icon and the node name/status. `.desktop` entries are regenerated atomically; update the icons with appropriate desktop refresh mechanisms and preserve unrelated user files. Some desktops do not implement icons on the wallpaper; use the application menu or supported shell integration there. Do not make offline launchers unclickable: clicking one must show the precise last known error and retry option without creating a remote workload. Launcher executable receives only the stable local node ID; never interpolate untrusted mDNS names as shell commands.
+The client uses XDG directories, `xdg-user-dir DESKTOP`, `.desktop` launchers and `~/.local/share/applications`. Each bound node gets a stable launcher keyed by UUID that opens its app picker (the terminal is its first entry), with cached hardware/OS data, themed or desaturated icon and the node name/status. `.desktop` entries are regenerated atomically; update the icons with appropriate desktop refresh mechanisms and preserve unrelated user files. Some desktops do not implement icons on the wallpaper; use the application menu or supported shell integration there. Do not make offline launchers unclickable: clicking one must show the precise last known error and retry option without creating a remote workload. Launcher executable receives only the stable local node ID; never interpolate untrusted mDNS names as shell commands.
 
 | State | Launcher and window behavior |
 | --- | --- |

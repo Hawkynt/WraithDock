@@ -22,7 +22,7 @@ Make bound nodes feel like part of the local desktop. That means a node manager 
 
 | ID | Requirement |
 | --- | --- |
-| DESK-08 | **MUST** generate one `.desktop` file per bound node: `wraithdock-node-<uuid>.desktop` in `~/.local/share/applications`, and optionally a copy in `$(xdg-user-dir DESKTOP)`. `Exec=wraithdock terminal --node-id <uuid>` holds only the UUID. |
+| DESK-08 | **MUST** generate one `.desktop` file per bound node: `wraithdock-node-<uuid>.desktop` in `~/.local/share/applications`, and optionally a copy in `$(xdg-user-dir DESKTOP)`. `Exec=wraithdock-ui --apps <uuid>` holds only the UUID and opens the node's app picker: its apps with their icons, filtered as you type, the terminal first; picking one starts it and says what is starting until its window appears. |
 | DESK-09 | **MUST** write files atomically (temp + rename), regenerate them when state changes, and switch icons between normal, grey (offline) and warning (auth/identity). Run `update-desktop-database` / `gio set … metadata::trusted` where applicable. |
 | DESK-10 | **MUST** keep offline launchers clickable. Clicking one opens a diagnostic with the last error, last seen and a Retry button, and starts no remote workload. |
 | DESK-11 | **MUST** delete exactly the files it manages on unbind, identified by name prefix **and** an `X-WraithDock-Managed=true` key, and leave any other file alone. |
