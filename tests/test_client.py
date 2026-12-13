@@ -718,3 +718,12 @@ def test_a_refused_command_line_is_an_answer_not_a_dropped_request() -> None:
     assert service.captured(cli.main, ["--json", "run", "forge", "--no-such-option"])[0] == 2
     code, _, error = service.captured(cli.main, ["--json", "run", "forge", "--no-such-option"])
     assert code == 2 and "unrecognized arguments: --no-such-option" in error
+
+
+def test_restarting_the_service_leaves_the_relays_running() -> None:
+    """The relays are the service's children, but each is found again by pid and start time:
+    a restart (an update) must not drop every remote window. systemd's default kills the
+    whole control group; only the service itself is stopped."""
+    unit = Path(service.__file__).parent / "units/wraithdock.service"
+    lines = unit.read_text().splitlines()
+    assert "KillMode=process" in lines
