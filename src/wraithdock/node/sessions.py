@@ -118,29 +118,53 @@ def desktop_entries(dirs: list[Path] | None = None) -> dict[str, dict[str, str]]
     return apps
 
 
-def icon_png(name: str) -> str:
-    """The icon as base64 PNG of at most 64 px, or '' (NODE-10)."""
-    if not name:
-        return ""
-    candidates = (
-        [Path(name)]
-        if name.startswith("/")
-        else [
-            Path(f"/usr/share/icons/hicolor/{s}x{s}/apps/{name}.png") for s in (64, 48, 32, 24, 16)
-        ]
-        + [Path(f"/usr/share/pixmaps/{name}.png")]
-    )
-    for path in candidates:
-        if path.suffix == ".png" and path.is_file() and path.stat().st_size < 256 * 1024:
-            return base64.b64encode(path.read_bytes()).decode()
-    return ""
+ICON_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
+ICON_LIMIT = 256 * 1024
+# the size a list row shows best first, then larger (scaled down), then smaller
+ICON_SIZES = ("64x64", "48x48", "96x96", "128x128", "256x256", "32x32", "24x24", "22x22", "16x16")
+
+
+def _icon_file(name: str, icons: Path, pixmaps: Path) -> Path | None:
+    """A simplified freedesktop icon theme lookup (Icon Theme Specification): hicolor first,
+    then every other installed theme, by size, then scalable; /usr/share/pixmaps last."""
+    if name.startswith("/"):
+        path = Path(name)
+        return path if path.suffix in (".png", ".svg") and path.is_file() else None
+    if not ICON_NAME.fullmatch(name):
+        return None
+    themes = [icons / "hicolor"] + sorted(
+        t for t in icons.iterdir() if t.is_dir() and t.name != "hicolor"
+    ) if icons.is_dir() else []  # fmt: skip
+    for theme in themes:
+        for size in (*ICON_SIZES, "scalable"):
+            for found in sorted((theme / size).glob(f"*/{name}.*")):
+                if found.suffix in (".png", ".svg"):
+                    return found
+    for ext in (".png", ".svg"):
+        if (pixmaps / f"{name}{ext}").is_file():
+            return pixmaps / f"{name}{ext}"
+    return None
+
+
+def icon_data(
+    name: str, icons: Path = Path("/usr/share/icons"), pixmaps: Path = Path("/usr/share/pixmaps")
+) -> tuple[str, str]:
+    """The app's icon as ("png" or "svg", base64) of at most 256 KiB, or ("", "") (NODE-10)."""
+    path = _icon_file(name, icons, pixmaps) if name else None
+    if path is None or path.stat().st_size > ICON_LIMIT:
+        return "", ""
+    return path.suffix[1:], base64.b64encode(path.read_bytes()).decode()
 
 
 def apps() -> list[dict[str, str]]:
-    return [
-        {k: v for k, v in a.items() if k != "exec"} | {"icon_png": icon_png(a["icon"])}
-        for a in desktop_entries().values()
-    ]
+    out = []
+    for a in desktop_entries().values():
+        kind, data = icon_data(a["icon"])
+        out.append(
+            {k: v for k, v in a.items() if k != "exec"}
+            | {"icon_png": data if kind == "png" else "", "icon_svg": data if kind == "svg" else ""}
+        )
+    return out
 
 
 def exec_argv(exec_line: str) -> list[str]:
