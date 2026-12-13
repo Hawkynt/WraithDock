@@ -16,5 +16,12 @@ installer = [  # the vendors' official installers, into ~/.local/bin (PROF-08)
   "agy=https://antigravity.google/cli/install.sh",
 ]
 
+[terminal_apps]  # PROF-30: in the node's app list, opened in a terminal
+claude = "Claude Code"
+codex = "Codex"
+copilot = "GitHub Copilot CLI"
+agy = "Antigravity CLI"
+opencode = "opencode"
+
 [licences]  # PROF-21: the whole workload
 "*" = "Claude Code (Anthropic), GitHub Copilot CLI (GitHub) and Antigravity CLI (Google) are proprietary; Codex CLI (OpenAI) is Apache-2.0 and opencode is MIT. Each runs under its vendor's terms of service, which apply when you sign in. The stick ships no credentials."

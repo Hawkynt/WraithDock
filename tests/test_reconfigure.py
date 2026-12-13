@@ -234,3 +234,12 @@ def test_a_stick_builds_its_source_components_on_this_machine() -> None:
     assert built.outside and built.argv[: len(build.SELF)] == build.SELF
     install = next(s for s in steps if s.argv and "pacman -U" in s.argv[-1])
     assert install.argv[: len(CHROOT)] == CHROOT
+
+
+def test_terminal_apps_follow_their_workload() -> None:
+    new = replace(BASE, workloads=(*BASE.workloads, "ai-agents"))
+    added = reconfigure.plan(BASE, new, Given(), FSTAB)
+    assert "Terminal=true" in files(added)["usr/share/applications/wraithdock-claude.desktop"]
+    dropped = reconfigure.plan(new, BASE, Given(), FSTAB)
+    rm = next(a for a in argvs(dropped) if a[:2] == ("rm", "-rf"))
+    assert "/usr/share/applications/wraithdock-claude.desktop" in rm

@@ -1354,3 +1354,29 @@ def test_the_wizard_verb_hands_node_and_stick_to_the_wizard(
     assert cli.main(["wizard", "--node", "0b6f-node"]) == 0  # IMG-45: Configure… runs this
     assert cli.main(["wizard", "--stick", "/dev/sdc"]) == 0  # IMG-47
     assert seen == [["--node", "0b6f-node"], ["--stick", "/dev/sdc"]]
+
+
+def test_the_agents_appear_in_the_app_list_and_open_in_a_terminal(tmp_path: Path) -> None:
+    """PROF-30: a workload's command-line programs get desktop entries with Terminal=true, so
+    the node's app list (NODE-10) offers them; fish runs them, which finds ~/.local/bin."""
+    from wraithdock.node import sessions
+
+    catalog = workloads.catalog()
+    assert catalog["ai-agents"].terminal_apps["claude"] == "Claude Code"
+    config = replace(DEV, workloads=("core", "ai-agents"))
+    selection = workloads.resolve(config, catalog)
+    assert {"claude", "codex", "copilot", "agy", "opencode"} <= set(selection.terminal_apps)
+    steps = build.plan(config, selection, build.Target("x.img", 2**35, image=True), build.Ids())
+    files = {s.file: s.content for s in steps if s.file}
+    entry = files["usr/share/applications/wraithdock-claude.desktop"]
+    (tmp_path / "wraithdock-claude.desktop").write_text(entry)
+    app = sessions.desktop_entries([tmp_path])["wraithdock-claude.desktop"]
+    assert app["name"] == "Claude Code" and app["terminal"] == "true"
+    assert sessions.exec_argv(app["exec"]) == ["fish", "-c", "claude"]
+
+
+def test_a_terminal_app_must_be_a_plain_command_name() -> None:
+    text = 'schema = 1\nname = "x"\ndescription = "x"\npackages = []\n[terminal_apps]\n'
+    assert workloads.parse("x", text + 'tool = "Tool"\n').terminal_apps == {"tool": "Tool"}
+    with pytest.raises(ValueError, match="terminal_apps"):
+        workloads.parse("x", text + '"rm -rf ~" = "Gone"\n')
