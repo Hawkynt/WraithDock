@@ -40,7 +40,7 @@ Any page already passed, and any later one whose predecessors are complete, open
 | --- | --- |
 | IMG-01 | **MUST** create a GPT layout on the selected stick: an ESP (FAT32, ≥ 512 MiB) and one LUKS2 partition holding the root filesystem. An `--image-file` target with the same layout exists for VM tests. |
 | IMG-02 | **MUST** install a full Arch root with `pacstrap` from the selected workloads (PRD-08). It is not a live ISO with an overlay. |
-| IMG-03 | **MUST** boot through the removable-media path `\EFI\BOOT\BOOTX64.EFI` (systemd-boot), without writing host NVRAM. |
+| IMG-03 | **MUST** boot through the removable-media path `\EFI\BOOT\BOOTX64.EFI` (rEFInd, with `use_nvram false` and only its own entries), without writing host NVRAM. |
 | IMG-04 | **MUST** build a generic initramfs (no `autodetect`) with USB storage, NVMe/AHCI/xHCI drivers, `sd-encrypt`, keyboard and keymap hooks, and Intel and AMD microcode. |
 | IMG-05 | **MUST** reference filesystems and the LUKS container by UUID only. |
 | IMG-06 | **MUST** use Btrfs inside LUKS, with zstd compression and subvolumes `@`, `@home`, `@docker`, `@log`, `@pkg`, `@snapshots`. |
@@ -81,7 +81,7 @@ Any page already passed, and any later one whose predecessors are complete, open
 | IMG-30 | **SHOULD** offer pre-binding of the creating client (TRUST-20). |
 | IMG-31 | **MAY** offer "remember machines" at first boot: enroll a TPM2-bound LUKS keyslot for the current PC (`systemd-cryptenroll --tpm2-device=auto`, PCR 7), so that PC unlocks without a passphrase. Other PCs still ask. List and remove these slots with `wraithdock-node machines`. |
 | IMG-32 | **SHOULD** support remote unlock: an initramfs SSH server (tinyssh or dropbear) that accepts only pre-bound client keys and runs `systemd-tty-ask-password-agent` as its only command. `wraithdock unlock <node>` sends the passphrase from the client, so headless PCs work. |
-| IMG-33 | **MUST** show a plain console prompt with the node hostname when unlocking locally, so the user knows which stick is asking. |
+| IMG-33 | **MUST** show the node hostname at the local unlock prompt, so the user knows which stick is asking: the themed prompt (IMG-44) on a screen, the plain console prompt on a serial console. |
 
 ## Requirements — tuning for the stick's role
 
@@ -102,6 +102,7 @@ and says whether a reboot is needed.
 | IMG-41 | **SHOULD** offer the kernel flavour (`linux` default, `linux-lts` for stability, `linux-zen` for desktop latency). The fallback boot entry (IMG-10) always uses the same flavour plus its fallback initramfs. |
 | IMG-42 | **MUST** validate combinations and explain any conflict instead of silently fixing it (e.g. a sched_ext scheduler with a kernel lacking sched_ext; swapfile size larger than the free space estimate; tmpfs `/tmp` with zram off on a small-RAM preset). |
 | IMG-43 | **MUST** give the graphical login and sessions the keyboard of the console keymap: the X11 layout systemd's `kbd-model-map` pairs with it (the table `localectl` converts with) in `/etc/X11/xorg.conf.d/00-keyboard.conf` for Xorg and localed, and as `XKB_DEFAULT_*` in `/etc/environment.d` for wlroots compositors, with US as a second layout switched by Alt+Shift. |
+| IMG-44 | **SHOULD** give the boot menu and the unlock prompt one look that stays legible on HiDPI screens: rEFInd's graphical menu (which doubles icons and text above 1920 pixels) and a Plymouth script theme sized from the screen, both drawn as a honeycomb from artwork generated at build time. |
 
 ## Acceptance criteria
 
@@ -123,5 +124,5 @@ and says whether a reboot is needed.
 ## Open questions
 
 1. Remote unlock needs the client to find the node before the OS is up, when mDNS is not available. Options: the initramfs announces via mDNS (`avahi` in initramfs is heavy); the client tries the last known IPs plus DHCP-hostname DNS; or the stick sends a broadcast "unlock me" beacon. *Recommendation:* last known address + hostname lookup for 1.0.
-2. Bootloader: systemd-boot (simple, UEFI-only) vs GRUB (BIOS later). *Recommendation:* systemd-boot for 1.0.
+2. Bootloader: systemd-boot (simple, UEFI-only) vs GRUB (BIOS later). *Decided:* rEFInd, UEFI-only like systemd-boot, because it can be themed and scales on HiDPI screens (IMG-44).
 3. Secure Boot with a per-stick signing key (sbctl) would protect the plaintext ESP from tampering, but needs the key enrolled in every PC's firmware. Post-1.0.

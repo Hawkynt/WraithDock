@@ -24,7 +24,7 @@ Release notes and measured reconnect numbers: https://github.com/Hawkynt/WraithD
 **Title:** WraithDock: build an encrypted, bootable Arch dev stick and use it from your desktop (AUR: wraithdock)
 
 The stick is plain Arch, made with `pacstrap` by a GTK wizard: LUKS2 with argon2id, Btrfs
-subvolumes, systemd-boot on the removable path, a generic initramfs so it boots on any x86-64 PC,
+subvolumes, rEFInd on the removable path, a generic initramfs so it boots on any x86-64 PC,
 and workloads (languages, Docker, servers, desktops) chosen like Visual Studio's. Its kernel keeps
 the previous one bootable across upgrades. `yay -S wraithdock-client wraithdock-stick` on your
 desktop, `wraithdock-node init` on an existing Arch host.

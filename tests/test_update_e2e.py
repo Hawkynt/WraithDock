@@ -82,10 +82,10 @@ def test_a_kernel_update_warns_does_not_reboot_and_keeps_the_old_kernel_bootable
             "strings /boot/vmlinuz-linux-previous"
             " | grep --color=never -m1 -oE '^[0-9][^ ]+-arch[^ ]+'"
         )
-        assert kept == old, (kept, second.sudo("ls -l /boot /boot/loader/entries"))
-        second.sudo("sed -i 's/^default .*/default wraithdock-previous.conf/' "
-                    "/boot/loader/loader.conf")  # fmt: skip
-        loader = second.sudo("cat /boot/loader/loader.conf; findmnt -no SOURCE,FSTYPE /boot")
+        assert kept == old, (kept, second.sudo("ls -l /boot"))
+        second.sudo("sed -i 's/^default_selection .*/default_selection 2/' "
+                    "/boot/EFI/BOOT/refind.conf")  # fmt: skip  # rEFInd's second entry
+        loader = second.sudo("cat /boot/EFI/BOOT/refind.conf; findmnt -no SOURCE,FSTYPE /boot")
         second.poweroff()
     finally:
         second.kill()
@@ -99,7 +99,6 @@ def test_a_kernel_update_warns_does_not_reboot_and_keeps_the_old_kernel_bootable
             now,
             loader,
             third.run("cat /proc/cmdline"),
-            third.sudo("bootctl status --no-pager 2>&1 | grep -iE 'entry|loader'"),
         )
         third.poweroff()
     finally:
