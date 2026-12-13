@@ -562,6 +562,41 @@ def test_unlock_uses_the_remembered_disk_key_unless_asked_to_type(
     assert sent == [b"remembered-key", b"typed"]
 
 
+def test_a_node_that_does_not_answer_in_time_is_offline_not_a_crash(
+    reg: registry.Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A node rebooting mid-call: the ssh timeout is an unreachable node (#199)."""
+    node = bound()
+    reg.save(node)
+
+    def hang(argv: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(argv, float(str(kw.get("timeout", 1))))
+
+    monkeypatch.setattr(subprocess, "run", hang)
+    node.cert_expiry = "2000-01-01T00:00:00"  # due: the renewal times out first
+    assert cli.probe(reg, node) == ssh.EXIT_OFFLINE
+    assert node.state == "offline" and "timed out" in node.last_error
+    node.cert_expiry = ""
+    monkeypatch.setattr(ssh, "renewal_due", lambda _expiry: False)
+    node.state = "unknown"
+    assert cli.probe(reg, node) == ssh.EXIT_OFFLINE and node.state == "offline"
+
+
+def test_a_refused_disk_key_says_what_the_node_answered(
+    reg: registry.Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    node = bound()
+    reg.save(node)
+
+    def ssh_run(argv: list[str], **_kw: object) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(argv, 1, b"", b"refused: no free LUKS keyslot\n")
+
+    monkeypatch.setattr(subprocess, "run", ssh_run)
+    with pytest.raises(ConnectionError) as caught:
+        ssh.remember_unlock(reg, node, b"phrase")
+    assert caught.value.args == ("unreachable", "refused: no free LUKS keyslot")
+
+
 def test_the_service_unlocks_a_locked_node_with_its_key_once_at_a_time(
     reg: registry.Registry, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -74,7 +74,12 @@ ExecStart=/usr/bin/mkinitcpio -P
 """
 
 # Upstream's default matches eth* only; the initramfs names interfaces predictably (enp…).
-NETWORK = "[Match]\nType=ether\n\n[Network]\nDHCP=yes\n\n[DHCPv4]\nSendHostname=yes\n"
+# networkd would ask with its DUID and get another lease than NetworkManager, which asks by MAC,
+# holds for the running node; by MAC both get the address the managers know (#197).
+NETWORK = (
+    "[Match]\nType=ether\n\n[Network]\nDHCP=yes\n\n"
+    "[DHCPv4]\nSendHostname=yes\nClientIdentifier=mac\n"
+)
 
 
 def accounts(root: Path) -> dict[str, str]:
