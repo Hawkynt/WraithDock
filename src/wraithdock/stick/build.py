@@ -1117,7 +1117,7 @@ def default_session(config: StickConfig) -> list[Step]:
 DESKTOP_HELPER = """[Desktop Entry]
 Type=Application
 Name=WraithDock node status
-Comment=Network state, fastfetch and how to find this node on the wallpaper; hardware widgets
+Comment=Network state, fastfetch and how to find this node on the desktop; hardware widgets
 Exec=wraithdock-node desktop
 OnlyShowIn=tileWin;
 NoDisplay=true

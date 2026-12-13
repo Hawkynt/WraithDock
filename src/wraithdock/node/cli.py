@@ -244,7 +244,7 @@ def parser() -> argparse.ArgumentParser:
     mo.add_argument("action", choices=["list", "use", "tune", "stop", "status"])
     mo.add_argument("model", nargs="?", default="")
     mo.add_argument("--context", default="256k", help="256k, 512k or 1m")
-    dk = sub.add_parser("desktop", help="status wallpaper and hardware widgets (tileWin session)")
+    dk = sub.add_parser("desktop", help="status cards and hardware widgets (tileWin session)")
     dk.add_argument("--once", action="store_true", help="draw once and end")
     gu = sub.add_parser("gpu-usage", help=argparse.SUPPRESS)  # a taskbar widget's command
     gu.add_argument("card")
