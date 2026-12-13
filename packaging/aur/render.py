@@ -27,7 +27,7 @@ def render(pkgbuild: str, version: str, tag: str, sha256: str) -> str:
     body = re.sub(r"^source=.*$", f'source=("$_src.tar.gz::{URL}/$_tag.tar.gz")', body, flags=re.M)
     body = re.sub(r"^sha256sums=.*$", f"sha256sums=('{sha256}')", body, flags=re.M)
     body = body.replace("makedepends=(git ", "makedepends=(")
-    for name in ("wraithdock-ui.desktop", "wraithdock-tray.desktop"):
+    for name in ("wraithdock-ui.desktop", "wraithdock-tray.desktop", "wraithdock-stick.desktop"):
         body = body.replace(f'"$srcdir/{name}"', f'"$srcdir/$_src/packaging/arch/{name}"')
     body = body.replace('"$srcdir/wraithdock/', '"$srcdir/$_src/')
     body = body.replace('"$srcdir/wraithdock"', '"$srcdir/$_src"')
