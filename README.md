@@ -123,6 +123,7 @@ The intended CLI (examples are a design contract, not currently executable):
 ```bash
 wraithdock discover
 wraithdock bind forge.local
+wraithdock add 192.168.0.131 --node forge   # mDNS does not reach it (another subnet)
 wraithdock nodes
 wraithdock terminal forge
 wraithdock run forge --gui -- firefox

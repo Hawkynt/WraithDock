@@ -365,3 +365,19 @@ def test_a_running_probe_is_not_doubled(
     monkeypatch.setattr(ssh, "rpc", rpc)
     assert cli.probe(reg, node) == 0
     assert calls.count("generation") == 1
+
+
+def test_add_gives_a_known_node_an_address_mdns_does_not_reach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CLI-14: a pre-bound node on another subnet keeps its binding and gains the address."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    node = registry.Node(id="n1", name="wd-anvil", addresses=["wd-anvil.local"], client_id="c1")
+    registry.Registry().save(node)
+    assert cli.main(["add", "192.168.0.131:2222", "--node", "wd-anvil"]) == 0
+    nodes = list(registry.Registry().nodes())
+    assert len(nodes) == 1 and nodes[0].bound
+    assert nodes[0].addresses == ["192.168.0.131", "wd-anvil.local"] and nodes[0].port == 2222
+    assert cli.main(["add", "192.168.0.131", "--node", "wd-anvil"]) == 0  # no duplicate
+    assert registry.Registry().get("wd-anvil").addresses == ["192.168.0.131", "wd-anvil.local"]
+    assert cli.main(["add", "10.0.0.9", "--node", "nobody"]) == 2
