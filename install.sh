@@ -35,8 +35,9 @@ build() {
   sudo pacman -S --needed --noconfirm base-devel git
   mkdir -p "$cache"/{build,pkg,src}
   rm -f "$cache"/pkg/*.pkg.tar.*
+  # the packages are built for the system's Python, not a pyenv, conda or venv one ahead of it
   (cd "$here/packaging/arch" &&
-    BUILDDIR="$cache/build" PKGDEST="$cache/pkg" SRCDEST="$cache/src" \
+    PATH="/usr/bin:$PATH" BUILDDIR="$cache/build" PKGDEST="$cache/pkg" SRCDEST="$cache/src" \
       makepkg --syncdeps --force --cleanbuild --noconfirm)
   local files=()
   for name in "${PACKAGES[@]}"; do
