@@ -13,8 +13,8 @@ license=(LGPL-3.0-or-later)
 makedepends=(git python-build python-installer python-setuptools python-wheel
              python glib2 gtk3 python-gobject openssh avahi nss-mdns tmux xpra qrencode
              arch-install-scripts cryptsetup btrfs-progs dosfstools util-linux gnupg psmisc devtools sudo)
-source=("wraithdock::git+file://$PWD/../.." wraithdock-ui.desktop wraithdock-tray.desktop)
-sha256sums=('SKIP' 'SKIP' 'SKIP')
+source=("wraithdock::git+file://$PWD/../.." wraithdock-ui.desktop wraithdock-tray.desktop wraithdock-stick.desktop)
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 pkgver() {
   tr -d '[:space:]' < "$srcdir/wraithdock/VERSION"
@@ -27,6 +27,14 @@ build() {
 
 _tree() {
   [[ -d "$srcdir/tree" ]] || python -m installer --destdir="$srcdir/tree" "$srcdir"/dist/*.whl
+}
+
+# fish completions, made from the command's own argparse parser
+_completion() {
+  local site
+  site=$(python -c 'import site; print(site.getsitepackages()[0])')
+  PYTHONPATH="$srcdir/tree$site" python -m wraithdock.common.completion \
+    "$pkgdir/usr/share/fish/vendor_completions.d" "$1"
 }
 
 package_python-wraithdock() {
@@ -46,6 +54,7 @@ package_wraithdock-node() {
   optdepends=('xorg-server: Xpra displays' 'xf86-video-dummy: Xpra displays')
   _tree
   install -Dm755 "$srcdir/tree/usr/bin/wraithdock-node" "$pkgdir/usr/bin/wraithdock-node"
+  _completion wraithdock-node
   install -Dm644 "$srcdir/wraithdock/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
 
@@ -59,6 +68,7 @@ package_wraithdock-client() {
   _tree
   install -Dm755 "$srcdir/tree/usr/bin/wraithdock" "$pkgdir/usr/bin/wraithdock"
   install -Dm755 "$srcdir/tree/usr/bin/wraithdock-ui" "$pkgdir/usr/bin/wraithdock-ui"
+  _completion wraithdock
   install -Dm644 "$srcdir/wraithdock/src/wraithdock/client/units/wraithdock.service" \
     "$pkgdir/usr/lib/systemd/user/wraithdock.service"
   install -Dm644 "$srcdir/wraithdock-ui.desktop" \
@@ -75,5 +85,8 @@ package_wraithdock-stick() {
   optdepends=('qemu-base: try a stick image in a VM' 'edk2-ovmf: UEFI firmware for that VM')
   _tree
   install -Dm755 "$srcdir/tree/usr/bin/wraithdock-stick" "$pkgdir/usr/bin/wraithdock-stick"
+  _completion wraithdock-stick
+  install -Dm644 "$srcdir/wraithdock-stick.desktop" \
+    "$pkgdir/usr/share/applications/io.github.hawkynt.WraithDock.Stick.desktop"
   install -Dm644 "$srcdir/wraithdock/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=WraithDock stick creator
+Comment=Make a USB stick into a portable WraithDock node, step by step
+Exec=wraithdock-stick wizard
+Icon=drive-removable-media
+Categories=System;Utility;
+Keywords=usb;stick;node;wraithdock;
