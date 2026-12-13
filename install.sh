@@ -75,7 +75,9 @@ EOF
 service() {
   say "Starting the WraithDock user service"
   systemctl --user daemon-reload
-  systemctl --user enable --now wraithdock.service
+  systemctl --user enable wraithdock.service
+  # a running one keeps the old code until restarted; its relays run apart and stay up
+  systemctl --user restart wraithdock.service
   if command -v update-desktop-database >/dev/null; then
     sudo update-desktop-database -q /usr/share/applications || true
   fi

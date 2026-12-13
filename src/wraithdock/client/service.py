@@ -62,8 +62,8 @@ def launchers(node: registry.Node, favourites: list[dict[str, str]]) -> dict[str
     head = f"[Desktop Entry]\nType=Application\nIcon={icon}\nCategories=Network;\n{MANAGED}\n"
     files = {
         f"wraithdock-node-{node.id}.desktop": head
-        + f"Name={_text(node.name)}{state}\nComment=Terminal on {_text(node.name)}\n"
-        + f"Exec=wraithdock terminal --node-id {node.id}\n"
+        + f"Name={_text(node.name)}{state}\nComment=Apps on {_text(node.name)}\n"
+        + f"Exec=wraithdock-ui --apps {node.id}\n"  # the app picker, a terminal one click on
     }
     for app in favourites:
         app_id = SAFE.sub("", app.get("id", "")).removesuffix(".desktop")[:120]
@@ -172,7 +172,10 @@ def captured(fn: Callable[[Any], int], arg: Any) -> tuple[int, str, str]:
     for stream, buffer in zip(streams, buffers, strict=True):
         stream.local.buffer = buffer
     try:
-        code = fn(arg)
+        try:
+            code = fn(arg)
+        except SystemExit as e:  # argparse refusing a command line: an answer, with its why
+            code = e.code if isinstance(e.code, int) else 2
     finally:
         for stream in streams:
             stream.local.buffer = None

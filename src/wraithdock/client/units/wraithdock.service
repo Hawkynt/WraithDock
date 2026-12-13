@@ -7,6 +7,8 @@ PartOf=graphical-session.target
 ExecStart=/usr/bin/wraithdock serve
 Restart=on-failure
 RestartSec=5
+# only the service: the relays it started are found again by pid and start time (RLY-08)
+KillMode=process
 
 [Install]
 WantedBy=graphical-session.target

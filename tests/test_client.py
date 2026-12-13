@@ -206,7 +206,8 @@ def test_launchers_carry_only_the_uuid_and_follow_state(tmp_path: Path) -> None:
     (tmp_path / "wraithdock-node-0b6f-mine.desktop").write_text("[Desktop Entry]\nName=mine\n")
     assert service.write_launchers(node, favs, tmp_path) == 3
     main = (tmp_path / "wraithdock-node-0b6f.desktop").read_text().splitlines()
-    assert "Exec=wraithdock terminal --node-id 0b6f" in main and service.MANAGED in main
+    assert "Exec=wraithdock-ui --apps 0b6f" in main and service.MANAGED in main  # the app picker
+    assert "Comment=Apps on hawk" in main
     evil = (tmp_path / "wraithdock-node-0b6f-xrm-rff.desktop").read_text().splitlines()
     assert [x for x in evil if x.startswith("Exec=")] == [
         "Exec=wraithdock run --node-id 0b6f --app xrm-rff"
@@ -709,3 +710,20 @@ def test_run_attaches_first_and_waits_for_the_window_on_the_node(
     assert order == [
         "display wait=None timeout=20", "attach", "launch wait=60.0 timeout=80.0", "attach"
     ]  # fmt: skip
+
+
+def test_a_refused_command_line_is_an_answer_not_a_dropped_request() -> None:
+    """argparse exits on an unknown option: the service must still reply, with why, or the UI
+    waits for an answer that never comes."""
+    assert service.captured(cli.main, ["--json", "run", "forge", "--no-such-option"])[0] == 2
+    code, _, error = service.captured(cli.main, ["--json", "run", "forge", "--no-such-option"])
+    assert code == 2 and "unrecognized arguments: --no-such-option" in error
+
+
+def test_restarting_the_service_leaves_the_relays_running() -> None:
+    """The relays are the service's children, but each is found again by pid and start time:
+    a restart (an update) must not drop every remote window. systemd's default kills the
+    whole control group; only the service itself is stopped."""
+    unit = Path(service.__file__).parent / "units/wraithdock.service"
+    lines = unit.read_text().splitlines()
+    assert "KillMode=process" in lines
