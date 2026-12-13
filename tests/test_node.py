@@ -784,3 +784,28 @@ def test_sessions_list_each_display_once_and_only_this_boots(
     monkeypatch.setattr(sessions, "_run", lambda *argv: XPRA_LIST if argv[0] == "xpra" else "")
     displays = sessions.sessions(tmp_path)["displays"]
     assert displays == [{"display": 100, "state": "live", "instance": "i-100"}]
+
+
+def test_a_gui_app_keeps_its_own_options() -> None:
+    """NODE-11: the app's argv goes after `--`, so `xpra control` takes none of it as its own."""
+    argv = sessions.gui_argv(100, ["xfce4-terminal", "--title=wd", "-x", "sh", "-c", "a; b"])
+    assert argv == [
+        "xpra", "control", ":100", "start", "--",
+        "xfce4-terminal", "--title=wd", "-x", "sh", "-c", "a; b",
+    ]  # fmt: skip
+
+
+def test_a_failed_start_is_an_error_reply_naming_the_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """NODE-11: what xpra said goes back to the client instead of a traceback."""
+    for tool, script in (
+        ("systemctl", "exit 0"),
+        ("xpra", "echo 'xpra: error: no such option: -x' >&2; exit 2"),
+    ):
+        exe = tmp_path / tool
+        exe.write_text(f"#!/bin/sh\n{script}\n")
+        exe.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    with pytest.raises(ValueError, match="no such option: -x"):
+        sessions.launch("gui", argv=["xfce4-terminal", "-x", "fastfetch"])

@@ -148,6 +148,19 @@ def exec_argv(exec_line: str) -> list[str]:
     return [a.replace("%%", "%") for a in shlex.split(exec_line) if not FIELD_CODE.match(a)]
 
 
+def gui_argv(display: int, argv: list[str]) -> list[str]:
+    """`xpra control` would take the app's own options (`-x`, `--title`) as its own."""
+    return ["xpra", "control", f":{display}", "start", "--", *argv]
+
+
+def _start(argv: list[str]) -> None:
+    """A failed start is the client's answer, with what the tool said, not a traceback."""
+    done = subprocess.run(argv, capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        said = (done.stderr or done.stdout).strip().splitlines()
+        raise ValueError(f"could not start: {said[-1] if said else f'exit {done.returncode}'}")
+
+
 def launch(
     kind: str, app_id: str = "", argv: list[str] | None = None, display: int = DISPLAY
 ) -> str:
@@ -161,14 +174,12 @@ def launch(
         raise ValueError("launch needs an argv list of strings")
     if kind == "gui":
         _ensure_display(display)
-        subprocess.run(
-            ["xpra", "control", f":{display}", "start", *argv], check=True, capture_output=True
-        )
+        _start(gui_argv(display, argv))
         return f"gui:{display}:{argv[0]}"
     if kind == "desktop":  # CMP-04: a whole virtual desktop, for apps seamless mode cannot show
         used = {d["display"] for d in sessions(Path("/run/user") / str(os.getuid()))["displays"]}
         display = free_display(used)
-        subprocess.run(desktop_argv(display, argv), check=True, capture_output=True)
+        _start(desktop_argv(display, argv))
         return f"desktop:{display}:{argv[0]}"
     if kind == "tui":
         _ensure_tmux()
@@ -186,11 +197,7 @@ def launch(
         return f"tui:{out.strip()}"
     if kind == "job":
         unit = f"wd-job-{os.urandom(4).hex()}"
-        subprocess.run(
-            ["systemd-run", "--user", "--collect", f"--unit={unit}", "--", *argv],
-            check=True,
-            capture_output=True,
-        )
+        _start(["systemd-run", "--user", "--collect", f"--unit={unit}", "--", *argv])
         return f"job:{unit}"
     raise ValueError(f"unknown launch kind {kind!r}")
 
