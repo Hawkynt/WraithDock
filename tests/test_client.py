@@ -727,3 +727,23 @@ def test_restarting_the_service_leaves_the_relays_running() -> None:
     unit = Path(service.__file__).parent / "units/wraithdock.service"
     lines = unit.read_text().splitlines()
     assert "KillMode=process" in lines
+
+
+def test_a_terminal_app_opens_a_terminal_here_on_its_session(
+    reg: registry.Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """btop++ from the picker started on the node and nothing showed it here."""
+    node = bound()
+    reg.save(node)
+    monkeypatch.setattr(registry, "Registry", lambda: reg)
+    monkeypatch.setattr(cli, "attach", lambda n: None)
+    monkeypatch.setattr(attachments, "running", lambda _id: 1)
+    reply = {"v": 1, "session": "tui:btop-1a2b", "window": "unknown", "returncode": None}
+    monkeypatch.setattr(ssh, "rpc", lambda *a, **k: reply)
+    opened: list[tuple[str, str]] = []
+    monkeypatch.setattr(cli, "open_terminal", lambda n, s: opened.append((n.id, s)))
+    assert cli.main(["--json", "run", "forge", "--app", "btop.desktop"]) == 0  # asked as gui
+    assert opened == [(node.id, "btop-1a2b")]
+    reply["session"] = "gui:100:blender"
+    assert cli.main(["--json", "run", "forge", "--app", "blender.desktop"]) == 0
+    assert opened == [(node.id, "btop-1a2b")]  # a window app needs no terminal
