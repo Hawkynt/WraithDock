@@ -360,6 +360,7 @@ def test_first_boot_installs_each_agent_its_vendors_way_once(
     from wraithdock.node import updates
 
     monkeypatch.setattr(updates, "log", lambda message, run=None: None)
+    monkeypatch.setattr(updates, "resolves", lambda host: True)
     manifest = tmp_path / "first-boot.json"
     manifest.write_text(json.dumps(AGENTS))
     bin_ = tmp_path / ".local/bin"
@@ -372,6 +373,39 @@ def test_first_boot_installs_each_agent_its_vendors_way_once(
     assert "curl -fsSL" in installs[1][2] and "$1" in installs[1][2]  # the URL is never spliced
     calls = len(run.calls)
     assert updates.first_boot(tmp_path, manifest, run) == 0 and len(run.calls) == calls
+
+
+def test_first_boot_waits_for_the_network_before_it_installs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An automatic login starts the session before DHCP and DNS: wait for the names the installs
+    need, and give up (to be retried) without installing anything when they never resolve."""
+    from wraithdock.node import updates
+
+    monkeypatch.setattr(updates, "log", lambda message, run=None: None)
+    manifest = tmp_path / "first-boot.json"
+    manifest.write_text(json.dumps(AGENTS))
+    asked: list[str] = []
+    answers = iter([False, False, True, True, True])
+
+    def resolves(host: str) -> bool:
+        asked.append(host)
+        return next(answers)
+
+    monkeypatch.setattr(updates, "resolves", resolves)
+    slept: list[float] = []
+    monkeypatch.setattr("wraithdock.node.updates.time.sleep", slept.append)
+    run = FakeRun({})
+    assert updates.first_boot(tmp_path, manifest, run) == 0
+    assert set(asked) == {"registry.npmjs.org", "claude.ai", "antigravity.google"}
+    assert len(slept) == 2 and run.calls  # waited twice, then installed
+    monkeypatch.setattr(updates, "resolves", lambda host: False)
+    monkeypatch.setattr(
+        "wraithdock.node.updates.time.monotonic", iter(range(0, 10_000, 100)).__next__
+    )
+    (tmp_path / ".local/state/wraithdock/first-boot.done").unlink()
+    run = FakeRun({})
+    assert updates.first_boot(tmp_path, manifest, run) == 1 and not run.calls
 
 
 def test_first_boot_gives_every_agent_the_workloads_mcp_servers_and_skills(
@@ -404,10 +438,17 @@ def test_first_boot_gives_every_agent_the_workloads_mcp_servers_and_skills(
     updates.agent_context(
         home, root, run, which=lambda c: f"/usr/bin/{c}" if c in present else None
     )
-    assert ["claude", "mcp", "add", "--scope", "user", "ghidra", "--", "bridge-mcp-ghidra"] in (
-        run.calls
-    )
-    assert ["codex", "mcp", "add", "ghidra", "--", "bridge-mcp-ghidra"] in run.calls
+    assert [
+        "/usr/bin/claude",
+        "mcp",
+        "add",
+        "--scope",
+        "user",
+        "ghidra",
+        "--",
+        "bridge-mcp-ghidra",
+    ] in (run.calls)
+    assert ["/usr/bin/codex", "mcp", "add", "ghidra", "--", "bridge-mcp-ghidra"] in run.calls
     assert not [c for c in run.calls if "mcp-server-git" in c]  # its runner is not installed
     copilot = json.loads((home / ".copilot/mcp-config.json").read_text())["mcpServers"]
     assert copilot["ghidra"] == {

@@ -1,16 +1,18 @@
 # Vendor tools a stick could not carry, installed once as the user (PRD-08 PROF-08).
-# Retried at every login session start until it has succeeded once.
+# Retried every few minutes and at every login session start until it has succeeded once. A user
+# unit cannot wait for the system's network-online.target: the command waits for DNS itself.
 [Unit]
 Description=WraithDock first-boot installs
 ConditionPathExists=/usr/share/wraithdock/first-boot.json
 ConditionPathExists=!%h/.local/state/wraithdock/first-boot.done
 ConditionUser=!@system
-Wants=network-online.target
-After=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/wraithdock-node first-boot
+Restart=on-failure
+RestartSec=5min
 
 [Install]
 WantedBy=default.target
