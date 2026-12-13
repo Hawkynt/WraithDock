@@ -554,7 +554,7 @@ def plan(
                     "useradd",
                     "-m",
                     "-s",
-                    "/bin/bash",
+                    "/usr/bin/fish",  # IMG-27: easier for newcomers than bash
                     *(("-G", groups) if groups else ()),
                     user.name,
                 ),
