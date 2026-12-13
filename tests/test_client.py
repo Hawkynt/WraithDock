@@ -260,6 +260,22 @@ def test_settings_round_trip_and_switch_launchers_off(
     assert settings.load().retry_cap == 60  # a wrong type falls back, never crashes
 
 
+def test_launchers_go_on_the_desktop_except_on_gnome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PRD-06 open question 2: menu-only is GNOME's default, it needs an extension for icons."""
+    from wraithdock.client import settings
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    for desktop, icons in (("tileWin", True), ("KDE", True), ("XFCE", True),
+                           ("ubuntu:GNOME", False), ("GNOME", False)):  # fmt: skip
+        monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
+        assert settings.load().desktop_icons is icons, desktop
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "tileWin")
+    settings.save(settings.Settings(desktop_icons=False))
+    assert settings.load().desktop_icons is False  # what the user chose wins
+
+
 def test_alias_does_not_double_the_prefix() -> None:
     assert registry.Node(id="1", name="wd-hawk-test").alias == "wd-hawk-test"
     assert registry.Node(id="2", name="forge").alias == "wd-forge"
