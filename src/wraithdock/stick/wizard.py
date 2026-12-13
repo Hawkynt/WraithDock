@@ -31,6 +31,7 @@ GIB = 2**30
 
 
 class Host:
+    kind = "builder"  # what Apply changes in base mode: "node" over SSH, "stick" on this machine
     """What the wizard needs from the machine; `DemoHost` replaces it for screenshots."""
 
     def devices(self) -> list[devices.Device]:
@@ -164,7 +165,14 @@ class DemoHost(Host):
        "serial": "S33ENX0J000000D", "mountpoint": null},
       {"name": "sdb", "path": "/dev/sdb", "size": 256060514304, "type": "disk", "rm": true,
        "hotplug": true, "tran": "usb", "model": "SanDisk Extreme Pro",
-       "serial": "4C530001234567891234", "mountpoint": null}
+       "serial": "4C530001234567891234", "mountpoint": null},
+      {"name": "sdc", "path": "/dev/sdc", "size": 128035676160, "type": "disk", "rm": true,
+       "hotplug": true, "tran": "usb", "model": "Samsung BAR Plus", "serial": "0374520110003921",
+       "mountpoint": null,
+       "children": [{"name": "sdc1", "path": "/dev/sdc1", "type": "part", "fstype": "vfat",
+                     "label": "WDESP"},
+                    {"name": "sdc2", "path": "/dev/sdc2", "type": "part",
+                     "fstype": "crypto_LUKS", "label": "wd-anvil", "partlabel": "wraithdock"}]}
     ]}"""
 
     def devices(self) -> list[devices.Device]:
@@ -197,6 +205,8 @@ class DemoHost(Host):
 class NodeHost(Host):
     """A bound node in place of a stick (IMG-45): its profile and its change go over SSH."""
 
+    kind = "node"
+
     def __init__(self, node_id: str) -> None:
         from wraithdock.client import registry
 
@@ -226,9 +236,40 @@ class NodeHost(Host):
         return ssh.change(self.node, password.encode(), request, line)
 
 
+class StickHost(Host):
+    """An existing stick on this machine (IMG-47): opened, read and changed as root."""
+
+    kind = "stick"
+
+    def __init__(self, device: str, name: str) -> None:
+        self.device, self.name = device, name
+
+    def known_hostnames(self) -> set[str]:
+        return set()
+
+    def argv(self, verb: str) -> list[str]:
+        return [sys.executable, "-m", "wraithdock.stick.cli", verb, "--device", self.device]
+
+    def read(self, passphrase: str) -> tuple[int, str]:  # pragma: no cover - root and a stick
+        held = secrets.Secrets(secrets.Secret(passphrase))
+        out: list[str] = []
+        code = self.create(self.argv("read-profile"), secrets.stream(held), out.append)
+        held.wipe()
+        return code, "\n".join(out) + "\n"
+
+    def may_change(self, password: str) -> bool:
+        return True  # pkexec asks for the administrator itself
+
+    def change(
+        self, request: bytes, password: str, line: Callable[[str], None]
+    ) -> int:  # pragma: no cover - root and a stick; `stick.change` is tested
+        return self.create(self.argv("change"), request, line)
+
+
 class DemoNodeHost(DemoHost):
     """The node-mode screenshots: a fixed node and profile, nothing sent anywhere."""
 
+    kind = "node"
     name = "wd-forge"
 
     def profile(self) -> model.StickConfig:
@@ -327,7 +368,10 @@ class Wizard:
         self.known_hostnames = host.known_hostnames()
         self.catalog = workloads.catalog()
         self.device: devices.Device | None = None
-        title = f"Configure {self.config.hostname}" if self.base else "Create a WraithDock stick"
+        title = {
+            "node": f"Configure {self.config.hostname}",
+            "stick": f"Change the stick {self.config.hostname}",
+        }.get(host.kind if self.base else "", "Create a WraithDock stick")
         self.a = Gtk.Assistant(title=title)
         self.a.set_default_size(920, 640)
         self.pages: dict[str, Any] = {}
@@ -471,9 +515,15 @@ class Wizard:
         self.device_list.get_style_context().add_class("frame")
         self.device_list.connect("row-selected", lambda *_: self.refresh())
         box.pack_start(self.device_list, False, False, 0)
-        again = gtk.Button(label="Refresh", halign=gtk.Align.START)
+        buttons = gtk.Box(spacing=6)
+        again = gtk.Button(label="Refresh")
         again.connect("clicked", lambda *_: self.fill_devices())
-        box.pack_start(again, False, False, 0)
+        self.change_stick = gtk.Button(label="Change this stick instead…")
+        self.change_stick.connect("clicked", lambda *_: self.open_stick())
+        self.change_stick.set_sensitive(False)
+        buttons.pack_start(again, False, False, 0)
+        buttons.pack_start(self.change_stick, False, False, 0)
+        box.pack_start(buttons, False, False, 0)
         self.fill_devices()
 
     def fill_devices(self) -> None:
@@ -486,12 +536,23 @@ class Wizard:
             label = gtk.Label(xalign=0, margin=10)
             text = f"<b>{_esc(d.model or 'unknown model')}</b>  {d.size / 1e9:.0f} GB\n"
             text += f"{_esc(d.path)}  ·  serial {_esc(d.serial or '-')}"
+            if d.stick:  # IMG-47: changed in place instead, on request
+                text += f"  ·  <b>WraithDock stick {_esc(d.stick)}</b>"
             label.set_markup(text + (f"\n<i>refused: {_esc(reason)}</i>" if reason else ""))
             row = gtk.ListBoxRow()
             row.add(label)
             row.set_sensitive(not d.refusals)
             self.device_list.add(row)
         self.device_list.show_all()
+
+    def open_stick(self) -> None:
+        """IMG-47: the selected stick in a wizard of its own, which keeps what is on it."""
+        if self.device and self.device.stick:
+            subprocess.Popen(
+                [sys.executable, "-m", "wraithdock.stick.wizard", "--stick", self.device.path],
+                start_new_session=True,
+            )
+            self.Gtk.main_quit()
 
     def page_identity(self) -> None:
         box = self.add("identity", "Identity", complete=False)
@@ -1017,8 +1078,9 @@ class Wizard:
         self.confirm = self.entry(hint=WIPE)
         box.pack_start(self.confirm, False, False, 0)
         self.sudo = self.entry(secret=True, hint="empty if you log in to it without one")
-        if self.base:  # IMG-46: one sudo on the node; the password goes in on stdin only
+        if self.base:
             self.confirm.set_no_show_all(True)
+        if self.base and self.host.kind == "node":  # IMG-46: one sudo, its password on stdin
             g = self.grid(box)
             self.field(g, 0, f"Your password on {self.config.hostname}", self.sudo)
 
@@ -1137,6 +1199,7 @@ class Wizard:
             row = self.device_list.get_selected_row()
             self.device = self.found[row.get_index()] if row else None
             self.a.set_page_complete(self.pages["target"], self.device is not None)
+            self.change_stick.set_sensitive(bool(self.device and self.device.stick))
         named, why = identity(config, self.known_hostnames)
         self.problem_identity.set_text(why)
         self.a.set_page_complete(self.pages["identity"], named)
@@ -1383,9 +1446,12 @@ class Wizard:
         self.summary.set_markup(text)
         self.install_button.set_visible(False)
         self.missing: list[str] = []
-        self.erase_note.set_markup(
-            "Apply runs this on the node through <tt>sudo</tt>. Nothing else on it changes."
-        )
+        how = {
+            "node": "Apply runs this on the node through <tt>sudo</tt>.",
+            "stick": "Apply opens the stick as administrator and changes its system in a chroot; "
+            "what needs a running system happens when it boots.",
+        }[self.host.kind]
+        self.erase_note.set_markup(how + " Nothing else on it changes.")
 
     def summarise(self) -> None:
         c = self.read()
@@ -1613,8 +1679,14 @@ class Wizard:
         self.a.set_page_complete(self.pages["create"], code == 0)
         if code == 0 and self.base is not None:
             self.done_text.set_markup(
-                f"<b>{_esc(config.hostname)}</b> runs the new configuration. What waits for a "
-                "reboot or a login is listed in the log on the previous page."
+                f"<b>{_esc(config.hostname)}</b> "
+                + (
+                    "runs the new configuration. What waits for a reboot or a login"
+                    if self.host.kind == "node"
+                    else "on the stick has the new configuration; it was closed. What waits for "
+                    "its next boot"
+                )
+                + " is listed in the log on the previous page."
                 + (
                     "\n\nRecovery key, shown only now; print it or write it down:\n"
                     f"<tt><big>{_esc(recovery)}</big></tt>"
@@ -1737,10 +1809,49 @@ def _capture(w: Wizard, output: Path) -> None:
     pixbuf.savev(str(output), "png", [], [])
 
 
+def open_existing(
+    device: str,
+) -> tuple[StickHost, model.StickConfig, str] | None:  # pragma: no cover - a dialog and root
+    """Asks for the stick's passphrase until it opens the stick or the user gives up."""
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+
+    found = next((d for d in Host().devices() if d.path == device), None)
+    if found is None or not found.stick:
+        print(f"{device}: no WraithDock stick", file=sys.stderr)
+        return None
+    host, problem = StickHost(device, found.stick), ""
+    while True:
+        dialog = Gtk.Dialog(title=f"Open the stick {found.stick}", modal=True)
+        dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Open", Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        box = dialog.get_content_area()
+        box.set_spacing(10)
+        box.set_border_width(18)
+        text = f"{found.label}\nIts passphrase opens it to read and change its configuration."
+        box.pack_start(Gtk.Label(label=text + (f"\n\n{problem}" if problem else ""), xalign=0),
+                       False, False, 0)  # fmt: skip
+        entry = Gtk.Entry(visibility=False, activates_default=True)
+        box.pack_start(entry, False, False, 0)
+        dialog.show_all()
+        answer = dialog.run()
+        phrase = entry.get_text()
+        dialog.destroy()
+        if answer != Gtk.ResponseType.OK:
+            return None
+        code, out = host.read(phrase)
+        if code == 0:
+            return host, model.loads(out), phrase
+        problem = "The passphrase did not open it." if code == 5 else out.strip()[-300:]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="wraithdock-stick wizard")
     p.add_argument("--profile", type=Path, help="start from this saved profile")
     p.add_argument("--node", help="change this bound node instead of creating a stick (IMG-45)")
+    p.add_argument("--stick", help="change the WraithDock stick in this drive (IMG-47)")
     p.add_argument("--screenshot-demo", metavar="PAGE:FILE.png")
     args = p.parse_args(argv)
     if args.screenshot_demo:
@@ -1755,6 +1866,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"{host.name}: {e}", file=sys.stderr)
             return 6
         w = Wizard(host, current, base=True)
+    elif args.stick:
+        opened = open_existing(args.stick)
+        if opened is None:
+            return 1
+        w = Wizard(opened[0], opened[1], base=True)
+        w.current.set_text(opened[2])  # the disk steps need it; it opened the stick already
     else:
         w = Wizard(Host(), model.load(args.profile) if args.profile else None)
     w.a.show_all()
