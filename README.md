@@ -140,6 +140,7 @@ wraithdock sessions forge
 wraithdock disconnect forge
 wraithdock reconnect forge
 wraithdock stop forge <session-id>
+wraithdock configure forge   # the stick wizard on the running node: workloads, passwords, ...
 wraithdock unbind forge
 
 # Ordinary OpenSSH remains available after enrollment:
@@ -205,6 +206,19 @@ on this machine in a clean chroot:
 | Locale and network | Summary |
 | --- | --- |
 | ![Locale, keymap and timezone, and Wi-Fi networks with their keys imported from this machine](docs/screenshots/wizard-locale.png) | ![The summary before creation: everything chosen, secrets masked, and the serial confirmation](docs/screenshots/wizard-summary.png) |
+
+The same wizard changes a node you have bound: **Configure…** in the node manager, or
+`wraithdock configure forge`. It opens filled in with the node's current setup, without the target
+and pairing pages. The summary lists exactly what Apply will do, and Apply runs only those steps,
+live, through one `sudo` on the node. Workloads and packages, the development user's password,
+password-free login and SSH keys, root, the disk passphrase and recovery key, remote unlock,
+locale, keymap, time zone, Wi-Fi, tuning, the desktop session and nightly updates can all change.
+Empty password fields keep what the node has. Changes that need a reboot or a new login are listed
+afterwards. The hostname and the package snapshot belong to the stick itself and stay as they are.
+
+| Security on a node | Summary on a node |
+| --- | --- |
+| ![The security page on a bound node: the current passphrase, a new one only if it should change, root and remote unlock](docs/screenshots/wizard-node-security.png) | ![The summary on a bound node: each change in the order Apply runs it, and the password sudo asks for on the node](docs/screenshots/wizard-node-summary.png) |
 
 Still to come, with the Relay (PRD-07): the disconnected window and the reconciliation after a
 reconnect.

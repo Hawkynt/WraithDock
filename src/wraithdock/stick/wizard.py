@@ -2,6 +2,10 @@
 `wraithdock-stick create --profile`. It writes a profile, then runs that very command (through
 `pkexec` unless already root) with the secrets on pipes, never argv or the environment (IMG-14).
 
+`--node <id>` opens the same pages on a bound node instead (IMG-45): filled from the node's own
+profile, without the target and pairing pages, and Apply changes the node over SSH through one
+`sudo` whose password, like every other secret, travels on stdin (IMG-46).
+
 `--screenshot-demo=<page>:<file.png>` shows a page over `DemoHost`: fixed devices, sizes and
 values, no pacman, no block devices, no secrets of anybody's.
 """
@@ -21,7 +25,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from wraithdock.stick import build, devices, model, regions, secrets, workloads
+from wraithdock.stick import build, devices, model, reconfigure, regions, secrets, workloads
 
 GIB = 2**30
 
@@ -137,6 +141,16 @@ class Host:
                 line(raw.decode(errors="replace").rstrip())
             return proc.wait()
 
+    # a bound node's (NodeHost, IMG-45); a machine making sticks has none of them
+    def profile(self) -> model.StickConfig:
+        raise NotImplementedError
+
+    def may_change(self, password: str) -> bool:
+        raise NotImplementedError
+
+    def change(self, request: bytes, password: str, line: Callable[[str], None]) -> int:
+        raise NotImplementedError
+
 
 class DemoHost(Host):
     LISTING = """{"blockdevices": [
@@ -178,6 +192,47 @@ class DemoHost(Host):
 
     def search_aur(self, term: str) -> list[workloads.Found]:
         return [workloads.Found("ripgrep-git", "aur", "14.1.1.r12-1", "ripgrep from Git")]
+
+
+class NodeHost(Host):
+    """A bound node in place of a stick (IMG-45): its profile and its change go over SSH."""
+
+    def __init__(self, node_id: str) -> None:
+        from wraithdock.client import registry
+
+        self.reg = registry.Registry()
+        self.node = self.reg.get(node_id)
+        self.name = self.node.name
+
+    def known_hostnames(self) -> set[str]:
+        return set()
+
+    def profile(self) -> model.StickConfig:  # pragma: no cover - a bound node over SSH
+        from wraithdock.client import cli, ssh
+
+        cli.probe(self.reg, self.node)  # a fresh certificate first, like `wraithdock ssh`
+        return model.loads(ssh.profile(self.node))
+
+    def may_change(self, password: str) -> bool:  # pragma: no cover - a bound node over SSH
+        from wraithdock.client import ssh
+
+        return ssh.may_change(self.node, password.encode())
+
+    def change(
+        self, request: bytes, password: str, line: Callable[[str], None]
+    ) -> int:  # pragma: no cover - a bound node over SSH; the node's half is tested
+        from wraithdock.client import ssh
+
+        return ssh.change(self.node, password.encode(), request, line)
+
+
+class DemoNodeHost(DemoHost):
+    """The node-mode screenshots: a fixed node and profile, nothing sent anywhere."""
+
+    name = "wd-forge"
+
+    def profile(self) -> model.StickConfig:
+        return replace(DEMO, hostname="wd-forge")
 
 
 def iwd(state: Path = Path("/var/lib/iwd")) -> dict[str, str]:
@@ -252,7 +307,9 @@ PAGES = (
 
 
 class Wizard:
-    def __init__(self, host: Host, config: model.StickConfig | None = None) -> None:
+    def __init__(
+        self, host: Host, config: model.StickConfig | None = None, base: bool = False
+    ) -> None:
         import gi
 
         gi.require_version("Gtk", "3.0")
@@ -261,6 +318,8 @@ class Wizard:
 
         self.Gtk, self.Gdk, self.GLib, self.host = Gtk, Gdk, GLib, host
         self.config = config or model.StickConfig("", (model.User("dev", ("wheel",)),))
+        # IMG-45: on a node, `config` is what it runs now, and every change is taken against it
+        self.base = self.config if base else None
         if not self.config.hostname:
             from wraithdock.stick.cli import suggest_hostname
 
@@ -268,11 +327,16 @@ class Wizard:
         self.known_hostnames = host.known_hostnames()
         self.catalog = workloads.catalog()
         self.device: devices.Device | None = None
-        self.a = Gtk.Assistant(title="Create a WraithDock stick")
+        title = f"Configure {self.config.hostname}" if self.base else "Create a WraithDock stick"
+        self.a = Gtk.Assistant(title=title)
         self.a.set_default_size(920, 640)
         self.pages: dict[str, Any] = {}
         for name in PAGES:
             getattr(self, f"page_{name}")()
+        if self.base:  # a node has its disk and its managers already
+            for name in ("profile", "target", "pairing"):
+                self.a.remove_page(list(self.pages).index(name))
+                del self.pages[name]
         self.creating = False
         self.a.connect("cancel", lambda *_: Gtk.main_quit())
         self.a.connect("close", lambda *_: Gtk.main_quit())
@@ -368,6 +432,8 @@ class Wizard:
 
     def combo(self, options: dict[str, str], active: str) -> Any:
         c = self.Gtk.ComboBoxText()
+        if active and active not in options:  # set on the node by hand: kept, not reset
+            options = {**options, active: "as the node has it"}
         for key, text in options.items():
             c.append(key, f"{key}: {text}" if text else key)
         c.set_active_id(active)
@@ -440,6 +506,9 @@ class Wizard:
         self.hostname.connect("changed", self.hostname_typed)
         self.hostname.set_text(self.config.hostname)
         self.problem_identity = self.note(box, "")
+        if self.base:
+            self.hostname.set_sensitive(False)
+            self.problem_identity.set_text(reconfigure.FIXED["hostname"])
 
     def hostname_typed(self, entry: Any) -> None:
         """Keys a hostname cannot hold leave the field before it is drawn; capitals turn
@@ -465,11 +534,17 @@ class Wizard:
             "write it down.",
         )
         g = self.grid(box)
-        self.passphrase = self.field(g, 0, "Passphrase", self.entry(secret=True))
-        self.passphrase2 = self.field(g, 1, "Again", self.entry(secret=True))
+        self.current = self.entry(secret=True, hint="only to change it or add a recovery key")
+        new = "New passphrase" if self.base else "Passphrase"
+        self.passphrase = self.field(g, 1, new, self.entry(secret=True))
+        self.passphrase2 = self.field(g, 2, "Again", self.entry(secret=True))
         gen = gtk.Button(label="Generate (diceware)", halign=gtk.Align.START)
         gen.connect("clicked", lambda *_: self.generate())
-        self.field(g, 2, "", gen)
+        self.field(g, 3, "", gen)
+        if self.base:  # IMG-46: the slot the current passphrase opens takes the new one
+            self.field(g, 0, "Current passphrase", self.current)
+            self.passphrase.set_placeholder_text("empty: keep the current one")
+            self.passphrase2.set_placeholder_text("empty: keep the current one")
         self.strength = self.note(box, "")
         self.root_locked = gtk.CheckButton(
             label="Lock root (sudo from the development user)", active=self.config.root == "locked"
@@ -553,7 +628,17 @@ class Wizard:
         g = self.grid(box)
         self.user = self.field(g, 0, "Development user", self.entry(self.config.developer.name))
         self.user_password = self.field(g, 1, "Password", self.entry(secret=True))
-        self.note(box, "Leave the password empty to log in without one, also for sudo.")
+        self.passwordless = gtk.CheckButton(
+            label="Log in without a password, also for sudo",
+            active=self.config.developer.passwordless,
+        )
+        self.passwordless.connect("toggled", lambda *_: self.refresh())
+        if self.base:  # a running node: the name stays, an empty field keeps the password
+            self.user.set_sensitive(False)
+            self.user_password.set_placeholder_text("empty: keep the current password")
+            box.pack_start(self.passwordless, False, False, 0)
+        else:
+            self.note(box, "Leave the password empty to log in without one, also for sudo.")
         self.note(box, "SSH public keys to authorise for this user, one per line (optional):")
         self.keys = gtk.TextView(monospace=True)
         self.keys.get_buffer().set_text("\n".join(self.config.developer.ssh_keys))
@@ -931,10 +1016,16 @@ class Wizard:
         self.erase_note = self.note(box, "")
         self.confirm = self.entry(hint=WIPE)
         box.pack_start(self.confirm, False, False, 0)
+        self.sudo = self.entry(secret=True, hint="empty if you log in to it without one")
+        if self.base:  # IMG-46: one sudo on the node; the password goes in on stdin only
+            self.confirm.set_no_show_all(True)
+            g = self.grid(box)
+            self.field(g, 0, f"Your password on {self.config.hostname}", self.sudo)
 
     def page_create(self) -> None:
         gtk = self.Gtk
-        box = self.add("create", "Create", gtk.AssistantPageType.PROGRESS, complete=False)
+        title = "Apply" if self.base else "Create"
+        box = self.add("create", title, gtk.AssistantPageType.PROGRESS, complete=False)
         self.progress = gtk.ProgressBar(show_text=True)
         box.pack_start(self.progress, False, False, 0)
         self.log = gtk.TextView(monospace=True, editable=False)
@@ -974,10 +1065,18 @@ class Wizard:
             self.user.get_text().strip(),
             ("wheel",),
             tuple(k.strip() for k in keys if k.strip()),
-            passwordless=not self.user_password.get_text(),  # IMG-27: an empty field
+            passwordless=self.passwordless.get_active()
+            if self.base
+            else not self.user_password.get_text(),  # IMG-27: an empty field
+        )
+        preset = self.preset.get_active_id() or ""
+        start = (  # a kept preset keeps what the pages do not show (governor, zram size, ...)
+            self.config.tuning
+            if preset == self.config.tuning.preset
+            else model.PRESETS.get(preset, ("", model.Tuning()))[1]
         )
         tuning = replace(
-            model.PRESETS.get(self.preset.get_active_id() or "", ("", model.Tuning()))[1],
+            start,
             swap=self.swap.get_active_id() or "zram",
             tmp=self.tmp.get_active_id() or "tmpfs",
             scheduler=self.scheduler.get_active_id() or "eevdf",
@@ -985,8 +1084,13 @@ class Wizard:
         )
         if tuning.swap != "zram+swapfile":
             tuning = replace(tuning, swapfile_gib=0)
+        if self.base:
+            tuning = replace(tuning, preset=preset or tuning.preset)
         elif not tuning.swapfile_gib:
             tuning = replace(tuning, swapfile_gib=8)
+        if self.base:  # groups and anything else the pages do not show stay as they are
+            user = replace(self.config.developer, ssh_keys=user.ssh_keys,
+                           passwordless=user.passwordless)  # fmt: skip
         return replace(
             self.config,
             hostname=self.hostname.get_text().strip(),
@@ -1027,9 +1131,12 @@ class Wizard:
         def about(*names: str) -> list[str]:
             return [p.message for p in problems if p.field.split(".")[0] in names]
 
-        row = self.device_list.get_selected_row()
-        self.device = self.found[row.get_index()] if row else None
-        self.a.set_page_complete(self.pages["target"], self.device is not None)
+        if self.base:
+            problems = [p for p in problems if p.field != "hostname"]
+        else:
+            row = self.device_list.get_selected_row()
+            self.device = self.found[row.get_index()] if row else None
+            self.a.set_page_complete(self.pages["target"], self.device is not None)
         named, why = identity(config, self.known_hostnames)
         self.problem_identity.set_text(why)
         self.a.set_page_complete(self.pages["identity"], named)
@@ -1045,21 +1152,33 @@ class Wizard:
         self.strength.set_text(verdict if given else "")
         root_ok = self.root_locked.get_active() or bool(self.root_password.get_text())
         self.root_password.set_sensitive(not self.root_locked.get_active())
-        self.a.set_page_complete(self.pages["security"], given and same and root_ok)  # IMG-25
+        if self.base:  # a node keeps its passphrase and root password unless new ones are typed
+            root_ok = root_ok or self.base.root == "password"
+            self.a.set_page_complete(self.pages["security"], same and root_ok)
+        else:
+            self.a.set_page_complete(self.pages["security"], given and same and root_ok)  # IMG-25
         self.a.set_page_complete(self.pages["users"], not about("users"))  # IMG-27
+        known = set(self.base.wifi) if self.base else set()  # a node has their keys already
         keyless = [
-            n.get_text() for n, k, _ in self.wifi_rows if n.get_text().strip() and not k.get_text()
+            n.get_text()
+            for n, k, _ in self.wifi_rows
+            if n.get_text().strip() and not k.get_text() and n.get_text().strip() not in known
         ]
         wifi = about("wifi") + [f"{ssid!r} needs its key" for ssid in keyless]
         self.problem_locale.set_text("\n".join(wifi))
         self.a.set_page_complete(self.pages["locale"], not wifi)
         self.problem_tuning.set_text("\n".join(about("tuning")))
         self.a.set_page_complete(self.pages["tuning"], not about("tuning"))
-        serial = self.device.serial if self.device else None
         try:
             licensed = not workloads.unaccepted(config, self.catalog)  # PROF-21
         except ValueError:
             licensed = False
+        if self.base:
+            change = self.change(config)
+            ready = licensed and not change[1] and bool(change[0] and change[0].steps)
+            self.a.set_page_complete(self.pages["summary"], ready)
+            return
+        serial = self.device.serial if self.device else None
         ready = (
             not problems
             and licensed
@@ -1070,14 +1189,15 @@ class Wizard:
         self.a.set_page_complete(self.pages["summary"], ready)
 
     def on_prepare(self, _a: Any, page: Any) -> None:
-        if page is self.pages["target"]:
+        if page is self.pages.get("target"):
             self.apply_profile()
         elif page is self.pages["workloads"]:
             self.size_estimate()
         elif page is self.pages["summary"]:
             self.summarise()
         elif page is self.pages["create"]:
-            threading.Thread(target=self.run_create, daemon=True).start()
+            work = self.run_apply if self.base else self.run_create
+            threading.Thread(target=work, daemon=True).start()
 
     def size_estimate(self) -> None:
         config = self.read()
@@ -1211,8 +1331,67 @@ class Wizard:
         self.results.show_all()
         return False
 
+    def held(self) -> secrets.Secrets:
+        """The secrets the pages hold now, for one change (IMG-46): a typed field only."""
+        c = self.read()
+        held = secrets.Secrets()
+        if self.current.get_text():
+            held.passphrase = secrets.Secret(self.current.get_text())
+        if self.passphrase.get_text():
+            held.new_passphrase = secrets.Secret(self.passphrase.get_text())
+        if self.user_password.get_text() and not c.developer.passwordless:
+            held.passwords[c.developer.name] = secrets.Secret(self.user_password.get_text())
+        if c.root == "password" and self.root_password.get_text():
+            held.passwords["root"] = secrets.Secret(self.root_password.get_text())
+        for name, key, _ in self.wifi_rows:
+            if name.get_text().strip() and key.get_text():
+                held.wifi[name.get_text().strip()] = secrets.Secret(key.get_text())
+        return held
+
+    def change(self, c: model.StickConfig) -> tuple[reconfigure.Plan | None, list[model.Problem]]:
+        """What Apply would do on the node, or why it may not (IMG-46)."""
+        assert self.base is not None  # noqa: S101 - node mode only
+        held = self.held()
+        given = reconfigure.Given.of(held)
+        held.wipe()
+        found = reconfigure.problems(self.base, c, given)
+        if found:
+            return None, found
+        try:
+            return reconfigure.plan(self.base, c, given, catalog=self.catalog), []
+        except ValueError as e:
+            return None, [model.Problem("workloads", str(e))]
+
+    def summarise_node(self, c: model.StickConfig) -> None:
+        plan, found = self.change(c)
+        name = _esc(self.config.hostname)
+        if found:
+            text = f"<b>{name}</b> cannot take this change:\n" + "\n".join(
+                f"• {_esc(p.message)}" for p in found
+            )
+        elif plan is None or not plan.steps:
+            text = f"<b>{name}</b> already runs this configuration: nothing to change."
+        else:
+            text = f"<b>Changes on {name}</b>, in this order:\n" + "\n".join(
+                f"• {_esc(s.what)}" for s in plan.steps
+            )
+            if plan.notes:
+                text += "\n\n<b>Afterwards</b>\n" + "\n".join(f"• {_esc(n)}" for n in plan.notes)
+            if plan.skipped:
+                text += "\n\n<b>Not on a running node</b> (built from source by a new stick): "
+                text += _esc(", ".join(plan.skipped))
+        self.summary.set_markup(text)
+        self.install_button.set_visible(False)
+        self.missing: list[str] = []
+        self.erase_note.set_markup(
+            "Apply runs this on the node through <tt>sudo</tt>. Nothing else on it changes."
+        )
+
     def summarise(self) -> None:
         c = self.read()
+        if self.base:
+            self.summarise_node(c)
+            return
         d = self.device
         t = c.tuning
         self.summary.set_markup(
@@ -1362,6 +1541,47 @@ class Wizard:
         shutil.rmtree(work, ignore_errors=True)
         self.GLib.idle_add(self.finished, code, config, "".join(recovery))
 
+    def run_apply(self) -> None:
+        """IMG-46: the node's own `config apply` under one sudo; secrets on its stdin only."""
+        from wraithdock.node import configure
+
+        assert self.base is not None  # noqa: S101 - node mode only
+        config, held = self.read(), self.held()
+        request = configure.request(self.base, config, held)
+        held.wipe()
+        password = self.sudo.get_text()
+        keys = [key for _, key, _ in self.wifi_rows]
+        for e in (self.current, self.passphrase, self.passphrase2, self.user_password,
+                  self.root_password, self.sudo, *keys):  # fmt: skip
+            self.GLib.idle_add(e.set_text, "")
+        steps, seen, recovery = [1.0], [0], []
+
+        def line(text: str) -> None:
+            label, _, key = text.partition(": ")
+            if label.startswith("LUKS recovery key") and key:
+                recovery.append(key)
+                return
+            if label == "plan" and key.endswith(" steps") and key.split()[0].isdigit():
+                steps[0] = float(key.split()[0])
+                return
+            if text.startswith("==> "):
+                seen[0] += 1
+            self.GLib.idle_add(self.show_line, text, min(seen[0] / steps[0], 0.99))
+
+        self.GLib.idle_add(self.start_clock)
+        try:
+            if not self.host.may_change(password):
+                line(f"sudo on {config.hostname} did not accept the password")
+                code = 5
+            else:
+                code = self.host.change(request, password, line)
+        except (ConnectionError, OSError) as e:
+            line(f"{config.hostname} cannot be reached: {e}")
+            code = 6
+        if code == 0:
+            self.base = config
+        self.GLib.idle_add(self.finished, code, config, "".join(recovery))
+
     def start_clock(self) -> bool:
         """The step under way and how long it has run, every second, so a quiet step (pacstrap
         downloading for minutes) is still seen working."""
@@ -1391,7 +1611,18 @@ class Wizard:
             self.progress.set_text("done")
         self.progress.set_fraction(1.0 if code == 0 else self.progress.get_fraction())
         self.a.set_page_complete(self.pages["create"], code == 0)
-        if code == 0:
+        if code == 0 and self.base is not None:
+            self.done_text.set_markup(
+                f"<b>{_esc(config.hostname)}</b> runs the new configuration. What waits for a "
+                "reboot or a login is listed in the log on the previous page."
+                + (
+                    "\n\nRecovery key, shown only now; print it or write it down:\n"
+                    f"<tt><big>{_esc(recovery)}</big></tt>"
+                    if recovery
+                    else ""
+                )
+            )
+        elif code == 0:
             self.done_text.set_markup(
                 f"<b>{_esc(config.hostname)}</b> is ready and was ejected.\n\nBoot a PC from it, "
                 "unlock it with the passphrase, then bind this machine from the node's console "
@@ -1443,11 +1674,35 @@ DEMO = model.StickConfig(
 )
 
 
+NODE_PAGES = ("node-security", "node-summary")  # the wizard on a bound node (IMG-45, 46)
+
+
+def node_screenshot(page: str) -> Wizard:
+    """A demo node's change: a workload, the time zone, a new network and a new password."""
+    host = DemoNodeHost()
+    w = Wizard(host, host.profile(), base=True)
+    w.a.show_all()
+    w.picks["go"].set_active(True)
+    w.picks["web"].set_active(False)
+    w.timezone.set_text("Europe/Vienna")
+    w.nightly.set_active(False)
+    w.add_wifi("lab-2g", "demo-key-three")
+    w.user_password.set_text("demo-password")
+    w.sudo.set_text("demo-password")
+    w.a.set_current_page(list(w.pages).index(page.removeprefix("node-")))
+    return w
+
+
 def screenshot(page: str, output: Path) -> None:
-    """A wizard page; `packages` is the workloads page on its Individual packages tab."""
-    if page not in (*PAGES, "packages"):
-        raise ValueError(f"unknown page {page!r}; one of {', '.join(PAGES)}, packages")
+    """A wizard page; `packages` is the workloads page on its Individual packages tab, and
+    `node-<page>` the page on a bound node."""
+    if page not in (*PAGES, "packages", *NODE_PAGES):
+        known = ", ".join((*PAGES, "packages", *NODE_PAGES))
+        raise ValueError(f"unknown page {page!r}; one of {known}")
     os.environ["LANGUAGE"] = "C"
+    if page in NODE_PAGES:
+        _capture(node_screenshot(page), output)
+        return
     w = Wizard(DemoHost(), DEMO)
     w.a.show_all()
     w.device_list.select_row(w.device_list.get_row_at_index(1))
@@ -1464,6 +1719,10 @@ def screenshot(page: str, output: Path) -> None:
         w.tabs.set_current_page(1)
         page = "workloads"
     w.a.set_current_page(PAGES.index(page))
+    _capture(w, output)
+
+
+def _capture(w: Wizard, output: Path) -> None:
     gtk = w.Gtk
     deadline = time.monotonic() + 1.5
     while time.monotonic() < deadline:
@@ -1481,13 +1740,23 @@ def screenshot(page: str, output: Path) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="wraithdock-stick wizard")
     p.add_argument("--profile", type=Path, help="start from this saved profile")
+    p.add_argument("--node", help="change this bound node instead of creating a stick (IMG-45)")
     p.add_argument("--screenshot-demo", metavar="PAGE:FILE.png")
     args = p.parse_args(argv)
     if args.screenshot_demo:
         page, _, out = args.screenshot_demo.partition(":")
         screenshot(page, Path(out or f"wizard-{page}.png"))
         return 0
-    w = Wizard(Host(), model.load(args.profile) if args.profile else None)
+    if args.node:
+        host = NodeHost(args.node)
+        try:
+            current = host.profile()
+        except (ConnectionError, RuntimeError, ValueError, OSError) as e:
+            print(f"{host.name}: {e}", file=sys.stderr)
+            return 6
+        w = Wizard(host, current, base=True)
+    else:
+        w = Wizard(Host(), model.load(args.profile) if args.profile else None)
     w.a.show_all()
     w.Gtk.main()
     return 0

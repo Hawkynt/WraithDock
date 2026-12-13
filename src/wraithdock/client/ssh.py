@@ -20,7 +20,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -96,6 +96,58 @@ def rpc(
     if "error" in reply:
         raise RuntimeError(str(reply["error"]))
     return reply
+
+
+# -- the stick wizard on a bound node (IMG-45, 46) ------------------------------------------------
+
+SUDO = ("sudo", "-k", "-S", "--prompt=")  # stdin, never a cached one; ssh drops a "" argument
+
+
+def profile(node: registry.Node, timeout: float = 30) -> str:
+    """The node's profile as the wizard starts from it (no secrets in it)."""
+    done = _run(ssh_argv(node, "wraithdock-node", "config", "show"), None, timeout)
+    if done.returncode == 255:
+        raise ConnectionError(classify(done.stderr), done.stderr.strip())
+    if done.returncode:
+        raise RuntimeError(done.stderr.strip() or f"config show failed ({done.returncode})")
+    return done.stdout
+
+
+def may_change(node: registry.Node, password: bytes, timeout: float = 30) -> bool:
+    """Whether `password` opens sudo on the node: asked before the change, so a wrong one never
+    has sudo read the change itself as further attempts."""
+    try:
+        done = subprocess.run(
+            ssh_argv(node, *SUDO, "true"), input=password + b"\n",
+            capture_output=True, timeout=timeout, check=False,
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        raise ConnectionError(
+            "unreachable", f"no answer: timed out after {timeout:.0f} s"
+        ) from None
+    if done.returncode == 255:
+        raise ConnectionError(classify(done.stderr.decode(errors="replace")), "")
+    return done.returncode == 0
+
+
+def change(
+    node: registry.Node, password: bytes, request: bytes, line: Callable[[str], None]
+) -> int:
+    """Runs `wraithdock-node config apply` under sudo: the password line, then the request, on
+    ssh's stdin (TRUST-09); its output comes back line by line."""
+    with subprocess.Popen(
+        ssh_argv(node, *SUDO, "wraithdock-node", "config", "apply"),
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    ) as proc:  # fmt: skip
+        assert proc.stdin is not None and proc.stdout is not None  # noqa: S101 - PIPE
+        try:
+            proc.stdin.write(password + b"\n" + request)
+            proc.stdin.close()
+        except BrokenPipeError:
+            pass  # refused before reading; the exit code says so
+        for raw in proc.stdout:
+            line(raw.decode(errors="replace").rstrip())
+        return proc.wait()
 
 
 # -- binding (TRUST-06, 07, 14, 17; CLI-15) ------------------------------------------------------

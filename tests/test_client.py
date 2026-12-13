@@ -622,3 +622,29 @@ def test_the_service_unlocks_a_locked_node_with_its_key_once_at_a_time(
             break
         time.sleep(0.01)
     assert sent == [(["192.0.2.7"], b"k")] and not svc.unlocking
+
+
+def test_configure_opens_the_wizard_on_the_node_as_this_user() -> None:
+    argv = cli.configure_argv("0b6f-node")
+    assert argv[-3:] == ["wizard", "--node", "0b6f-node"]  # IMG-45: no pkexec, no root
+    assert "pkexec" not in argv and "sudo" not in argv
+
+
+def test_a_change_sends_the_sudo_password_then_the_request_on_stdin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen, argv = tmp_path / "stdin", tmp_path / "argv"
+
+    def fake(node: object, *remote: str, **_: object) -> list[str]:
+        argv.write_text(" ".join(remote))
+        return ["sh", "-c", f"cat > {seen}; echo '==> done'"]
+
+    monkeypatch.setattr(ssh, "ssh_argv", fake)
+    lines: list[str] = []
+    node = registry.Node(id="n", name="forge")
+    assert ssh.change(node, b"pw", b"REQUEST", lines.append) == 0
+    assert seen.read_bytes() == b"pw\nREQUEST" and lines == ["==> done"]
+    # IMG-46, TRUST-09: no cached sudo, and an empty prompt that survives ssh joining argv
+    assert argv.read_text() == "sudo -k -S --prompt= wraithdock-node config apply"
+    monkeypatch.setattr(ssh, "ssh_argv", lambda *_a, **_k: ["sh", "-c", "read p; test $p = ok"])
+    assert ssh.may_change(node, b"ok") and not ssh.may_change(node, b"bad")
