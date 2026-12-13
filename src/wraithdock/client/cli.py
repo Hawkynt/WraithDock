@@ -503,7 +503,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             emit(args, reply, f"started {reply['session']}")
         elif cmd == "apps":
-            found = ssh.rpc(reg.get(args.node), "apps").get("apps")
+            found = ssh.rpc(reg.get(args.node), "apps", limit=ssh.APPS_LIMIT).get("apps")
             apps = [a for a in found if isinstance(a, dict)] if isinstance(found, list) else []
             emit(args, apps, "\n".join(f"{a.get('id', ''):40} {a.get('name', '')}" for a in apps))
         elif cmd == "sessions":

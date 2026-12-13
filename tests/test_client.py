@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import json
 import random
 import sqlite3
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from wraithdock.client import cli, discovery, machine, registry, ssh
+from wraithdock.common.records import RecordError
 
 
 @pytest.fixture(autouse=True)
@@ -293,6 +296,23 @@ def test_a_desktop_copy_is_executable_so_desktops_launch_it(
     copy = desk / "wraithdock-node-n7.desktop"
     assert copy.read_text() == (apps / copy.name).read_text()
     assert copy.stat().st_mode & 0o111 == 0o111
+
+
+def test_a_long_app_list_arrives_and_other_replies_stay_small(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """43 apps with their icons were 470 KB on a real stick: more than a control reply may be."""
+    icon = "A" * 11_000
+    big = json.dumps({"v": 1, "apps": [{"id": f"a{i}.desktop", "name": f"App {i}",
+                                         "icon_png": icon} for i in range(43)]})  # fmt: skip
+
+    def fake(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 0, big, "")
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    assert len(ssh.rpc(bound(), "apps", limit=ssh.APPS_LIMIT)["apps"]) == 43  # type: ignore[arg-type]
+    with pytest.raises(RecordError):
+        ssh.rpc(bound(), "sessions")
 
 
 def test_alias_does_not_double_the_prefix() -> None:
