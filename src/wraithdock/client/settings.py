@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields, replace
+import os
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 from wraithdock.client import registry
@@ -16,13 +17,18 @@ class Settings:
     discovery: bool = True  # browse mDNS for unbound nodes
     retry_cap: int = 60  # seconds, the backoff ceiling (CLI-07)
     menu_entries: bool = True  # launchers in ~/.local/share/applications (DESK-08)
-    desktop_icons: bool = False  # a copy on the desktop as well
+    # a copy on the desktop as well; off on GNOME, which shows none without an extension
+    desktop_icons: bool = field(default_factory=lambda: _shows_desktop_icons())
     show_cert_validity: bool = True
     preview_cache: bool = False  # RLY-10: off unless the user opts in
     frame_cap_node: int = 256  # MiB of frozen frames per node (RLY-09)
     frame_cap_total: int = 1024  # MiB of frozen frames for all nodes together
     check_updates: bool = True
     terminal: str = ""  # empty: the first emulator found
+
+
+def _shows_desktop_icons() -> bool:
+    return "GNOME" not in os.environ.get("XDG_CURRENT_DESKTOP", "").upper().split(":")
 
 
 def path() -> Path:
