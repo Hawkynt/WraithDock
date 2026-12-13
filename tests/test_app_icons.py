@@ -55,3 +55,23 @@ def test_the_app_list_is_alphabetical_and_filtered() -> None:
     assert [a["name"] for a in ui.ordered(apps, "")] == ["audacity", "Blender", "Codex", "zathura"]
     assert [a["name"] for a in ui.ordered(apps, "B")] == ["Blender"]
     assert [a["name"] for a in ui.ordered(apps, "z.desk")] == ["zathura"]  # the id counts too
+
+
+def test_the_starting_window_closes_once_the_app_shows_one() -> None:
+    shown = '{"v": 1, "session": "gui:100:blender", "window": "shown"}'
+    assert ui.start_outcome("Blender", 0, shown) is None
+    unknown = '{"v": 1, "session": "tui:wd:@3", "window": "unknown"}'  # nothing to wait for
+    assert ui.start_outcome("btop++", 0, unknown) is None
+    late = '{"v": 1, "session": "gui:100:blender", "window": "late"}'
+    head, note = ui.start_outcome("Blender", 0, late) or ("", "")
+    assert "Blender" in head and "no window" in head and "Sessions" in note
+    died = '{"v": 1, "session": "gui:100:blender", "window": "exited", "returncode": 134}'
+    head, note = ui.start_outcome("Blender", 0, died) or ("", "")
+    assert "Blender" in head and "quit while starting" in head and "exit code 134" in note
+    head, note = ui.start_outcome("Blender", 6, "remote error: no application 'b.desktop'") or (
+        "",
+        "",
+    )
+    assert "Could not start" in head and note == "remote error: no application 'b.desktop'"
+    head, note = ui.start_outcome("Blender", 3, "") or ("", "")
+    assert note == "the node did not answer (exit 3)"

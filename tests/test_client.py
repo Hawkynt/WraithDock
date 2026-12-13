@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from wraithdock.client import cli, discovery, machine, registry, service, ssh
+from wraithdock.client import attachments, cli, discovery, machine, registry, service, ssh
 from wraithdock.common.records import RecordError
 
 
@@ -678,3 +678,34 @@ def test_each_request_keeps_its_own_output_while_others_run() -> None:
         "long": (0, "long begins\nlong ends", "long failed"),
         "status": (0, "status begins\nstatus ends", "status failed"),
     }
+
+
+def test_run_attaches_first_and_waits_for_the_window_on_the_node(
+    reg: registry.Registry, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The relay connects while the app starts, not after; the request waits as long as asked,
+    and its timeout covers the wait."""
+    node = bound()
+    reg.save(node)
+    order: list[str] = []
+    monkeypatch.setattr(registry, "Registry", lambda: reg)
+    monkeypatch.setattr(cli, "attach", lambda n: order.append("attach"))
+
+    def rpc(
+        n: registry.Node, op: str, body: dict[str, object] | None = None, timeout: float = 20
+    ) -> object:
+        order.append(f"{op} wait={(body or {}).get('wait')} timeout={timeout}")
+        return {"v": 1, "session": "gui:100:blender", "window": "shown", "display": 100}
+
+    monkeypatch.setattr(ssh, "rpc", rpc)
+    relay: list[int | None] = [4242]
+    monkeypatch.setattr(attachments, "running", lambda _id: relay[0])
+    assert cli.main(["--json", "run", "forge", "--app", "blender.desktop", "--wait", "60"]) == 0
+    assert order == ["attach", "launch wait=60.0 timeout=80.0", "attach"]
+    assert json.loads(capsys.readouterr().out)["window"] == "shown"
+    order.clear()
+    relay[0] = None  # no relay yet: the display must exist before it attaches
+    assert cli.main(["--json", "run", "forge", "--app", "blender.desktop", "--wait", "60"]) == 0
+    assert order == [
+        "display wait=None timeout=20", "attach", "launch wait=60.0 timeout=80.0", "attach"
+    ]  # fmt: skip

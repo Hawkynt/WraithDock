@@ -353,16 +353,19 @@ def rpc(op: str, body: dict[str, object]) -> object:
             return {"v": 1} | sessions.sessions(runtime)
         case "apps":
             return {"v": 1, "apps": sessions.apps()}
+        case "display":  # the seamless display, before a client's relay attaches to it
+            sessions.ensure_display(sessions.DISPLAY)
+            return {"v": 1, "display": sessions.DISPLAY}
         case "launch":
             argv = body.get("argv")
-            return {
-                "v": 1,
-                "session": sessions.launch(
-                    str(body.get("kind", "gui")),
-                    str(body.get("app_id", "")),
-                    list(argv) if isinstance(argv, list) else None,
-                ),
-            }
+            wait = body.get("wait", 0)
+            session, shown, code = sessions.launch_waiting(
+                str(body.get("kind", "gui")),
+                str(body.get("app_id", "")),
+                list(argv) if isinstance(argv, list) else None,
+                float(wait) if isinstance(wait, int | float) else 0.0,
+            )
+            return {"v": 1, "session": session, "window": shown, "returncode": code}
         case "stop":
             sessions.stop(str(body.get("session", "")))
             return {"v": 1, "stopped": body.get("session")}
