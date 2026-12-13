@@ -1,13 +1,13 @@
 """The node's state on its own screen, for the tileWin session (PRD-03 NODE-17, NODE-18).
 
 `wraithdock-node desktop` starts with the session (XDG autostart). The wallpaper stays the
-theme's or the user's; the helper keeps two things current:
+theme's or the user's. The helper:
 
-- cards on the desktop that say plainly whether the node is online (and what to do when it is
-  not), how a client finds it, and fastfetch's summary. Each card is a tileWin `custom:` widget
-  that reads one line of JSON from a file this helper rewrites when the network changes;
-- CPU, memory, disk-space, GPU-load and VRAM meters on the taskbar and on the desktop, for the PC
-  the stick boots on, added to the user's own layout without touching the rest of it.
+- puts CPU, memory, disk-space, GPU-load and VRAM widgets on the taskbar for the PC the stick
+  boots on, added to the user's own layout without touching the rest of it;
+- shows the status panel (`panel`) on the desktop: online or plainly offline and what to do, how
+  a client finds the node, what the machine is, and a Task Manager-like graph per resource with
+  its history. The header follows network changes within seconds.
 """
 
 from __future__ import annotations
@@ -22,38 +22,22 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-# Lines whose values keep changing (the meters show them) or that "Find it" already says.
+from wraithdock.node import panel
+
+# Lines whose values keep changing (the graphs show them) or that "Find it" already says.
 DROP = (
-    "Uptime",
-    "Shell",
-    "Terminal",
-    "Locale",
-    "Packages",
-    "Swap",
-    "Display",
-    "Icons",
-    "Cursor",
-    "Theme",
-    "WM Theme",
-    "Font",
-    "Terminal Font",
-    "Memory",
-    "Disk",
-    "Local IP",
-    "Battery",
+    "Uptime", "Shell", "Terminal", "Locale", "Packages", "Swap", "Display", "Icons", "Cursor",
+    "Theme", "WM Theme", "Font", "Terminal Font", "Memory", "Disk", "Local IP", "Battery",
     "Power Adapter", "WM", "DE", "Window Manager",
 )  # fmt: skip
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 MARK = "# >>> wraithdock hardware widgets (rewritten at every login)"
 END = "# <<< wraithdock hardware widgets"
 BASE = ("cpu", "memory", "storage")
-CARDS = Path("~/.local/state/wraithdock/desktop")  # `~` is the shell's: tileWin runs exec there
-CARDS_MARK = "# >>> wraithdock desktop cards"
-CARDS_END = "# <<< wraithdock desktop cards"
-CARD_SIZE = 8  # columns: fastfetch's CPU line fits
 NOISE = re.compile(r"\((?:R|TM|C)\)|®|™")
 DEFAULT_TASKBAR = Path("/usr/share/tileWin/config/taskbar.conf")
-FULL_EVERY = 300.0  # seconds: fastfetch's memory and disk lines move slowly
+FULL_EVERY = 300.0  # seconds between fastfetch runs: what it says hardly changes
+HISTORY = Path("~/.local/state/wraithdock/history.json")
 
 
 @dataclass(frozen=True)
@@ -93,53 +77,34 @@ def summary(fastfetch: str) -> list[str]:
     return out
 
 
-def cards(
-    hostname: str, net: Net, lines: Sequence[str], wifi: Sequence[str]
-) -> list[tuple[str, dict[str, str]]]:
-    """The desktop cards, top to bottom: the state, how to find the node, fastfetch's lines."""
+def header(hostname: str, net: Net, lines: Sequence[str], wifi: Sequence[str]) -> panel.Header:
+    """The panel's head: the state in words, what to do or how to find the node, what it is."""
+    facts = " · ".join(v for k in ("OS", "Kernel", "Host") if (v := value(lines, k)))
     if net.online:
-        status = {
-            "text": f"● {hostname} is online",
-            "tooltip": "In the WraithDock app: Add node, then type its name or an address.",
-        }
         v4 = [a for a in net.addresses if ":" not in a] or list(net.addresses[:1])
-        find = {
-            "text": "Find it: " + " · ".join((f"{hostname}.local", *v4)),
-            "tooltip": "Addresses: " + ", ".join(net.addresses or ("none",)),
-        }
-    else:
-        status = {
-            "text": "⚠ No network: plug in a cable, or pick a Wi-Fi network on the taskbar",
-            "tooltip": "No WraithDock client can reach this node until it has a network.",
-        }
-        known = ", ".join(wifi)
-        find = {
-            "text": f"Wi-Fi networks this stick knows: {known}"
+        find = "Find it: " + " · ".join((f"{hostname}.local", *v4))
+        return panel.Header(True, f"{hostname} is online", (find, facts))
+    known = ", ".join(wifi)
+    return panel.Header(
+        False,
+        "No network connection",
+        (
+            "Plug in a network cable, or pick a Wi-Fi network on the taskbar.",
+            f"Wi-Fi networks this stick knows: {known}"
             if known
-            else "This stick knows no Wi-Fi network yet"
-        }
-    info = [(f"info-{i}", {"text": _tidy(line)}) for i, line in enumerate(lines, 1)]
-    return [("status", status), ("find", find), *info]
+            else "This stick knows no Wi-Fi network yet.",
+            facts,
+        ),
+    )
 
 
-def _tidy(line: str) -> str:
-    return " ".join(NOISE.sub("", line).split())
-
-
-def write_cards(folder: Path, found: Sequence[tuple[str, dict[str, str]]]) -> None:
-    """One line of JSON per card, replaced whole: tileWin may read it at any moment."""
-    folder.mkdir(parents=True, exist_ok=True)
-    for key, card in found:
-        line = json.dumps(card, ensure_ascii=False) + "\n"
-        path = folder / key
-        if not path.exists() or path.read_text(encoding="utf-8") != line:
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(line, encoding="utf-8")
-            tmp.replace(path)
-    keys = {key for key, _ in found}
-    for old in folder.iterdir():
-        if old.name not in keys:
-            old.unlink()
+def value(lines: Sequence[str], key: str) -> str:
+    """The value of fastfetch's first `key: value` line with that key, without (R) and (TM)."""
+    for line in lines:
+        name, _, rest = line.partition(":")
+        if name.strip() == key:
+            return " ".join(NOISE.sub("", rest).split())
+    return ""
 
 
 def gpus(root: Path = Path("/"), nvidia: str = "") -> tuple[Gpu, ...]:
@@ -189,38 +154,16 @@ def _nvidia(index: str) -> str:
     )  # fmt: skip
 
 
-def widget_block(found: Sequence[Gpu], keys: Sequence[str] = ()) -> str:
+def widget_block(found: Sequence[Gpu]) -> str:
     body = "".join(f"widget {g.widget} {{\n\t{g.options}\n}}\n" for g in found)
-    body += "".join(
-        f'widget custom:wd-{k} {{\n\texec "cat {CARDS}/{k}"\n\tinterval 5\n}}\n' for k in keys
-    )
     return f"{MARK}\n{body}{END}\n"
 
 
-def placements(keys: Sequence[str], found: Sequence[Gpu], placed: set[str]) -> list[str]:
-    """The cards stacked at the right edge, the meters in 2x2 tiles below them, four a row.
-    A slot keeps its place when the user put that widget somewhere already."""
-    out = [
-        f"custom:wd-{k} {{ column -{CARD_SIZE}; row {row}; size {CARD_SIZE}x1 }}"
-        for row, k in enumerate(keys)
-    ]
-    meters = [*BASE, *(g.widget for g in found)]
-    for i, name in enumerate(meters):
-        column, row = -CARD_SIZE + 2 * (i % 4), len(keys) + 2 * (i // 4)
-        if name not in placed:
-            out.append(f"{name} {{ style chart; column {column}; row {row}; size 2x2 }}")
-    return out
-
-
-def taskbar(conf: Path, found: Sequence[Gpu], keys: Sequence[str] = ()) -> None:
-    """Adds the hardware widgets to the window mode's right section, the cards and meters to the
-    desktop, and their blocks at the end; widgets of cards no longer present go, everything
-    else the user set stays."""
+def taskbar(conf: Path, found: Sequence[Gpu]) -> None:
+    """Adds the hardware widgets to the window mode's right section and their blocks at the end;
+    widgets of cards no longer present go, everything else the user set stays."""
     text = conf.read_text(encoding="utf-8")
     text = re.sub(rf"\n?{re.escape(MARK)}\n.*?{re.escape(END)}\n", "\n", text, flags=re.S)
-    text = re.sub(
-        rf"[ \t]*{re.escape(CARDS_MARK)}\n.*?{re.escape(CARDS_END)}\n", "", text, flags=re.S
-    )
     lines = text.splitlines(keepends=True)
     inside = False
     for i, line in enumerate(lines):
@@ -238,21 +181,8 @@ def taskbar(conf: Path, found: Sequence[Gpu], keys: Sequence[str] = ()) -> None:
             lines[i] = f"{indent}right {' '.join(words)}\n"
             break
     text = "".join(lines).rstrip("\n") + "\n"
-    own = re.search(r"^[ \t]*desktop_widgets\s*\{[^\n]*\n(.*?)^[ \t]*\}", text, re.S | re.M)
-    placed = set(re.findall(r"^[ \t]*(\S+)\s*\{", own.group(1), re.M)) if own else set()
-    entries = placements(keys, found, placed) if keys or found else []
-    region = "".join(f"\t{e}\n" for e in entries)
-    if own and entries:
-        text = (
-            text[: own.start(1)] + f"\t{CARDS_MARK}\n{region}\t{CARDS_END}\n" + text[own.start(1) :]
-        )
-    block = widget_block(found, keys) if found or keys else ""
-    if block and entries and not own:
-        block = block.replace(
-            f"{END}\n", f"desktop_widgets {{\n\t{CARDS_MARK}\n{region}\t{CARDS_END}\n}}\n{END}\n"
-        )
-    if block:
-        text += "\n" + block
+    if found:
+        text += "\n" + widget_block(found)
     if text != conf.read_text(encoding="utf-8"):
         tmp = conf.with_suffix(".wraithdock")
         tmp.write_text(text, encoding="utf-8")
@@ -283,29 +213,44 @@ def run(
     home: Path | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
-    """Sets the taskbar and the desktop up once, then keeps the cards current."""
+    """Sets the taskbar up once, then shows the panel for the life of the session."""
     home = home or Path.home()
     conf = home / ".config/tileWin/taskbar.conf"
     if not conf.exists() and DEFAULT_TASKBAR.exists():
         conf.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(DEFAULT_TASKBAR, conf)
-    folder = Path(str(CARDS).replace("~", str(home), 1))
+    smi = ["nvidia-smi", "--query-gpu=index,name,memory.total", "--format=csv,noheader"]
+    nvidia = _out(smi) if shutil.which("nvidia-smi") else ""
+    if conf.exists():
+        taskbar(conf, gpus(nvidia=nvidia))
+    if once:
+        return 0
     hostname = socket.gethostname()
     lines = summary(_out(["fastfetch", "--pipe", "--logo", "none"]))
-    net = _probe()
-    write_cards(folder, cards(hostname, net, lines, _wifi()))  # before tileWin first reads them
-    if conf.exists():
-        nvidia = _out(
-            ["nvidia-smi", "--query-gpu=index,name,memory.total", "--format=csv,noheader"]
-        ) if shutil.which("nvidia-smi") else ""  # fmt: skip
-        keys = [k for k, _ in cards(hostname, net, lines, ())]
-        taskbar(conf, gpus(nvidia=nvidia), keys)
-    last, stamp = net, time.monotonic()
-    while not once:
-        sleep(5)
-        net = _probe()
-        if net != last or time.monotonic() - stamp > FULL_EVERY:
-            lines = summary(_out(["fastfetch", "--pipe", "--logo", "none"]))[: len(lines)]
-            write_cards(folder, cards(hostname, net, lines, _wifi()))
-            last, stamp = net, time.monotonic()
-    return 0
+    sources = panel.find_gpus(Path("/"), nvidia)
+    sampler = panel.Sampler(gpus=sources, nvidia=_nvidia_all)
+    sampler.row("cpu").subtitle = value(lines, "CPU")
+    names = [v for line in lines if (v := value([line], "GPU"))]
+    for source, name in zip(sources, names, strict=False):
+        sampler.row(source.key).subtitle = name
+    history = Path(str(HISTORY).replace("~", str(home), 1))
+    sampler.restore(history)
+    state = {"lines": lines, "stamp": time.monotonic(), "head": header(hostname, _probe(),
+                                                                       lines, _wifi())}  # fmt: skip
+
+    def head() -> panel.Header:
+        return state["head"]  # type: ignore[return-value]
+
+    def probe() -> bool:
+        if time.monotonic() - float(state["stamp"]) > FULL_EVERY:  # type: ignore[arg-type]
+            state["lines"] = summary(_out(["fastfetch", "--pipe", "--logo", "none"]))
+            state["stamp"] = time.monotonic()
+        state["head"] = header(hostname, _probe(), state["lines"], _wifi())  # type: ignore[arg-type]
+        return True
+
+    return panel.show(sampler, head, probe, history)
+
+
+def _nvidia_all() -> str:
+    query = "--query-gpu=index,utilization.gpu,memory.used,memory.total"
+    return _out(["nvidia-smi", query, "--format=csv,noheader,nounits"])

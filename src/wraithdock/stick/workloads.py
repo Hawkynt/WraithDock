@@ -64,7 +64,10 @@ TILEWIN_COMPANIONS = (
     "pacman-contrib",
     "xdg-desktop-portal-gtk",
     "noto-fonts-emoji",
-    "fastfetch",  # the node's summary on the desktop cards (NODE-17)
+    "fastfetch",  # what the node is, in the status panel's head (NODE-17)
+    "gtk-layer-shell",  # the status panel sits on the desktop's bottom layer
+    "python-gobject",
+    "python-cairo",
 )
 SESSIONS = {
     "tilewin": Session("tileWin", TILEWIN, "wayland-sessions/tilewin.desktop", TILEWIN_COMPANIONS),
