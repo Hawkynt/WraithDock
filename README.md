@@ -226,7 +226,7 @@ Workloads are package manifests in the repository, chosen in the wizard like Vis
 
 | Workload | Contents |
 | --- | --- |
-| Core | Arch, firmware, network, SSH, Avahi, tmux, basic tools, WraithDock node (always) |
+| Core | Arch, firmware, network, SSH, Avahi, tmux, fish (the users' shell), fastfetch, basic tools, WraithDock node (always) |
 | Repositories | Git, Git LFS, Mercurial, Subversion, CVS; optional tig, git-filter-repo (selected by default) |
 | Editors | Neovim, Vim, NotepadNext, Visual Studio Code; optional Emacs, Helix |
 | Browsers | Firefox, Chromium, Google Chrome (Google's terms accepted in the wizard); optional Firefox Developer Edition, Tor Browser |

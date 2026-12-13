@@ -1023,6 +1023,14 @@ def test_a_tilewin_session_starts_the_node_status_helper() -> None:
     assert not any(s.file == "etc/xdg/autostart/wraithdock-desktop.desktop" for s in steps)
 
 
+def test_the_development_user_logs_in_to_fish() -> None:
+    """IMG-27: fish is the login shell, so the local and the remote terminal open it."""
+    steps, _ = make_plan(DEV)
+    useradd = next(s.argv for s in steps if "useradd" in s.argv)
+    assert useradd[useradd.index("-s") + 1] == "/usr/bin/fish"
+    assert "fish" in workloads.catalog()["core"].packages
+
+
 def test_no_session_means_no_display_manager() -> None:
     plain = replace(TILE, desktop_session="", display_manager="sddm")
     assert "sddm" not in workloads.resolve(plain, workloads.catalog()).services
