@@ -8,6 +8,8 @@ deterministic stand-in for the service, and writes the image without network or 
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import io
 import json
 import os
@@ -18,7 +20,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, suppress
 from dataclasses import fields
 from pathlib import Path
 from typing import Any
@@ -128,11 +130,12 @@ def _node(name: str, state: str, hw: tuple[str, int, str], seen: str, **kw: Any)
     }
 
 
-def _app(desktop_id: str, name: str, categories: str, terminal: bool = False) -> Row:
+def _app(desktop_id: str, name: str, categories: str, icon: str, terminal: bool = False) -> Row:
     return {
         "id": desktop_id,
         "name": name,
         "categories": categories,
+        "icon": icon,  # shown from this desktop's theme: the demo carries no icon bytes
         "terminal": "true" if terminal else "false",
     }
 
@@ -184,13 +187,14 @@ class DemoBackend(Backend):
         },
     ]
     APPS = [
-        _app("code.desktop", "Code - OSS", "Development"),
-        _app("org.gnome.Nautilus.desktop", "Files", "System"),
-        _app("gimp.desktop", "GNU Image Manipulation Program", "Graphics"),
-        _app("btop.desktop", "btop++", "System", terminal=True),
-        _app("dosbox-x.desktop", "DOSBox-X", "Emulator"),
-        _app("org.kde.krita.desktop", "Krita", "Graphics"),
-        _app("nvim.desktop", "Neovim", "Development", terminal=True),
+        _app("code.desktop", "Code - OSS", "Development", "accessories-text-editor"),
+        _app("org.gnome.Nautilus.desktop", "Files", "System", "system-file-manager"),
+        _app("gimp.desktop", "GNU Image Manipulation Program", "Graphics", "applications-graphics"),
+        _app("btop.desktop", "btop++", "System", "utilities-system-monitor", terminal=True),
+        _app("dosbox-x.desktop", "DOSBox-X", "Emulator", "applications-games"),
+        _app("org.kde.krita.desktop", "Krita", "Graphics", "applications-graphics"),
+        _app("nvim.desktop", "Neovim", "Development", "", terminal=True),
+        _app("wraithdock-claude.desktop", "Claude Code", "Development", "", terminal=True),
     ]
     SESSIONS = {
         "tmux": [{"name": "main", "attached": "1"}, {"name": "build", "attached": "0"}],
@@ -242,6 +246,50 @@ def _gtk() -> Any:
     from gi.repository import Gtk
 
     return Gtk
+
+
+def ordered(apps: list[Row], needle: str) -> list[Row]:
+    """The app list as shown: by name, case ignored, then by id; filtered by name and id."""
+    needle = needle.lower()
+    found = [a for a in apps if not needle or needle in f"{a['name']} {a['id']}".lower()]
+    return sorted(found, key=lambda a: (str(a["name"]).casefold(), str(a["id"])))
+
+
+ICON = 32  # px, an app's icon in the list
+
+
+def app_icon(gtk: Any, app: Row) -> Any:
+    """The node's icon for the app (NODE-10), else this desktop's icon of that name, else a
+    generic one. The bytes come from the node: only PNG and SVG loaders read them."""
+    from gi.repository import GdkPixbuf, GLib
+
+    for kind in ("png", "svg"):
+        if not (data := app.get(f"icon_{kind}")):
+            continue
+        loader = GdkPixbuf.PixbufLoader.new_with_type(kind)
+        if kind == "svg":
+            loader.set_size(ICON, ICON)
+        with suppress(GLib.Error, binascii.Error, ValueError):  # what it read decides below
+            loader.write(base64.b64decode(data, validate=True))
+        try:  # always closed: a loader dropped open complains
+            loader.close()
+            pix = loader.get_pixbuf()
+        except GLib.Error:
+            pix = None
+        if pix is None:
+            continue
+        w, h = pix.get_width(), pix.get_height()
+        if max(w, h) != ICON:
+            k = ICON / max(w, h)
+            pix = pix.scale_simple(max(1, round(w * k)), max(1, round(h * k)), 2)  # BILINEAR
+        return gtk.Image.new_from_pixbuf(pix)
+    theme = gtk.IconTheme.get_default()
+    generic = "utilities-terminal" if app.get("terminal") == "true" else "application-x-executable"
+    name = str(app.get("icon", ""))
+    shown = name if name and not name.startswith("/") and theme.has_icon(name) else generic
+    image = gtk.Image.new_from_icon_name(shown, gtk.IconSize.DND)
+    image.set_pixel_size(ICON)
+    return image
 
 
 GREY = "#757575"
@@ -356,9 +404,12 @@ class Manager:
         subtitle: str,
         badge: str = "",
         buttons: Sequence[tuple[str, Action]] = (),
+        icon: Any = None,
     ) -> Any:
         gtk = self.Gtk
         line = gtk.Box(spacing=12, margin=10)
+        if icon is not None:
+            line.pack_start(icon, False, False, 0)
         text = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=2)
         head = gtk.Label(xalign=0)
         colour = BADGE.get(badge, "#c62828")
@@ -444,15 +495,13 @@ class Manager:
         def fill(node_id: str) -> None:
             for child in lb.get_children():
                 lb.remove(child)
-            needle = search.get_text().lower()
-            for a in self.backend.apps(node_id):
-                if needle and needle not in f"{a['name']} {a['id']}".lower():
-                    continue
+            for a in ordered(self.backend.apps(node_id), search.get_text()):
                 kind = "--tui" if a.get("terminal") == "true" else "--gui"
                 run = later(self.act, "run", "--node-id", node_id, kind, "--app", a["id"])
                 star = later(self.act, "favourite", "--node-id", node_id, a["id"])
                 info = f"{a['id']}  ·  {a.get('categories', '')}"
-                self.row(lb, a["name"], info, "", [("Open", run), ("☆", star)])
+                icon = app_icon(self.Gtk, a)
+                self.row(lb, a["name"], info, "", [("Open", run), ("☆", star)], icon)
             lb.show_all()
 
         self.apps_combo = self.node_picker(top, fill)
