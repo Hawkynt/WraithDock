@@ -34,7 +34,7 @@ def files(p: reconfigure.Plan) -> dict[str, str]:
 
 def test_nothing_changed_is_nothing_to_do() -> None:
     p = reconfigure.plan(BASE, BASE, Given(), FSTAB)
-    assert p.steps == [] and p.notes == [] and p.skipped == []
+    assert p.steps == [] and p.notes == [] and p.sources == []
 
 
 def test_a_new_workload_installs_its_packages_and_starts_its_services() -> None:
@@ -201,3 +201,36 @@ def test_a_value_the_wizard_does_not_know_blocks_only_when_it_is_the_change() ->
     odd = replace(BASE, tuning=replace(BASE.tuning, scheduler="scx_cosmos"))  # set by hand
     assert not reconfigure.problems(odd, replace(odd, timezone="Europe/Vienna"), Given())
     assert reconfigure.problems(BASE, odd, Given())
+
+
+def test_a_source_component_is_built_on_the_node_in_a_clean_chroot() -> None:
+    new = replace(BASE, workloads=(*BASE.workloads, "browsers"))
+    p = reconfigure.plan(BASE, new, Given(), FSTAB)
+    assert p.sources == ["google-chrome"]
+    tools = next(s for s in p.steps if "devtools" in s.argv)
+    assert tools.running  # a stick's builder has them already
+    assert reconfigure.BUILD_CONF in files(p)
+    builds = [a for a in argvs(p) if "build-source" in a]
+    assert builds == [(*build.SELF, "build-source", "google-chrome", "{root}",
+                       "{root}/" + reconfigure.BUILD_CONF)]  # fmt: skip
+    install = next(a for a in argvs(p) if a[:2] == ("sh", "-c") and "pacman -U" in a[2])
+    assert reconfigure.STAGED in install[2]
+    assert argvs(p).index(builds[0]) < argvs(p).index(install)
+
+
+def test_packages_built_on_this_machine_are_only_installed_on_the_node() -> None:
+    new = replace(BASE, workloads=(*BASE.workloads, "browsers"))
+    p = reconfigure.plan(BASE, new, Given(), FSTAB, sources="sent")
+    assert p.sources == ["google-chrome"]
+    assert not [a for a in argvs(p) if "build-source" in a or "devtools" in a]
+    assert any(a[:2] == ("sh", "-c") and "pacman -U" in a[2] for a in argvs(p))
+
+
+def test_a_stick_builds_its_source_components_on_this_machine() -> None:
+    new = replace(BASE, workloads=(*BASE.workloads, "browsers"))
+    steps = reconfigure.for_stick(reconfigure.plan(BASE, new, Given(), FSTAB).steps)
+    assert not [s for s in steps if "devtools" in s.argv]
+    built = next(s for s in steps if "build-source" in s.argv)
+    assert built.outside and built.argv[: len(build.SELF)] == build.SELF
+    install = next(s for s in steps if s.argv and "pacman -U" in s.argv[-1])
+    assert install.argv[: len(CHROOT)] == CHROOT

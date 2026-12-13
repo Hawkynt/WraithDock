@@ -34,6 +34,11 @@ WIFI_DIR = "etc/NetworkManager/system-connections"
 DISK = "{disk}"  # the LUKS partition under /, found by the node when it applies the plan
 OPTIONS = "{options}"  # the kernel command line the boot menu carries now
 REBOOT = "takes effect at the next boot"
+STAGED = "/var/cache/wd-built"  # sources.BUILT under the system's root: the built packages
+BUILD_CONF = "var/lib/wraithdock/build-pacman.conf"
+# Where source components are built (#208): "here" where the plan runs (the node itself, or the
+# builder with a stick's root), "sent" when the packages arrive with the request.
+SOURCES = ("here", "sent")
 
 
 @dataclass(frozen=True)
@@ -59,7 +64,7 @@ class Given:
 class Plan:
     steps: list[Step] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)  # what waits for a reboot or a login
-    skipped: list[str] = field(default_factory=list)  # what a running node cannot install
+    sources: list[str] = field(default_factory=list)  # AUR, Git and PKGBUILD components to build
 
 
 def problems(old: model.StickConfig, new: model.StickConfig, given: Given) -> list[model.Problem]:
@@ -146,12 +151,39 @@ def retune_fstab(text: str, tuning: model.Tuning) -> str:
     return "\n".join(rows) + "\n"
 
 
+def source_steps(specs: list[str], repositories: tuple[str, ...], where: str) -> list[Step]:
+    """Build in a clean chroot (`sources.build`, PROF-16) and install with pacman -U. "{root}"
+    is the system's root when the steps run: / on a node, the mount point for a stick."""
+    install = Step(
+        f"install {named(specs)} built from source",
+        ("sh", "-c", f"exec pacman -U --needed --noconfirm {STAGED}/*.pkg.tar.*"),
+    )
+    if where == "sent":  # staged by `configure.apply` from the request
+        return [install]
+    conf = "{root}/" + BUILD_CONF
+    return [
+        Step(
+            "tools to build from source",
+            ("pacman", "-S", "--needed", "--noconfirm", "devtools", "git"),
+            running=True,
+        ),  # fmt: skip
+        Step("pacman for the builds", file=BUILD_CONF, content=build.pacman_conf("", repositories)),
+        Step("no packages of earlier builds", ("rm", "-rf", STAGED)),
+        *[
+            Step(f"build {spec} from source", (*SELF, "build-source", spec, "{root}", conf))
+            for spec in specs
+        ],  # fmt: skip
+        install,
+    ]
+
+
 def plan(
     old: model.StickConfig,
     new: model.StickConfig,
     given: Given,
     fstab: str = "",
     catalog: Mapping[str, workloads.Workload] | None = None,
+    sources: str = "here",
 ) -> Plan:
     """Every step that takes a node configured as `old` to `new`, in an order that never leaves
     it without what a later step needs: secrets and packages first, removals last."""
@@ -205,8 +237,9 @@ def plan(
         )
     kernels = {k for k in model.KERNELS} | {f"{k}-headers" for k in model.KERNELS}
     drop = sorted(set(so.packages) - want - kernels)
-    if skipped := sorted(set(sn.aur) - set(so.aur)):
-        out.skipped += skipped
+    if built := sorted(set(sn.aur) - set(so.aur)):
+        out.sources = built
+        out.steps += source_steps(built, sn.repositories, sources)
 
     # -- files ------------------------------------------------------------------------------------
     if (old.locale, old.keymap) != (new.locale, new.keymap):

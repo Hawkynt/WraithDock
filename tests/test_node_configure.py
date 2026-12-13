@@ -45,7 +45,7 @@ def test_apply_runs_the_difference_on_slash_and_keeps_the_profile(tmp_path: Path
     code = configure.apply(request(new, held), tmp_path, run, lambda: "/dev/sda2", lines.append)
     assert code == 0
     call = run.calls[0]
-    assert call["values"] == {"options": "root=/dev/mapper/forge rw"}
+    assert call["values"] == {"options": "root=/dev/mapper/forge rw", "root": str(tmp_path)}
     assert call["root"] == str(tmp_path) and call["fed"]["chpasswd"] == b"dev:s3cret\n"
     assert lines[0] == f"plan: {len(call['steps'])} steps"
     assert any(line.startswith("note: kernel linux-zen") for line in lines)
@@ -67,7 +67,7 @@ def test_the_disk_passphrase_change_finds_the_disk_and_feeds_both(tmp_path: Path
     held = secrets.Secrets(secrets.Secret("old"), new_passphrase=secrets.Secret("brand new"))
     run = Recorder()
     configure.apply(request(BASE, held), tmp_path, run, lambda: "/dev/sda2", lambda _: None)
-    assert run.calls[0]["values"] == {"disk": "/dev/sda2"}
+    assert run.calls[0]["values"] == {"disk": "/dev/sda2", "root": str(tmp_path)}
     assert luks.framed(run.calls[0]["fed"]["rekey"]) == [b"old", b"brand new"]
 
 
@@ -93,3 +93,35 @@ def test_a_password_line_sudo_left_unread_is_dropped(tmp_path: Path) -> None:
     unread = b"my-password\n" + request(replace(BASE, timezone="Europe/Vienna"), secrets.Secrets())
     assert configure.apply(unread, tmp_path, run, log=lambda _: None) == 0
     assert run.calls[0]["steps"][0].argv[-2].endswith("Europe/Vienna")
+
+
+def test_packages_built_elsewhere_are_staged_and_installed(tmp_path: Path) -> None:
+    new = replace(BASE, workloads=(*BASE.workloads, "browsers"))
+    held = secrets.Secrets()
+    sent = {"google-chrome-1-1-x86_64.pkg.tar.zst": b"PKG"}
+    old = tmp_path / reconfigure.STAGED.lstrip("/") / "stale.pkg.tar.zst"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"OLD")
+    run = Recorder()
+    req = configure.request(BASE, new, held, "sent", sent)
+    assert configure.apply(req, tmp_path, run, lambda: "/dev/sda2", lambda _: None) == 0
+    staged = tmp_path / reconfigure.STAGED.lstrip("/")
+    assert {p.name: p.read_bytes() for p in staged.iterdir()} == sent
+    assert not [s for s in run.calls[0]["steps"] if "build-source" in s.argv]
+
+
+def test_sent_sources_without_packages_are_refused(tmp_path: Path) -> None:
+    new = replace(BASE, workloads=(*BASE.workloads, "browsers"))
+    run = Recorder()
+    req = configure.request(BASE, new, secrets.Secrets(), "sent", {})
+    assert configure.apply(req, tmp_path, run, lambda: "/dev/sda2", lambda _: None) != 0
+    assert run.calls == []
+
+
+def test_a_package_name_may_not_leave_the_staging_directory() -> None:
+    req = configure.request(BASE, BASE, secrets.Secrets(), "sent", {"../evil.pkg.tar.zst": b""})
+    try:
+        configure.parse(req)
+    except ValueError:
+        return
+    raise AssertionError("a path in a package name was accepted")
