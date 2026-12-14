@@ -369,6 +369,28 @@ PAGES = (
 )
 
 
+REVEAL = ("view-reveal-symbolic", "Show what is typed")
+CONCEAL = ("view-conceal-symbolic", "Hide what is typed")
+
+
+def reveal(entry: Any, shown: bool) -> None:
+    """Shows or hides a secret field's text, and turns its eye icon to the other action."""
+    from gi.repository import Gtk
+
+    icon, tip = CONCEAL if shown else REVEAL
+    entry.set_visibility(shown)
+    entry.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY, icon)
+    entry.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY, tip)
+
+
+def revealable(entry: Any) -> Any:
+    """IMG-25: an eye icon at the end of a secret field, to check what was typed before it is
+    used; a second click hides it again."""
+    reveal(entry, entry.get_visibility())
+    entry.connect("icon-press", lambda e, *_: reveal(e, not e.get_visibility()))
+    return entry
+
+
 def held_secrets(
     config: model.StickConfig,
     passphrase: str,
@@ -512,6 +534,8 @@ class Wizard:
     def entry(self, text: str = "", secret: bool = False, hint: str = "") -> Any:
         e = self.Gtk.Entry(text=text, visibility=not secret, placeholder_text=hint)
         e.connect("changed", lambda *_: self.refresh())
+        if secret:
+            revealable(e)
         return e
 
     def combo(self, options: dict[str, str], active: str) -> Any:
@@ -721,7 +745,7 @@ class Wizard:
         phrase.wipe()
         for e in (self.passphrase, self.passphrase2):
             e.set_text(text)
-            e.set_visibility(True)
+            reveal(e, True)
 
     def page_users(self) -> None:
         gtk = self.Gtk
@@ -1917,7 +1941,7 @@ def open_existing(
         text = f"{found.label}\nIts passphrase opens it to read and change its configuration."
         box.pack_start(Gtk.Label(label=text + (f"\n\n{problem}" if problem else ""), xalign=0),
                        False, False, 0)  # fmt: skip
-        entry = Gtk.Entry(visibility=False, activates_default=True)
+        entry = revealable(Gtk.Entry(visibility=False, activates_default=True))
         box.pack_start(entry, False, False, 0)
         dialog.show_all()
         answer = dialog.run()
