@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import io
 import json
 import os
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import zipfile
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -1379,14 +1381,12 @@ def test_the_passphrase_typed_in_the_wizard_reaches_luks_byte_for_byte() -> None
     assert all(s.argv[s.argv.index("--key-file") + 1] == "-" for s in luks)
 
 
-@pytest.mark.slow
-def test_a_passphrase_typed_on_a_german_keyboard_opens_the_disk(tmp_path: Path) -> None:
-    """IMG-48: the wizard on a German desktop, typed with real key codes (XTest on Xvfb), then
-    the plan's own LUKS step on an image file: the volume opens with what the keys say."""
+@contextlib.contextmanager
+def wizard_display(*tools: str) -> Iterator[tuple[str, dict[str, str]]]:
+    """A Python with PyGObject and the environment of a private Xvfb display for it."""
     from wraithdock.stick import build
 
-    tools = ("Xvfb", "setxkbmap", "cryptsetup")
-    if missing := [t for t in tools if not shutil.which(t)]:
+    if missing := [t for t in ("Xvfb", *tools) if not shutil.which(t)]:
         pytest.skip(f"needs {', '.join(missing)}")
     gtk = [  # the wizard needs PyGObject, which a virtualenv may lack and the system has
         py
@@ -1409,25 +1409,38 @@ def test_a_passphrase_typed_on_a_german_keyboard_opens_the_disk(tmp_path: Path) 
     )  # fmt: skip
     os.close(write)
     try:
-        assert os.read(read, 16).strip(), "Xvfb did not start"
+        said = b""
+        while not said.endswith(b"\n") and (chunk := os.read(read, 16)):
+            said += chunk  # the number and its newline come apart; Xvfb dies on a closed pipe
         os.close(read)
+        assert said.strip(), "Xvfb did not start"
         src = str(Path(build.__file__).parents[2])
         env = {**os.environ, "DISPLAY": f":{number}", "GDK_BACKEND": "x11", "NO_AT_BRIDGE": "1",
                "PYTHONPATH": src}  # fmt: skip
         env.pop("WAYLAND_DISPLAY", None)
+        yield gtk[0], env
+    finally:
+        xvfb.terminate()
+        xvfb.wait()
+
+
+@pytest.mark.slow
+def test_a_passphrase_typed_on_a_german_keyboard_opens_the_disk(tmp_path: Path) -> None:
+    """IMG-48: the wizard on a German desktop, typed with real key codes (XTest on Xvfb), then
+    the plan's own LUKS step on an image file: the volume opens with what the keys say."""
+    from wraithdock.stick import build
+
+    presses, typed = tmp_path / "keys", tmp_path / "typed"
+    presses.write_text(GERMAN_KEYS.replace(" ", "\n"))
+    with wizard_display("setxkbmap", "cryptsetup") as (python, env):
         subprocess.run(["setxkbmap", "-layout", "de"], env=env, check=True)
-        presses, typed = tmp_path / "keys", tmp_path / "typed"
-        presses.write_text(GERMAN_KEYS.replace(" ", "\n"))
         helper = Path(__file__).parent / "data" / "wizard_typing.py"
         done = subprocess.run(
-            [gtk[0], str(helper), str(typed), str(presses)],
+            [python, str(helper), str(typed), str(presses)],
             env=env, capture_output=True, text=True, timeout=120, check=False,
         )  # fmt: skip
         assert done.returncode == 0, done.stderr
         assert "both fields agree" in done.stderr
-    finally:
-        xvfb.terminate()
-        xvfb.wait()
     assert typed.read_bytes() == GERMAN.encode()
 
     image = tmp_path / "root.img"
@@ -1442,6 +1455,45 @@ def test_a_passphrase_typed_on_a_german_keyboard_opens_the_disk(tmp_path: Path) 
             input=phrase.encode(), capture_output=True, check=False,
         )  # fmt: skip
         assert (check.returncode == 0) == opens, (phrase, check.stderr)
+
+
+EYES = """
+from wraithdock.stick import wizard
+
+w = wizard.Wizard(wizard.DemoHost(), wizard.DEMO)  # it asks for GTK 3 before anything else
+Gtk, Gdk = w.Gtk, w.Gdk
+w.add_wifi("home", "key")
+end = Gtk.EntryIconPosition.SECONDARY
+click = Gdk.Event.new(Gdk.EventType.BUTTON_PRESS)
+fields = [w.current, w.passphrase, w.passphrase2, w.root_password, w.user_password,
+          w.wifi_rows[0][1]]
+for e in fields:
+    seen = [(e.get_visibility(), e.get_icon_name(end))]
+    e.emit("icon-press", end, click)
+    seen.append((e.get_visibility(), e.get_icon_name(end)))
+    e.emit("icon-press", end, click)
+    seen.append((e.get_visibility(), e.get_icon_name(end)))
+    print(seen)
+w.generate()
+print([(e.get_visibility(), e.get_icon_name(end)) for e in (w.passphrase, w.passphrase2)])
+print(w.user.get_icon_name(end))
+"""
+
+
+@pytest.mark.slow
+def test_every_secret_field_has_an_eye_to_show_what_was_typed() -> None:
+    """IMG-25: the passphrase can be checked before the stick is made with it."""
+    with wizard_display() as (python, env):
+        done = subprocess.run(
+            [python, "-c", EYES], env=env, capture_output=True, text=True, timeout=120,
+            check=False,
+        )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    *fields, generated, plain = done.stdout.splitlines()
+    hidden, shown = (False, "view-reveal-symbolic"), (True, "view-conceal-symbolic")
+    assert fields == [str([hidden, shown, hidden])] * 6
+    assert generated == str([shown, shown])  # a generated passphrase is shown, to write down
+    assert plain == "None"  # a field that is no secret has no eye
 
 
 def test_fish_finds_what_the_user_installed_for_themselves() -> None:
