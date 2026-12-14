@@ -83,6 +83,14 @@ service() {
   fi
 }
 
+widget() {
+  # the node status widget for this computer and the bound nodes (DESK-20), on tileWin desktops
+  if [[ -d "$HOME/.config/tileWin" ]]; then
+    say "Installing the status widget for tileWin"
+    wraithdock widget
+  fi
+}
+
 main() {
   if [[ $EUID -eq 0 ]]; then
     echo "Run install.sh as your own user, not as root: it asks for sudo itself." >&2
@@ -95,6 +103,7 @@ main() {
   build
   discovery
   service
+  widget
   say "Done. Open WraithDock Manager from the application menu, or run 'wraithdock-ui'."
   echo "    To make a stick: WraithDock Stick Creator in the menu (or 'Create a stick…' in the app)."
   echo "    Nodes on this network appear by themselves; one elsewhere: Add node, then its address."

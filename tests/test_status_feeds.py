@@ -294,3 +294,21 @@ def test_this_computers_head_names_no_stick() -> None:
     off = desktop.header("desk", desktop.Net(False, ()), [], ("Home",), node=False)
     assert "stick" not in " ".join(off.lines) and not off.online
     assert "name desk\n" in panel.snapshot(head, [])
+
+
+def test_the_widget_verb_installs_it_and_says_how_to_place_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from wraithdock.client import cli
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert cli.main(["widget"]) == 0  # no tileWin: nothing to do, and it says so
+    assert "tileWin" in capsys.readouterr().out
+    conf = tmp_path / ".config/tileWin/taskbar.conf"
+    conf.parent.mkdir(parents=True)
+    conf.write_text("desktop_widgets {\n\tagents {\n\t\tsize 6x4\n\t}\n}\n")
+    assert cli.main(["widget"]) == 0
+    out = capsys.readouterr().out
+    assert (tmp_path / ".config/tileWin/widgets/wraithdock-status.c").exists()
+    assert "code:wraithdock-status" in out and "mode compact" in out  # theirs to place
+    assert "wraithdock-status" not in conf.read_text()

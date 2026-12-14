@@ -285,4 +285,23 @@ def setup(home: Path, state: Path) -> bool:
     return placed
 
 
-COMPACT_CARD = (3, 4)  # columns x rows of desktop cells: three or four nodes
+COMPACT_CARD = (3, 4)
+
+
+def install(home: Path) -> str:
+    """`wraithdock widget` (install.sh runs it): the widget into tileWin's widgets folder, the
+    compact card where setup() may place one; what was done and how to place it, as text."""
+    if not (home / ".config/tileWin").is_dir():
+        return "No tileWin configuration here: the status widget is for tileWin desktops."
+    state = home / ".local/state/wraithdock/status-card"
+    placed = setup(home, state)
+    path = home / ".config/tileWin/widgets" / f"{panel.WIDGET}.c"
+    if placed:
+        return f"Installed {path} and placed a compact card at the top right of the desktop."
+    cols, rows = COMPACT_CARD
+    return (
+        f"Installed {path}. To show it, add to desktop_widgets in "
+        f"{home / '.config/tileWin/taskbar.conf'} (or in tileWin's settings):\n"
+        f"    code:{panel.WIDGET} {{ size {cols}x{rows}; mode compact; source all }}\n"
+        "  mode full shows one machine at a time (click or scroll for the next)."
+    )  # columns x rows of desktop cells: three or four nodes
