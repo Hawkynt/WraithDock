@@ -1496,6 +1496,20 @@ def test_every_secret_field_has_an_eye_to_show_what_was_typed() -> None:
     assert plain == "None"  # a field that is no secret has no eye
 
 
+def test_a_new_stick_starts_from_this_machines_locale_keymap_and_timezone() -> None:
+    """IMG-15: not US English and UTC on a German machine; a profile's own values still win."""
+
+    class Bare(wizard.DemoHost):
+        def this_machine(self) -> dict[str, str]:
+            return {}
+
+    c = wizard.fresh_config(wizard.DemoHost())
+    assert (c.locale, c.keymap, c.timezone) == ("de_DE.UTF-8", "de-latin1", "Europe/Berlin")
+    assert model.validate(replace(c, hostname="wd-forge")) == []
+    bare = wizard.fresh_config(Bare())
+    assert (bare.locale, bare.keymap, bare.timezone) == ("en_US.UTF-8", "us", "UTC")
+
+
 def test_fish_finds_what_the_user_installed_for_themselves() -> None:
     """IMG-27, PROF-08: the agents' installers and npm's prefix put their programs into
     ~/.local/bin and tell only bash; the login shell is fish."""

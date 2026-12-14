@@ -57,7 +57,7 @@ Any page already passed, and any later one whose predecessors are complete, open
 | IMG-12 | **MUST** refuse devices that are mounted, non-removable (unless `--allow-fixed`), host-booted, part of a RAID/LVM, or the root disk. |
 | IMG-13 | **MUST** offer `--dry-run` and a summary-page "plan", which print every partition/format/write operation without executing any. |
 | IMG-14 | **MUST** read secrets only from the wizard's password fields, a TTY prompt or a file descriptor. Never from argv, the environment, logs or saved profiles. Keep them in memory only and wipe them after use. |
-| IMG-15 | **MUST** offer importing locale, keymap, timezone and Wi-Fi profiles from the running system (NetworkManager or iwd), listing each item and confirming it individually. Wi-Fi keys count as secrets (IMG-14). |
+| IMG-15 | **MUST** offer importing locale, keymap, timezone and Wi-Fi profiles from the running system (NetworkManager or iwd), listing each item and confirming it individually. A new stick starts from the running system's locale, keymap and timezone (US English and UTC only where it names none). Wi-Fi keys count as secrets (IMG-14). |
 | IMG-16 | **MUST** write a manifest (packages, versions, sources, checksums) onto the stick (`/var/lib/wraithdock/manifest.json`), plus a secret-free creation record into the client registry when one exists. |
 | IMG-17 | **SHOULD** be reproducible: the same profile and a pinned Arch Archive date produce the same package set. |
 | IMG-34 | **MUST** build on an Arch Linux host for 1.0 (`pacstrap`). A non-Arch host is supported later through an Arch bootstrap container. |

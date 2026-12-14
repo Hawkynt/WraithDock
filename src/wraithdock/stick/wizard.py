@@ -369,6 +369,19 @@ PAGES = (
 )
 
 
+def fresh_config(host: Host) -> model.StickConfig:
+    """IMG-15: a new stick speaks, types and keeps the time of the machine creating it, until
+    the locale page says otherwise; US English and UTC only where this machine names none."""
+    base = model.StickConfig("", (model.User("dev", ("wheel",)),))
+    here = host.this_machine()
+    return replace(
+        base,
+        locale=here.get("locale", base.locale),
+        keymap=here.get("keymap", base.keymap),
+        timezone=here.get("timezone", base.timezone),
+    )
+
+
 REVEAL = ("view-reveal-symbolic", "Show what is typed")
 CONCEAL = ("view-conceal-symbolic", "Hide what is typed")
 
@@ -420,7 +433,7 @@ class Wizard:
         from gi.repository import Gdk, GLib, Gtk
 
         self.Gtk, self.Gdk, self.GLib, self.host = Gtk, Gdk, GLib, host
-        self.config = config or model.StickConfig("", (model.User("dev", ("wheel",)),))
+        self.config = config or fresh_config(host)
         # IMG-45: on a node, `config` is what it runs now, and every change is taken against it
         self.base = self.config if base else None
         if not self.config.hostname:
