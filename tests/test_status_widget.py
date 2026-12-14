@@ -123,10 +123,38 @@ def test_the_compact_card_lists_every_machine_with_a_line_a_resource(
     _node_status(tmp_path, "anvil", True)
     locked = registry.Node(id="f", name="forge", client_id="c", state="locked")
     panel.publish(tmp_path / "wraithdock/status.d/forge", status.placeholder(locked))
-    # a card of 3 x 4 cells: the three machines' dots down its left edge
-    block = 26 + 4 * 18 + 6  # a head, four resources, a gap
-    dots = [_draw(harness, tmp_path, tmp_path / f"c{y}.png", (16, y), "mode=compact;source=all",
+    # a card of 3 x 4 cells: the three machines' dots down its left edge. Its nine lines (four
+    # resources each, one for the locked node) share what the card has beyond the design's 268
+    line = 18 + (400 - 268) / 9
+    block = 26 + 4 * line + 6  # a head, four resources, a gap
+    compact = "mode=compact;source=all"
+    dots = [_draw(harness, tmp_path, tmp_path / f"c{y}.png", (16, round(y)), compact,
                   size=(300, 400)) for y in (21, 21 + block, 21 + 2 * block)]  # fmt: skip
     assert (tmp_path / "wraithdock/want/all").exists()
     assert dots[0][1] > dots[0][0] and dots[1][1] > dots[1][0]  # desk and anvil: online
     assert dots[2][0] > dots[2][1]  # forge: locked, red
+
+
+WALLPAPER = (51, 115, 204)  # the harness's desktop behind the card
+
+
+@pytest.mark.parametrize(
+    ("size", "options"),
+    [
+        ((400, 300), ""),  # 4 x 3 cells: too small for the panel, this machine compactly
+        ((800, 300), ""),  # wide: the graphs widen
+        ((500, 1000), ""),  # tall: the graphs grow taller
+        ((600, 400), "mode=compact;source=all"),
+    ],
+)
+def test_the_card_fills_whatever_size_it_is_given(
+    harness: Path, tmp_path: Path, size: tuple[int, int], options: str
+) -> None:
+    """DESK-20: the card is laid out for its size, not the design scaled into a corner of it."""
+    _node_status(tmp_path, "anvil", True)
+    _node_status(tmp_path, "forge", True)
+    width, height = size
+    inside = [(width - 20, height // 2), (width // 2, height - 20), (20, height - 20)]
+    for x, y in inside:
+        pixel = _draw(harness, tmp_path, tmp_path / "fill.png", (x, y), options, size=size)
+        assert pixel != WALLPAPER, (size, x, y)
