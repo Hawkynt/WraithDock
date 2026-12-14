@@ -1066,12 +1066,29 @@ def test_a_session_brings_what_its_own_defaults_open() -> None:
     assert "btop" not in workloads.resolve(dropped, workloads.catalog()).packages
 
 
+def test_the_status_helper_is_not_taken_for_the_first_boot_installs() -> None:
+    """NODE-17: tileWin starts an autostart entry only when no process of its program's name
+    runs (/proc/<pid>/comm, 15 characters). `wraithdock-node first-boot` runs while the first
+    session starts, so `Exec=wraithdock-node desktop` was skipped on every new stick."""
+    import tomllib
+
+    exec_line = next(line for line in build.DESKTOP_HELPER.splitlines() if line.startswith("Exec="))
+    program = exec_line.removeprefix("Exec=").split()[0]
+    scripts = tomllib.loads(Path("pyproject.toml").read_text())["project"]["scripts"]
+    assert program in scripts
+    first_boot = "wraithdock-node"  # the program of the first-boot unit and every node verb
+    others = {first_boot, *(s for s in scripts if s != program)}
+    assert all(program[:15] != other[:15] for other in others)
+    pkgbuild = Path("packaging/arch/PKGBUILD").read_text()
+    assert f'"$srcdir/tree/usr/bin/{program}" "$pkgdir/usr/bin/{program}"' in pkgbuild
+
+
 def test_a_tilewin_session_starts_the_node_status_helper() -> None:
     """NODE-17: the status widget with the network state and fastfetch, hardware widgets."""
     steps, _ = make_plan(TILE)
     files = {s.file: s.content for s in steps if s.file}
     entry = files["etc/xdg/autostart/wraithdock-desktop.desktop"]
-    assert "Exec=wraithdock-node desktop" in entry and "OnlyShowIn=tileWin;" in entry
+    assert "Exec=wraithdock-desktop" in entry and "OnlyShowIn=tileWin;" in entry
     packages = workloads.resolve(TILE, workloads.catalog()).packages
     assert {"fastfetch", "gcc", "pkgconf"} <= set(packages)
     steps, _ = make_plan(replace(TILE, desktop_session="gnome", display_manager="gdm"))

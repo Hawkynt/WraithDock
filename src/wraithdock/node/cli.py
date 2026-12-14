@@ -373,6 +373,21 @@ def rpc(op: str, body: dict[str, object]) -> object:
     raise ValueError(f"unknown operation {op!r}")
 
 
+def desktop(argv: Sequence[str] | None = None) -> int:
+    """`wraithdock-desktop`: `wraithdock-node desktop` under a program name of its own. tileWin
+    skips an autostart entry whose program already runs, and `wraithdock-node first-boot` runs
+    while the first session starts (NODE-17)."""
+    p = argparse.ArgumentParser(
+        prog="wraithdock-desktop", description="The node's status panel and hardware widgets."
+    )
+    p.add_argument("--version", action="version", version=f"wraithdock-desktop {__version__}")
+    p.add_argument("--once", action="store_true", help="draw once and end")
+    p.add_argument("--follow", action="store_true", help="the status once a second, for a client")
+    args = p.parse_args(argv)
+    return main(["desktop", *(["--once"] if args.once else []),
+                 *(["--follow"] if args.follow else [])])  # fmt: skip
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = parser().parse_args(argv)
     if args.command in ("desktop", "gpu-usage"):  # the user's session, no node state
