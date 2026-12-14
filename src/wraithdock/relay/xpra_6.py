@@ -589,7 +589,9 @@ def paint_box(context: Any, width: int, height: int, lines: list[str]) -> None: 
     context.arc(x + radius, y + box_h - radius, radius, 1.5708, 3.1416)
     context.arc(x + radius, y + radius, radius, 3.1416, 4.7124)
     context.close_path()
-    context.set_source_rgba(0.10, 0.11, 0.13, 0.92)
+    context.set_source_rgb(
+        0.10, 0.11, 0.13
+    )  # opaque: Xpra windows have alpha, the desktop would show
     context.fill_preserve()
     context.set_source_rgba(1, 1, 1, 0.18)
     context.set_line_width(1)
