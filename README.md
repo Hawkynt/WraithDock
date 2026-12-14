@@ -73,7 +73,8 @@ WraithDock/install.sh
 `install.sh` sets a client PC up completely and asks only for your sudo password. It:
 - builds the packages from the checkout and installs the client and the stick creator;
 - makes nodes on the network findable: it enables Avahi, puts `mdns_minimal` into nsswitch.conf, switches systemd-resolved's own mDNS responder off and opens mDNS in firewalld or ufw;
-- starts the client's user service.
+- starts the client's user service;
+- on a tileWin desktop, installs the status widget for this computer and the bound nodes (`wraithdock widget`). On a desktop without cards of your own it places a compact card at the top right. Otherwise it prints the `desktop_widgets` line to add.
 
 Afterwards *WraithDock Manager* and *WraithDock Stick Creator* are in the application menu, and `wraithdock`, `wraithdock-ui` and `wraithdock-stick` are in every terminal, with fish completions. Run it again to update. To install the packages by hand instead, run `makepkg -si` in `packaging/arch` and pick `wraithdock-stick`, `wraithdock-node` and/or `wraithdock-client`.
 

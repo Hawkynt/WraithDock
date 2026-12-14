@@ -105,6 +105,7 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--include", action="store_true")
     sub.add_parser("probe", help="probe every node once (the client service does this in a loop)")
     sub.add_parser("serve", help="the client user service: probes, launchers, local socket")
+    sub.add_parser("widget", help="install the node status widget for tileWin (DESK-20)")
     pq = sub.add_parser("prebind-request", help="keys and a request for wraithdock-stick --prebind")
     pq.add_argument("output", type=Path)
     pi = sub.add_parser("prebind-import", help="register the node a pre-bound stick created")
@@ -474,6 +475,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             from wraithdock.client import service
 
             service.Service().serve()
+        elif cmd == "widget":
+            from wraithdock.client import status
+
+            print(status.install(Path.home()))
         elif cmd == "terminal":
             node = reg.get(args.node)
             if probe(reg, node) != ssh.EXIT_OK:  # DESK-10: a diagnostic, no remote workload
