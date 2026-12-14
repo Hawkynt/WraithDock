@@ -42,8 +42,11 @@ def test_boots_unlocks_persists_and_leaves_other_disks_alone(stick: Builder) -> 
     before = sentinel(stick)
     first = Machine(stick, "stick.img", ram_mib=2048, serial="STICK1")
     try:
-        first.unlock_and_login("wd-e2e")
+        # IMG-48: three wrong ones once failed the unlock into emergency mode; the third would
+        # still be refused, so the right one after it is the proof
+        first.unlock_and_login("wd-e2e", wrong=3)
         assert first.run("hostname") == "wd-e2e"
+        assert "XKBLAYOUT=us" in first.run("cat /etc/vconsole.conf")
         node = first.sudo("cat /var/lib/wraithdock/node.json")
         assert '"hostname": "wd-e2e"' in node
         assert "Permission denied" in first.run("cat /var/lib/wraithdock/node.json 2>&1")

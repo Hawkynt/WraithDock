@@ -369,6 +369,24 @@ PAGES = (
 )
 
 
+def held_secrets(
+    config: model.StickConfig,
+    passphrase: str,
+    user_password: str,
+    root_password: str,
+    wifi: Sequence[tuple[str, str]] = (),
+) -> secrets.Secrets:
+    held = secrets.Secrets(secrets.Secret(passphrase))
+    if not config.developer.passwordless:
+        held.passwords[config.developer.name] = secrets.Secret(user_password)
+    if config.root == "password":
+        held.passwords["root"] = secrets.Secret(root_password)
+    for name, key in wifi:
+        if name.strip():
+            held.wifi[name.strip()] = secrets.Secret(key)
+    return held
+
+
 class Wizard:
     def __init__(
         self, host: Host, config: model.StickConfig | None = None, base: bool = False
@@ -1594,6 +1612,16 @@ class Wizard:
         model.save(self.read(), path)
         return path
 
+    def created(self, config: model.StickConfig) -> secrets.Secrets:
+        """The secrets of a new stick, exactly as typed: the CLI gets these bytes (IMG-14)."""
+        return held_secrets(
+            config,
+            self.passphrase.get_text(),
+            self.user_password.get_text(),
+            self.root_password.get_text(),
+            [(name.get_text(), key.get_text()) for name, key, _ in self.wifi_rows],
+        )
+
     def run_create(self) -> None:
         """The CLI does the work; the wizard feeds it the secrets on its stdin (IMG-14)."""
         config = self.read()
@@ -1603,14 +1631,7 @@ class Wizard:
         request = work / "prebind.json"
         if self.prebind.get_active():
             self.host.prebind_request(request)
-        held = secrets.Secrets(secrets.Secret(self.passphrase.get_text()))
-        if not config.developer.passwordless:
-            held.passwords[config.developer.name] = secrets.Secret(self.user_password.get_text())
-        if config.root == "password":
-            held.passwords["root"] = secrets.Secret(self.root_password.get_text())
-        for name, key, _ in self.wifi_rows:
-            if name.get_text().strip():
-                held.wifi[name.get_text().strip()] = secrets.Secret(key.get_text())
+        held = self.created(config)
         secret = secrets.stream(held)
         held.wipe()
 

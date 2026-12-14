@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import zipfile
 from dataclasses import replace
@@ -1248,6 +1249,199 @@ def test_graphical_logins_get_the_console_keymaps_layout_and_us(
     assert 'Option "XkbLayout" "us"' in us["etc/X11/xorg.conf.d/00-keyboard.conf"]
     assert "XkbVariant" not in us["etc/X11/xorg.conf.d/00-keyboard.conf"]
     assert "grp:" not in us["etc/X11/xorg.conf.d/00-keyboard.conf"]  # one layout, no switching
+
+
+def test_the_unlock_prompt_types_with_the_console_keymaps_layout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """IMG-48: Plymouth reads only the XKB* lines of vconsole.conf; KEYMAP alone types US."""
+    from wraithdock.stick import build, regions
+
+    kbd = tmp_path / "kbd-model-map"
+    kbd.write_text(
+        "de-latin1-nodeadkeys\tde\tpc105\tnodeadkeys\tterminate:ctrl_alt_bksp\t-\n"
+        "us\tus\tpc105+inet\t-\tterminate:ctrl_alt_bksp\ten-US,en\n"
+    )
+    monkeypatch.setattr(regions, "KBD_MODEL_MAP", kbd)
+    target = build.Target("/dev/null", 2**34, image=True)
+    files = build.system_files(replace(DEV, keymap="de-latin1-nodeadkeys"), build.Ids(), target)
+    assert files["etc/vconsole.conf"].splitlines() == [
+        "KEYMAP=de-latin1-nodeadkeys",
+        "XKBLAYOUT=de",  # one layout: no Alt+Shift switch to US while typing the passphrase
+        "XKBMODEL=pc105",
+        "XKBVARIANT=nodeadkeys",
+        "XKBOPTIONS=terminate:ctrl_alt_bksp",
+    ]
+    us = build.system_files(DEV, build.Ids(), target)["etc/vconsole.conf"].splitlines()
+    assert us == ["KEYMAP=us", "XKBLAYOUT=us", "XKBMODEL=pc105+inet",
+                  "XKBOPTIONS=terminate:ctrl_alt_bksp"]  # fmt: skip
+
+
+def test_the_unlock_prompt_never_gives_up_into_emergency_mode() -> None:
+    """IMG-48: systemd-cryptsetup gives up after three tries, and the root device after 90 s;
+    either drops the stick into an emergency shell whose root account is locked."""
+    from wraithdock.stick import build
+
+    ids = build.Ids()
+    options = build.cmdline(DEV, ids).split()
+    assert "rootflags=subvol=@,x-systemd.device-timeout=0" in options
+    steps = {s.file: s for s in plan_for(DEV) if s.file}
+    loop = steps[build.UNLOCK_LOOP.lstrip("/")]
+    assert loop.mode == 0o755 and loop.content.startswith("#!/bin/sh\n")
+    dropin = steps[build.UNLOCK_DROPIN.lstrip("/")].content.splitlines()
+    assert dropin[dropin.index("ExecStart=") + 1].startswith(f"ExecStart={build.UNLOCK_LOOP} %I ")
+    assert "TimeoutSec=infinity" in dropin
+    initcpio = build.mkinitcpio(DEV)
+    assert f"FILES=({build.UNLOCK_LOOP} {build.UNLOCK_DROPIN})" in initcpio
+
+
+def test_the_unlock_loop_pauses_longer_after_each_wrong_passphrase(tmp_path: Path) -> None:
+    """IMG-48: a real shell runs the loop; systemd-cryptsetup, sleep and plymouth are stand-ins
+    that refuse four passphrases, then take the fifth."""
+    from wraithdock.stick import build
+
+    script = tmp_path / "unlock-loop"
+    script.write_text(build.unlock_loop())
+    script.chmod(0o755)
+    bin_, log = tmp_path / "bin", tmp_path / "log"
+    bin_.mkdir()
+    fakes = {
+        "systemd-cryptsetup": f'echo "$*" >>{log}\n[ "$(grep -c attach {log})" -ge 5 ]\n',
+        "sleep": f'echo "sleep $1" >>{log}\n',
+        "plymouth": f'echo "plymouth $*" >>{log}\n',
+    }
+    for name, body in fakes.items():
+        (bin_ / name).write_text(f"#!/bin/sh\n{body}")
+        (bin_ / name).chmod(0o755)
+    env = {"PATH": f"{bin_}:/usr/bin:/bin"}
+    done = subprocess.run(
+        [str(script), "wd-test-no-such-mapper", "/dev/disk/by-uuid/x"], env=env, check=False
+    )
+    assert done.returncode == 0
+    lines = log.read_text().splitlines()
+    attaches = [line for line in lines if line.startswith("attach")]
+    assert len(attaches) == 5
+    assert attaches[0] == (
+        "attach wd-test-no-such-mapper /dev/disk/by-uuid/x  discard,tries=1,password-cache=no"
+    )
+    assert [line for line in lines if line.startswith("sleep")] == [
+        "sleep 1", "sleep 2", "sleep 4", "sleep 8"
+    ]  # fmt: skip
+    assert any("Wrong passphrase" in line for line in lines if line.startswith("plymouth"))
+
+
+def test_the_unlock_pause_stops_growing_at_a_minute(tmp_path: Path) -> None:
+    from wraithdock.stick import build
+
+    script = tmp_path / "unlock-loop"
+    script.write_text(build.unlock_loop())
+    script.chmod(0o755)
+    bin_, log = tmp_path / "bin", tmp_path / "log"
+    bin_.mkdir()
+    (bin_ / "systemd-cryptsetup").write_text(
+        f'#!/bin/sh\necho attach >>{log}\n[ "$(grep -c attach {log})" -ge 10 ]\n'
+    )
+    (bin_ / "sleep").write_text(f'#!/bin/sh\necho "$1" >>{log}.sleep\n')
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    env = {"PATH": f"{bin_}:/usr/bin:/bin"}
+    assert subprocess.run([str(script), "wd-x", "/dev/null"], env=env, check=False).returncode == 0
+    pauses = [int(x) for x in Path(f"{log}.sleep").read_text().split()]
+    assert pauses == [1, 2, 4, 8, 16, 32, 60, 60, 60]
+
+
+GERMAN = "xydox14041989 Zäh#ß"
+# the physical keys a German keyboard types GERMAN with, as X key codes ("+": with Shift);
+# the same keys on a US layout give "xzdox14041989 Y'h\\-"
+GERMAN_KEYS = "53 52 40 32 53 10 13 19 13 10 18 17 18 65 +29 48 43 51 20"
+
+
+def test_the_passphrase_typed_in_the_wizard_reaches_luks_byte_for_byte() -> None:
+    """IMG-14, IMG-48: the wizard's fields, the secrets stream on the CLI's stdin, and the
+    bytes the LUKS steps read on theirs are one and the same passphrase."""
+    from wraithdock.stick import build, wizard
+
+    config = replace(DEV, root="password")
+    held = wizard.held_secrets(config, GERMAN, "pw dev", "pw root", [("home", "wifi key")])
+    read, write = os.pipe()
+    os.write(write, secrets.stream(held))
+    os.close(write)
+    args = argparse.Namespace(
+        secrets_fd=read, generate_passphrase=False, passphrase_fd=None, dry_run=True,
+        password_fd=[], wifi_fd=[],
+    )  # fmt: skip
+    got = cli.gather(config, args)
+    feeds = build.feeds(config, got)
+    assert feeds["passphrase"]() == GERMAN.encode()
+    assert feeds["chpasswd"]() == b"dev:pw dev\nroot:pw root\n"
+    luks = [s for s in plan_for(config) if s.stdin == "passphrase"]
+    assert [s.argv[1] for s in luks] == ["luksFormat", "open"]  # both read the whole of stdin
+    assert all(s.argv[s.argv.index("--key-file") + 1] == "-" for s in luks)
+
+
+@pytest.mark.slow
+def test_a_passphrase_typed_on_a_german_keyboard_opens_the_disk(tmp_path: Path) -> None:
+    """IMG-48: the wizard on a German desktop, typed with real key codes (XTest on Xvfb), then
+    the plan's own LUKS step on an image file: the volume opens with what the keys say."""
+    from wraithdock.stick import build
+
+    tools = ("Xvfb", "setxkbmap", "cryptsetup")
+    if missing := [t for t in tools if not shutil.which(t)]:
+        pytest.skip(f"needs {', '.join(missing)}")
+    gtk = [  # the wizard needs PyGObject, which a virtualenv may lack and the system has
+        py
+        for py in dict.fromkeys((sys.executable, shutil.which("python3") or "", "/usr/bin/python3"))
+        if py and subprocess.run([py, "-c", "import gi"], capture_output=True).returncode == 0
+    ]
+    if not gtk:
+        pytest.skip("needs PyGObject")
+    x11 = Path("/tmp")  # noqa: S108 - where every X server keeps its lock and socket
+    number = next(  # -displayfd alone picks :0 here, which another session's server holds
+        n
+        for n in range(90, 200)
+        if not (x11 / f".X{n}-lock").exists() and not (x11 / ".X11-unix" / f"X{n}").exists()
+    )
+    read, write = os.pipe()
+    xvfb = subprocess.Popen(
+        ["Xvfb", f":{number}", "-displayfd", str(write), "-screen", "0", "1280x800x24",
+         "-nolisten", "tcp", "-noreset"],  # a reset, when setxkbmap disconnects, drops the layout
+        pass_fds=(write,), stderr=subprocess.DEVNULL,
+    )  # fmt: skip
+    os.close(write)
+    try:
+        assert os.read(read, 16).strip(), "Xvfb did not start"
+        os.close(read)
+        src = str(Path(build.__file__).parents[2])
+        env = {**os.environ, "DISPLAY": f":{number}", "GDK_BACKEND": "x11", "NO_AT_BRIDGE": "1",
+               "PYTHONPATH": src}  # fmt: skip
+        env.pop("WAYLAND_DISPLAY", None)
+        subprocess.run(["setxkbmap", "-layout", "de"], env=env, check=True)
+        presses, typed = tmp_path / "keys", tmp_path / "typed"
+        presses.write_text(GERMAN_KEYS.replace(" ", "\n"))
+        helper = Path(__file__).parent / "data" / "wizard_typing.py"
+        done = subprocess.run(
+            [gtk[0], str(helper), str(typed), str(presses)],
+            env=env, capture_output=True, text=True, timeout=120, check=False,
+        )  # fmt: skip
+        assert done.returncode == 0, done.stderr
+        assert "both fields agree" in done.stderr
+    finally:
+        xvfb.terminate()
+        xvfb.wait()
+    assert typed.read_bytes() == GERMAN.encode()
+
+    image = tmp_path / "root.img"
+    with image.open("wb") as f:
+        f.truncate(32 * 2**20)
+    step = next(s for s in plan_for(DEV) if s.argv[1:2] == ("luksFormat",))
+    step = replace(step, argv=(*step.argv[:-1], "--pbkdf-memory", "65536", str(image)))
+    build.run([step], {"passphrase": typed.read_bytes}, lambda _line: None, root=str(tmp_path))
+    for phrase, opens in ((GERMAN, True), ("xzdox14041989 Y'h\\-", False)):
+        check = subprocess.run(
+            ["cryptsetup", "open", "--test-passphrase", "--key-file", "-", str(image)],
+            input=phrase.encode(), capture_output=True, check=False,
+        )  # fmt: skip
+        assert (check.returncode == 0) == opens, (phrase, check.stderr)
 
 
 def test_fish_finds_what_the_user_installed_for_themselves() -> None:

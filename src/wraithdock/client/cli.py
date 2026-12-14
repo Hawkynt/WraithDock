@@ -361,34 +361,66 @@ def unlock_argv(
     ]  # fmt: skip
 
 
-def unlock(
-    reg: registry.Registry, node: registry.Node, hosts: list[str], phrase: bytes, port: int = 22
-) -> int:
-    """Waits for the agent's prompt, answers it once, and reports whether the node took it."""
+UNLOCK_REJECTED = 2  # the node asked again: the passphrase or disk key did not open it
+# the agent's question; not ssh's own warnings ("Password authentication is disabled ...")
+PROMPT = re.compile(rb"[Pp]assphrase for|[Pp]assword:")
+
+
+def _ask(argv: list[str], deadline: float, phrase: bytes | None) -> int | None:
+    """Waits for the node's prompt. Answers it with `phrase` and returns the agent's exit
+    code, or, without a phrase, only reports that one came (0). None: it ended or the deadline
+    passed with no prompt."""
     import select
 
+    with subprocess.Popen(
+        argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    ) as proc:
+        assert proc.stdin is not None and proc.stdout is not None  # noqa: S101 - PIPEs
+        seen = b""
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([proc.stdout], [], [], 1)
+            chunk = os.read(proc.stdout.fileno(), 4096) if ready else b""
+            seen += chunk
+            if PROMPT.search(seen):
+                break
+            if ready and not chunk:
+                proc.wait()
+                return None  # the connection ended: refused, unreachable, or no initramfs
+        else:
+            proc.kill()
+            return None
+        if phrase is None:
+            proc.kill()
+            return 0
+        proc.stdin.write(phrase + b"\n")
+        proc.stdin.close()
+        try:
+            return proc.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            return None
+
+
+def unlock(
+    reg: registry.Registry,
+    node: registry.Node,
+    hosts: list[str],
+    phrase: bytes,
+    port: int = 22,
+    *,
+    settle: float = 2.0,
+    confirm: float = 150.0,
+) -> int:
+    """Waits for the agent's prompt and answers it once. The agent exits 0 whether the disk
+    took the answer or not, so it then looks again (IMG-48): the initramfs going away is the
+    unlock, a new prompt the refusal (the node pauses up to a minute before it asks again)."""
     for host in hosts:
-        with subprocess.Popen(
-            unlock_argv(reg, node, host, port),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        ) as proc:
-            assert proc.stdin is not None and proc.stdout is not None  # noqa: S101 - PIPEs
-            seen, deadline = b"", time.monotonic() + 120
-            while time.monotonic() < deadline and proc.poll() is None:
-                ready, _, _ = select.select([proc.stdout], [], [], 1)
-                if ready:
-                    seen += os.read(proc.stdout.fileno(), 4096)
-                if re.search(rb"[Pp]assphrase|[Pp]assword", seen):
-                    proc.stdin.write(phrase + b"\n")
-                    proc.stdin.close()
-                    break
-            else:
-                proc.kill()
-                continue
-            if proc.wait(timeout=60) == 0:
-                return 0
+        argv = unlock_argv(reg, node, host, port)
+        if _ask(argv, time.monotonic() + 120, phrase) != 0:
+            continue
+        time.sleep(settle)  # the disk takes a moment to try it
+        again = _ask(argv, time.monotonic() + confirm, None)
+        return UNLOCK_REJECTED if again == 0 else 0
     return 1
 
 
@@ -501,7 +533,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 phrase = getpass.getpass(f"Passphrase for {node.name}: ").encode()
             hosts = [args.address] if args.address else [*node.addresses, node.name]
             code = unlock(reg, node, hosts, phrase, args.port)
-            print(f"{node.alias}: {'unlocked' if code == 0 else 'not unlocked'}", file=sys.stderr)
+            said = {0: "unlocked", UNLOCK_REJECTED: "rejected: the node asks again"}
+            print(f"{node.alias}: {said.get(code, 'not unlocked')}", file=sys.stderr)
             if code == 0 and args.remember and not remembered:
                 return remember_after_boot(reg, node, phrase)
             return code
