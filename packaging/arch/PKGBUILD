@@ -54,6 +54,7 @@ package_wraithdock-node() {
   optdepends=('xorg-server: Xpra displays' 'xf86-video-dummy: Xpra displays')
   _tree
   install -Dm755 "$srcdir/tree/usr/bin/wraithdock-node" "$pkgdir/usr/bin/wraithdock-node"
+  install -Dm755 "$srcdir/tree/usr/bin/wraithdock-desktop" "$pkgdir/usr/bin/wraithdock-desktop"
   _completion wraithdock-node
   install -Dm644 "$srcdir/wraithdock/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

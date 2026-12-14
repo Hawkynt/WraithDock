@@ -1,7 +1,7 @@
 """The node's state on its own screen, for the tileWin session (PRD-03 NODE-17, NODE-18).
 
-`wraithdock-node desktop` starts with the session (XDG autostart). The wallpaper stays the
-theme's or the user's. The helper:
+`wraithdock-node desktop` starts with the session (XDG autostart, as `wraithdock-desktop`).
+The wallpaper stays the theme's or the user's. The helper:
 
 - puts CPU, memory, disk-space, GPU-load and VRAM widgets on the taskbar for the PC the stick
   boots on, added to the user's own layout without touching the rest of it;

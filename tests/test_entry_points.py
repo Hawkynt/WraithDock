@@ -8,6 +8,7 @@ import pytest
 
 from wraithdock import __version__
 from wraithdock.client.cli import main as client_main
+from wraithdock.node.cli import desktop as desktop_main
 from wraithdock.node.cli import main as node_main
 from wraithdock.stick.cli import main as stick_main
 
@@ -16,6 +17,7 @@ Main = Callable[[Sequence[str] | None], int]
 ENTRY_POINTS: list[tuple[str, Main]] = [
     ("wraithdock", client_main),
     ("wraithdock-node", node_main),
+    ("wraithdock-desktop", desktop_main),
     ("wraithdock-stick", stick_main),
 ]
 
