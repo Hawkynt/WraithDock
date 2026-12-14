@@ -471,6 +471,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             into.addresses = [host, *(a for a in into.addresses if a != host)]
             into.port = int(port or into.port)
             reg.save(into)
+            registry.write_config(reg, ssh.runtime_dir())  # ssh reads the address from there
             emit(args, asdict(into), f"{into.alias} is reached at {args.address} first")
         elif cmd == "add":
             node, known = add(reg, args.address)
