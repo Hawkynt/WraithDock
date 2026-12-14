@@ -531,6 +531,7 @@ class Header:
     online: bool
     title: str
     lines: tuple[str, ...]  # under the title: what to do or how to find it, what the node is
+    name: str = ""  # the machine's name, for a compact card that lists several
 
 
 def height(header: Header, rows: int, strips: int = 0) -> int:
@@ -561,6 +562,7 @@ def snapshot(header: Header, rows: Sequence[Row]) -> str:
         f"wraithdock-status {STATUS}",
         f"head {int(header.online)}",
         f"title {_clean(header.title)}",
+        *([f"name {_clean(header.name)}"] if header.name else []),
         *(f"line {_clean(line)}" for line in header.lines),
     ]
     for row in rows:

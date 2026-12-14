@@ -8,6 +8,7 @@ changes. The socket is the user's own (0600 directory), so no authentication bey
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -25,7 +26,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from wraithdock.client import machine, registry, ssh
+from wraithdock.client import machine, registry, ssh, status
 
 APPS = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "applications"
 SAFE = re.compile(r"[^A-Za-z0-9._-]")
@@ -190,6 +191,7 @@ class Service:
         self.attempts: dict[str, int] = {}
         self.due: dict[str, float] = {}
         self.unlocking: set[str] = set()
+        self.feeds: status.Feeds | None = None
 
     def broadcast(self, event: dict[str, object]) -> None:
         line = (json.dumps(event) + "\n").encode()
@@ -275,6 +277,9 @@ class Service:
                         "error": node.last_error,
                     }
                 )
+        if self.feeds is not None:
+            with contextlib.suppress(OSError):  # the status widget (DESK-20)
+                self.feeds.sync(list(reg.nodes()), time.time())
 
     def network_changed(self) -> None:
         """NetworkManager connectivity or resume from sleep: probe everything now (CLI-07)."""
@@ -300,6 +305,9 @@ class Service:
     def serve(self) -> None:
         reg = registry.Registry()
         restore(reg, list(reg.nodes()))  # RLY-08: reachable or not; placeholders meanwhile
+        with contextlib.suppress(OSError):
+            status.setup(Path.home(), Path.home() / ".local/state/wraithdock/status-card")
+        self.feeds = status.Feeds(local=status.Local())
         path = socket_path()
         path.unlink(missing_ok=True)
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

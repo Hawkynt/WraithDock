@@ -250,6 +250,7 @@ def parser() -> argparse.ArgumentParser:
     mo.add_argument("--context", default="256k", help="256k, 512k or 1m")
     dk = sub.add_parser("desktop", help="status panel and hardware widgets (tileWin session)")
     dk.add_argument("--once", action="store_true", help="draw once and end")
+    dk.add_argument("--follow", action="store_true", help="the status once a second, for a client")
     gu = sub.add_parser("gpu-usage", help=argparse.SUPPRESS)  # a taskbar widget's command
     gu.add_argument("card")
     gu.add_argument("what", choices=["vram"])
@@ -384,6 +385,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"{args.card}: {e}", file=sys.stderr)
                 return 1
             return 0
+        if args.follow:
+            return desktop.follow(sys.stdout.buffer)
         return desktop.run(once=args.once)
     st = state.State()
     match args.command:

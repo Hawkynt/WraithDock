@@ -23,9 +23,11 @@ import socket
 import subprocess
 import sys
 import time
+import zlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from wraithdock.node import panel
 
@@ -84,13 +86,26 @@ def summary(fastfetch: str) -> list[str]:
     return out
 
 
-def header(hostname: str, net: Net, lines: Sequence[str], wifi: Sequence[str]) -> panel.Header:
-    """The panel's head: the state in words, what to do or how to find the node, what it is."""
+def header(
+    hostname: str, net: Net, lines: Sequence[str], wifi: Sequence[str], node: bool = True
+) -> panel.Header:
+    """The panel's head: the state in words, what to do or how to find the node, what it is;
+    for this computer on a client (`node` false) its addresses instead of how to find it, and
+    nothing about a stick."""
     facts = " · ".join(v for k in ("OS", "Kernel", "Host") if (v := value(lines, k)))
     if net.online:
         v4 = [a for a in net.addresses if ":" not in a] or list(net.addresses[:1])
         find = "Find it: " + " · ".join((f"{hostname}.local", *v4))
-        return panel.Header(True, f"{hostname} is online", (find, facts))
+        if not node:
+            find = "This computer · " + " · ".join(v4) if v4 else "This computer"
+        return panel.Header(True, f"{hostname} is online", (find, facts), hostname)
+    if not node:
+        return panel.Header(
+            False,
+            "No network connection",
+            ("Plug in a network cable or join a Wi-Fi network.", facts),
+            hostname,
+        )
     known = ", ".join(wifi)
     return panel.Header(
         False,
@@ -102,6 +117,7 @@ def header(hostname: str, net: Net, lines: Sequence[str], wifi: Sequence[str]) -
             else "This stick knows no Wi-Fi network yet.",
             facts,
         ),
+        hostname,
     )
 
 
@@ -211,6 +227,27 @@ def taskbar(conf: Path, found: Sequence[Gpu], card: tuple[int, int] | None = Non
         tmp.replace(conf)  # the taskbar reloads a saved config by itself
 
 
+def place_card(conf: Path, size: tuple[int, int], options: str = "") -> bool:
+    """A status card of `size` cells at the top right of the desktop, with the widget's options
+    (`mode compact; source all`), unless the user placed one; True when it was added."""
+    text = conf.read_text(encoding="utf-8")
+    if f"code:{panel.WIDGET}" in text:
+        return False
+    cols, rows = size
+    extra = f"; {options}" if options else ""
+    entry = (f"\t{DESK_MARK}\n\tcode:{panel.WIDGET} {{ column -{cols}; row 0; "
+             f"size {cols}x{rows}; background no{extra} }}\n\t{DESK_END}\n")  # fmt: skip
+    own = re.search(r"^[ \t]*desktop_widgets\s*\{[^\n]*\n", text, re.M)
+    if own:
+        text = text[: own.end()] + entry + text[own.end() :]
+    else:
+        text = text.rstrip("\n") + f"\n\ndesktop_widgets {{\n{entry}}}\n"
+    tmp = conf.with_suffix(".wraithdock")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(conf)  # the taskbar reloads a saved config by itself
+    return True
+
+
 def _out(argv: Sequence[str]) -> str:
     try:
         done = subprocess.run(list(argv), capture_output=True, text=True, timeout=20, check=False)
@@ -247,57 +284,128 @@ def status_path() -> Path:
     return Path(runtime) / "wraithdock" / "status"
 
 
+class Feeder:
+    """Samples this machine for the status widget: a sample a second, the network every five,
+    fastfetch every few minutes, the history saved every minute (`keep`: only the one feeder that
+    owns it saves it). `node`: the head speaks of a node and its stick, else of this computer."""
+
+    def __init__(self, home: Path, node: bool = True, keep: bool = True) -> None:
+        smi = ["nvidia-smi", "--query-gpu=index,name,memory.total", "--format=csv,noheader"]
+        self.nvidia = _out(smi) if shutil.which("nvidia-smi") else ""
+        sources = panel.find_gpus(Path("/"), self.nvidia)
+        self.sampler = panel.Sampler(gpus=sources, nvidia=_nvidia_all, iw=_iw_link)
+        self.node, self.keep = node, keep
+        self.hostname = socket.gethostname()
+        self.lines = summary(_out(["fastfetch", "--pipe", "--logo", "none"]))
+        self.stamp = time.monotonic()
+        self.sampler.row("cpu").subtitle = value(self.lines, "CPU")
+        names = [v for line in self.lines if (v := value([line], "GPU"))]
+        for source, name in zip(sources, names, strict=False):
+            self.sampler.row(source.key).subtitle = name
+        self.history = Path(str(HISTORY).replace("~", str(home), 1))
+        self.sampler.restore(self.history)
+        self.head = self._head()
+        self.ticks = 0
+
+    def _head(self) -> panel.Header:
+        return header(self.hostname, _probe(), self.lines, _wifi() if self.node else (), self.node)
+
+    def step(self) -> str:
+        """One second: the status file's text."""
+        self.ticks += 1
+        self.sampler.tick()
+        text = panel.snapshot(self.head, self.sampler.rows)
+        if self.ticks % 5 == 0:
+            if time.monotonic() - self.stamp > FULL_EVERY:
+                self.lines = summary(_out(["fastfetch", "--pipe", "--logo", "none"]))
+                self.stamp = time.monotonic()
+            self.head = self._head()
+        if self.keep and self.ticks % 60 == 0:
+            self.sampler.save(self.history)
+        return text
+
+    def close(self) -> None:
+        if self.keep:
+            self.sampler.save(self.history)
+
+
 def run(
     once: bool = False,
     home: Path | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     """Sets the taskbar and the status widget up, then feeds the widget for the life of the
-    session: a sample a second, the network every five, the history saved every minute."""
+    session."""
     home = home or Path.home()
     conf = home / ".config/tileWin/taskbar.conf"
     if not conf.exists() and DEFAULT_TASKBAR.exists():
         conf.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(DEFAULT_TASKBAR, conf)
-    smi = ["nvidia-smi", "--query-gpu=index,name,memory.total", "--format=csv,noheader"]
-    nvidia = _out(smi) if shutil.which("nvidia-smi") else ""
-    sources = panel.find_gpus(Path("/"), nvidia)
-    sampler = panel.Sampler(gpus=sources, nvidia=_nvidia_all, iw=_iw_link)
     install_widget(home)
+    feeder = Feeder(home)
     if conf.exists():
-        taskbar(conf, gpus(nvidia=nvidia), panel.cells(len(sampler.rows)))
+        taskbar(conf, gpus(nvidia=feeder.nvidia), panel.cells(len(feeder.sampler.rows)))
     if once:
         return 0
-    hostname = socket.gethostname()
-    lines = summary(_out(["fastfetch", "--pipe", "--logo", "none"]))
-    sampler.row("cpu").subtitle = value(lines, "CPU")
-    names = [v for line in lines if (v := value([line], "GPU"))]
-    for source, name in zip(sources, names, strict=False):
-        sampler.row(source.key).subtitle = name
-    history = Path(str(HISTORY).replace("~", str(home), 1))
-    sampler.restore(history)
-    status, stamp = status_path(), time.monotonic()
-    head = header(hostname, _probe(), lines, _wifi())
+    status = status_path()
     # the session's end saves the history
     before = signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
-        for tick in itertools.count(1):
-            sampler.tick()
-            panel.publish(status, panel.snapshot(head, sampler.rows))
-            if tick % 5 == 0:
-                if time.monotonic() - stamp > FULL_EVERY:
-                    lines, stamp = (
-                        summary(_out(["fastfetch", "--pipe", "--logo", "none"])),
-                        time.monotonic(),
-                    )
-                head = header(hostname, _probe(), lines, _wifi())
-            if tick % 60 == 0:
-                sampler.save(history)
+        while True:
+            panel.publish(status, feeder.step())
             sleep(1)
     finally:
         signal.signal(signal.SIGTERM, before)
-        sampler.save(history)
+        feeder.close()
     return 0  # pragma: no cover - the loop ends by an exception
+
+
+FRAME_END = "end\n"  # after each status in a stream: no line of the file starts with it
+FRESH = 10.0  # seconds: an older status file belongs to a helper that stopped (as the widget says)
+
+
+def fresh(path: Path, now: float) -> str | None:
+    """The status file's text while its helper keeps writing it, else nothing."""
+    try:
+        if now - path.stat().st_mtime > FRESH:
+            return None
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def follow(
+    out: BinaryIO,
+    path: Path | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.time,
+    own: Callable[[], Feeder] | None = None,
+    ticks: int | None = None,
+) -> int:
+    """This node's status once a second on `out`, each followed by `FRAME_END`, for a client's
+    widget (PRD-06 DESK-20): the session's status file while its helper writes it, else this
+    process samples the node itself (a node with nobody logged in on its screen); that feeder
+    leaves the history to the session's. One deflate stream, flushed after each status: a status
+    is mostly the one before, which the window still holds, so a second costs little."""
+    path = path or status_path()
+    feeder: Feeder | None = None
+    deflate = zlib.compressobj(6)
+    try:
+        for tick in itertools.count(1):
+            text = fresh(path, clock())
+            if text is None:
+                if feeder is None:
+                    feeder = own() if own else Feeder(Path.home(), keep=False)
+                text = feeder.step()
+            out.write(deflate.compress((text + FRAME_END).encode()))
+            out.write(deflate.flush(zlib.Z_SYNC_FLUSH))
+            out.flush()
+            if ticks is not None and tick >= ticks:
+                break
+            sleep(1)
+    except (BrokenPipeError, KeyboardInterrupt):
+        pass  # the client went away
+    return 0
 
 
 def _iw_link(interface: str) -> str:

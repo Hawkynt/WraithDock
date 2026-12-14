@@ -14,19 +14,32 @@
  *   tier <average,peak[,second]> ...              (three after each row: 24 h, 1 h, 2 min)
  *   bars <percent> ...                            (optional, after the tiers: one bar a core)
  *
+ * (a "name <machine>" line may follow the title: the compact card lists machines by it.)
+ *
  * A row's style says how its second value is drawn: "split" inside the first (kernel time in
  * the CPU's), "stack" on top of it (cache over used memory), "pair" as a line of its own (sent
  * next to received), empty for none.
  *
  * Geometry, colours and text follow the panel as it was designed at 500 pixels wide; the card
  * scales it to its own size. Installed to ~/.config/tileWin/widgets/ by the helper.
+ *
+ * On a client (PRD-06 DESK-20) the client service writes the same file for this computer and
+ * one a bound node in status.d/<node>, streamed from the node while a widget asks for it: the
+ * widget touches want/<source> (want/all) every second it shows one. Options of its card:
+ *
+ *   source <local | node>        the full card's machine; a click or the wheel shows the next
+ *   mode <full | compact>        compact: every machine (source all, or a list of them), a
+ *                                line a resource with its value and its last two minutes
  */
+#include <dirent.h>
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 #include <tilewin-widget.h>
 
 #define WIDTH 500.0
@@ -40,6 +53,11 @@
 #define MAX_POINTS 120
 #define MAX_BARS 128
 #define TEXT 160
+#define NAME 64
+#define MAX_SOURCES 8
+#define COMPACT 300.0 /* the compact card's width as designed */
+#define CROW 18.0     /* a resource's line in it */
+#define CHEAD 26.0    /* a machine's head in it */
 
 enum style { PLAIN, SPLIT, STACK, PAIR };
 static const double OUT[3] = {1.0, 0.80, 0.40}; /* a pair's second line: what is sent */
@@ -71,6 +89,7 @@ struct status {
 	int valid; /* a fresh file was read */
 	int online;
 	char title[TEXT];
+	char name[TEXT];
 	int lines;
 	char line[MAX_LINES][TEXT];
 	int rows;
@@ -111,13 +130,85 @@ static void parse_tier(struct tier *t, char *values) {
 	}
 }
 
-static void read_status(struct status *s) {
-	char path[512];
+static const char *runtime_dir(void) {
 	const char *runtime = getenv("XDG_RUNTIME_DIR");
-	snprintf(path, sizeof(path), "%s/wraithdock/status", runtime ? runtime : "/tmp");
+	return runtime && *runtime ? runtime : "/tmp";
+}
+
+/* A source's name as a file name: "local", or a node's name as the registry allows them. */
+static int valid_name(const char *name) {
+	size_t n = strlen(name);
+	if (n == 0 || n >= NAME || name[0] == '.' || name[0] == '-') {
+		return 0;
+	}
+	for (size_t i = 0; i < n; i++) {
+		char c = name[i];
+		if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+static void source_path(char *path, size_t size, const char *name) {
+	if (strcmp(name, "local") == 0) {
+		snprintf(path, size, "%s/wraithdock/status", runtime_dir());
+	} else {
+		snprintf(path, size, "%s/wraithdock/status.d/%s", runtime_dir(), name);
+	}
+}
+
+static int fresh(const char *path) {
 	struct stat st;
+	return stat(path, &st) == 0 && time(NULL) - st.st_mtime <= 10;
+}
+
+/* The client service streams a node, and samples this computer, while a widget asks. */
+static void want(const char *name) {
+	char path[512];
+	snprintf(path, sizeof(path), "%s/wraithdock", runtime_dir());
+	mkdir(path, 0700);
+	snprintf(path, sizeof(path), "%s/wraithdock/want", runtime_dir());
+	mkdir(path, 0700);
+	snprintf(path, sizeof(path), "%s/wraithdock/want/%s", runtime_dir(), name);
+	int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+	if (fd >= 0) {
+		futimens(fd, NULL);
+		close(fd);
+	}
+}
+
+static int by_name(const void *a, const void *b) {
+	return strcmp((const char *)a, (const char *)b);
+}
+
+/* The machines there are status files for: this one first, then the nodes by name. */
+static int available(char names[][NAME], int most) {
+	char path[512];
+	int n = 0;
+	source_path(path, sizeof(path), "local");
+	if (fresh(path)) {
+		snprintf(names[n++], NAME, "local");
+	}
+	snprintf(path, sizeof(path), "%s/wraithdock/status.d", runtime_dir());
+	DIR *dir = opendir(path);
+	if (!dir) {
+		return n;
+	}
+	int first = n;
+	for (struct dirent *e; n < most && (e = readdir(dir));) {
+		if (valid_name(e->d_name) && strcmp(e->d_name, "local") != 0) {
+			memcpy(names[n++], e->d_name, strlen(e->d_name) + 1); /* valid_name: shorter than NAME */
+		}
+	}
+	closedir(dir);
+	qsort(names[first], n - first, NAME, by_name);
+	return n;
+}
+
+static void read_status(struct status *s, const char *path) {
 	s->valid = 0;
-	if (stat(path, &st) != 0 || time(NULL) - st.st_mtime > 10) {
+	if (!fresh(path)) {
 		return; /* no helper, or one that stopped: say so instead of a stale picture */
 	}
 	FILE *file = fopen(path, "r");
@@ -128,6 +219,7 @@ static void read_status(struct status *s) {
 	size_t size = 0;
 	int tier = 3;
 	s->lines = s->rows = 0;
+	s->name[0] = '\0';
 	int header = 0;
 	while (getline(&buffer, &size, file) > 0) {
 		buffer[strcspn(buffer, "\n")] = '\0';
@@ -143,6 +235,8 @@ static void read_status(struct status *s) {
 			s->online = rest && atoi(rest) == 1;
 		} else if (strcmp(buffer, "title") == 0) {
 			copy(s->title, rest);
+		} else if (strcmp(buffer, "name") == 0) {
+			copy(s->name, rest);
 		} else if (strcmp(buffer, "line") == 0 && s->lines < MAX_LINES) {
 			copy(s->line[s->lines++], rest);
 		} else if (strcmp(buffer, "row") == 0 && s->rows < MAX_ROWS && rest) {
@@ -177,6 +271,51 @@ static void read_status(struct status *s) {
 	free(buffer);
 	fclose(file);
 	s->valid = header;
+}
+
+/* What one placed widget keeps: its options, the machines it can show, what they said. */
+struct state {
+	int ready;
+	int compact;
+	int fixed;          /* its source was set by an option: shown even while it says nothing */
+	char current[NAME]; /* the full card's machine */
+	int count;          /* machines there are files for */
+	char names[MAX_SOURCES][NAME];
+	int shown; /* the compact card's machines */
+	char shown_name[MAX_SOURCES][NAME];
+	struct status status[MAX_SOURCES]; /* the full card: [0] */
+};
+
+static void configure(struct tw_widget *w, struct state *st) {
+	st->ready = 1;
+	st->compact = strcmp(tw_widget_option(w, "mode", "full"), "compact") == 0;
+	const char *source = tw_widget_option(w, "source", "");
+	if (!st->compact) {
+		st->fixed = valid_name(source);
+		snprintf(st->current, NAME, "%s", st->fixed ? source : "local");
+	}
+}
+
+/* The compact card's machines: all of them, or those its `source` names, in that order. */
+static void pick(struct tw_widget *w, struct state *st) {
+	const char *source = tw_widget_option(w, "source", "all");
+	st->shown = 0;
+	if (strcmp(source, "all") == 0 || !*source) {
+		for (int i = 0; i < st->count; i++) {
+			snprintf(st->shown_name[st->shown++], NAME, "%s", st->names[i]);
+		}
+		want("all");
+		return;
+	}
+	char list[512];
+	snprintf(list, sizeof(list), "%s", source);
+	for (char *save = NULL, *name = strtok_r(list, " ,", &save); name && st->shown < MAX_SOURCES;
+			name = strtok_r(NULL, " ,", &save)) {
+		if (valid_name(name)) {
+			snprintf(st->shown_name[st->shown++], NAME, "%s", name);
+			want(name);
+		}
+	}
 }
 
 /* ---------- drawing: the panel's geometry at 500 pixels wide ---------- */
@@ -380,7 +519,7 @@ static void draw_row(cairo_t *cr, double top, const struct row *row) {
 	}
 }
 
-static void draw_panel(cairo_t *cr, const struct status *s) {
+static void draw_panel(cairo_t *cr, const struct status *s, double reserve) {
 	double h = natural_height(s), top = header_height(s);
 	rounded(cr, 0, 0, WIDTH, h, 12);
 	cairo_set_source_rgba(cr, 0.06, 0.07, 0.09, 0.82);
@@ -395,7 +534,7 @@ static void draw_panel(cairo_t *cr, const struct status *s) {
 	cairo_set_source_rgb(cr, 1, 1, 1);
 	cairo_arc(cr, 30, 34, 7, 0, 2 * M_PI);
 	cairo_fill(cr);
-	white(cr, 46, 41, s->title, 19, 1, 1, WIDTH - 70);
+	white(cr, 46, 41, s->title, 19, 1, 1, WIDTH - 70 - reserve);
 	for (int i = 0; i < s->lines; i++) {
 		int last = i == s->lines - 1; /* what the node is: quieter */
 		white(cr, 22, 68 + LINE * i, s->line[i], last ? 12 : 13.5, 0, last ? 0.75 : 1.0, WIDTH - 44);
@@ -406,37 +545,232 @@ static void draw_panel(cairo_t *cr, const struct status *s) {
 	}
 }
 
-static void draw_waiting(cairo_t *cr) {
+static void draw_waiting(cairo_t *cr, const char *name) {
 	rounded(cr, 0, 0, WIDTH, 92, 12);
 	cairo_set_source_rgba(cr, 0.06, 0.07, 0.09, 0.82);
 	cairo_fill(cr);
+	char says[TEXT];
+	if (strcmp(name, "local") == 0) {
+		snprintf(says, sizeof(says), "Waiting for wraithdock-node desktop…");
+	} else {
+		snprintf(says, sizeof(says), "Waiting for %s…", name);
+	}
 	white(cr, 22, 40, "WraithDock node status", 19, 1, 1, WIDTH - 44);
-	white(cr, 22, 66, "Waiting for wraithdock-node desktop…", 13.5, 0, 0.75, WIDTH - 44);
+	white(cr, 22, 66, says, 13.5, 0, 0.75, WIDTH - 44);
+}
+
+/* ---------- the compact card: a block a machine, a line a resource ---------- */
+
+static double block_height(const struct status *s) {
+	return CHEAD + (s->valid && s->rows > 0 ? s->rows * CROW : CROW) + 6;
+}
+
+static double compact_height(const struct state *st) {
+	double h = 8;
+	for (int i = 0; i < st->shown; i++) {
+		h += block_height(&st->status[i]);
+	}
+	return st->shown ? h + 2 : 70;
+}
+
+static void text_right(cairo_t *cr, double right, double y, const char *s, double size, int bold,
+		double r, double g, double b, double alpha) {
+	cairo_select_font_face(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL,
+		bold ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
+	cairo_set_font_size(cr, size);
+	cairo_text_extents_t e;
+	cairo_text_extents(cr, s, &e);
+	text(cr, right - e.x_advance, y, s, size, bold, r, g, b, alpha, 0);
+}
+
+/* The last two minutes of a resource, as small as a line. */
+static void spark(cairo_t *cr, const struct row *row, double x0, double y0, double w, double h) {
+	const struct tier *t = &row->tiers[2];
+	cairo_set_source_rgba(cr, 1, 1, 1, 0.05);
+	cairo_rectangle(cr, x0, y0, w, h);
+	cairo_fill(cr);
+	if (t->count < 1) {
+		return;
+	}
+	double top_value = fmax(scale_of(row, t), 1e-9);
+	double step = w / (SLOTS[2] - 1);
+	double start = x0 + w - step * (t->count - 1);
+	trace(cr, t, 0, start, step, y0, h, top_value);
+	area(cr, start, step, t->count, y0, h, row->r, row->g, row->b, 0.95, 0.30);
+	if (row->style == PAIR) {
+		trace(cr, t, 2, start, step, y0, h, top_value);
+		cairo_set_source_rgba(cr, OUT[0], OUT[1], OUT[2], 0.95);
+		cairo_set_line_width(cr, 1.1);
+		cairo_stroke(cr);
+	}
+}
+
+static void draw_block(cairo_t *cr, double top, const struct status *s, const char *name) {
+	double dot_r = 0.55, dot_g = 0.55, dot_b = 0.58; /* no status: grey */
+	if (s->valid) {
+		dot_r = s->online ? 0.30 : 0.90;
+		dot_g = s->online ? 0.80 : 0.25;
+		dot_b = s->online ? 0.40 : 0.20;
+	}
+	cairo_set_source_rgb(cr, dot_r, dot_g, dot_b);
+	cairo_arc(cr, 16, top + 13, 5, 0, 2 * M_PI);
+	cairo_fill(cr);
+	const char *shown = s->valid && s->name[0] ? s->name
+		: strcmp(name, "local") == 0 ? "This computer" : name;
+	white(cr, 28, top + 18, shown, 13, 1, 1, COMPACT - 40);
+	double y = top + CHEAD;
+	if (!s->valid || s->rows == 0) {
+		const char *says = !s->valid ? "No status" : s->lines ? s->line[0] : s->title;
+		white(cr, 28, y + 12, says, 10.5, 0, 0.7, COMPACT - 40);
+		return;
+	}
+	for (int i = 0; i < s->rows; i++, y += CROW) {
+		const struct row *row = &s->row[i];
+		white(cr, 14, y + 12.5, row->title, 10.5, 0, 0.85, 78);
+		spark(cr, row, 96, y + 2, COMPACT - 96 - 72, CROW - 5);
+		text_right(cr, COMPACT - 12, y + 12.5, row->big, 11, 1, row->r * 0.6 + 0.4,
+			row->g * 0.6 + 0.4, row->b * 0.6 + 0.4, 1);
+	}
+}
+
+static void draw_compact(cairo_t *cr, const struct state *st) {
+	double h = compact_height(st);
+	rounded(cr, 0, 0, COMPACT, h, 12);
+	cairo_set_source_rgba(cr, 0.06, 0.07, 0.09, 0.82);
+	cairo_fill(cr);
+	if (st->shown == 0) {
+		white(cr, 16, 30, "WraithDock status", 15, 1, 1, COMPACT - 32);
+		white(cr, 16, 52, "No machine to show yet", 11, 0, 0.75, COMPACT - 32);
+		return;
+	}
+	double top = 8;
+	for (int i = 0; i < st->shown; i++) {
+		if (i > 0) {
+			cairo_set_source_rgba(cr, 1, 1, 1, 0.10);
+			cairo_set_line_width(cr, 1);
+			cairo_move_to(cr, 12, top - 3 + 0.5);
+			cairo_line_to(cr, COMPACT - 12, top - 3 + 0.5);
+			cairo_stroke(cr);
+		}
+		draw_block(cr, top, &st->status[i], st->shown_name[i]);
+		top += block_height(&st->status[i]);
+	}
+}
+
+/* ---------- the widget ---------- */
+
+static int index_of(const struct state *st, const char *name) {
+	for (int i = 0; i < st->count; i++) {
+		if (strcmp(st->names[i], name) == 0) {
+			return i;
+		}
+	}
+	return -1;
 }
 
 static void draw(struct tw_widget *w, void *state, cairo_t *cr, double width, double height) {
-	struct status *s = state;
+	struct state *st = state;
+	const struct status *s = &st->status[0];
 	if (!tw_widget_on_desktop(w)) { /* on the taskbar: the state in a few words */
-		tw_widget_set_source(w, cr, s->valid && !s->online ? TW_COLOR_CRITICAL : TW_COLOR_TEXT);
-		tw_widget_text(w, cr, !s->valid ? "WraithDock …" : s->online ? "● online" : "● no network",
-			0, 0, width, height, 0, TW_TEXT_CENTER);
+		char says[TEXT];
+		if (st->compact) {
+			int online = 0, valid = 0;
+			for (int i = 0; i < st->shown; i++) {
+				valid += st->status[i].valid;
+				online += st->status[i].valid && st->status[i].online;
+			}
+			snprintf(says, sizeof(says), valid ? "● %d/%d online" : "WraithDock …", online,
+				st->shown);
+			tw_widget_set_source(w, cr, valid && online < st->shown ? TW_COLOR_WARNING : TW_COLOR_TEXT);
+		} else {
+			snprintf(says, sizeof(says), "%s", !s->valid ? "WraithDock …"
+				: s->online ? "● online" : "● no network");
+			tw_widget_set_source(w, cr, s->valid && !s->online ? TW_COLOR_CRITICAL : TW_COLOR_TEXT);
+		}
+		tw_widget_text(w, cr, says, 0, 0, width, height, 0, TW_TEXT_CENTER);
 		return;
 	}
-	double natural = s->valid ? natural_height(s) : 92;
-	double k = fmin(width / WIDTH, height / natural);
+	double design = st->compact ? COMPACT : WIDTH;
+	double natural = st->compact ? compact_height(st) : s->valid ? natural_height(s) : 92;
+	double k = fmin(width / design, height / natural);
 	cairo_save(cr);
-	cairo_translate(cr, (width - WIDTH * k) / 2, 0);
+	cairo_translate(cr, (width - design * k) / 2, 0);
 	cairo_scale(cr, k, k);
-	if (s->valid) {
-		draw_panel(cr, s);
+	if (st->compact) {
+		draw_compact(cr, st);
+	} else if (s->valid) {
+		int at = index_of(st, st->current);
+		draw_panel(cr, s, st->count > 1 && at >= 0 ? 40 : 0);
+		if (st->count > 1 && at >= 0) { /* which of the machines, click for the next */
+			char which[32];
+			snprintf(which, sizeof(which), "%d/%d", at + 1, st->count);
+			text_right(cr, WIDTH - 20, 41, which, 12, 0, 1, 1, 1, 0.75);
+		}
 	} else {
-		draw_waiting(cr);
+		draw_waiting(cr, st->current);
 	}
 	cairo_restore(cr);
 }
 
 static void update(struct tw_widget *w, void *state) {
-	read_status(state);
+	struct state *st = state;
+	if (!st->ready) {
+		configure(w, st);
+	}
+	st->count = available(st->names, MAX_SOURCES);
+	char path[512];
+	if (st->compact) {
+		pick(w, st);
+		for (int i = 0; i < st->shown; i++) {
+			source_path(path, sizeof(path), st->shown_name[i]);
+			read_status(&st->status[i], path);
+		}
+		return;
+	}
+	if (!st->fixed && index_of(st, st->current) < 0 && st->count > 0) {
+		snprintf(st->current, NAME, "%s", st->names[0]); /* this one says nothing: the first that does */
+	}
+	want(st->current);
+	source_path(path, sizeof(path), st->current);
+	read_status(&st->status[0], path);
+}
+
+/* The next machine (or the one before), on the full card. */
+static void step(struct tw_widget *w, struct state *st, int direction) {
+	if (st->compact || st->count < 2) {
+		return;
+	}
+	int at = index_of(st, st->current);
+	at = at < 0 ? 0 : (at + direction + st->count) % st->count;
+	snprintf(st->current, NAME, "%s", st->names[at]);
+	st->fixed = 0;
+	update(w, st);
+	tw_widget_redraw(w);
+}
+
+static bool click(struct tw_widget *w, void *state, int button, double x, double y) {
+	struct state *st = state;
+	if (button != TW_BUTTON_LEFT || st->compact || st->count < 2) {
+		return false;
+	}
+	step(w, st, 1);
+	return true;
+}
+
+static void scroll(struct tw_widget *w, void *state, int direction) {
+	step(w, state, direction);
+}
+
+static char *tooltip(struct tw_widget *w, void *state) {
+	struct state *st = state;
+	if (st->compact || st->count < 2) {
+		return NULL;
+	}
+	char *out = malloc(TEXT);
+	if (out) {
+		snprintf(out, TEXT, "Click or scroll for the next machine (%d)", st->count);
+	}
+	return out;
 }
 
 static int width(struct tw_widget *w, void *state, int height) {
@@ -445,9 +779,12 @@ static int width(struct tw_widget *w, void *state, int height) {
 
 TW_WIDGET_CLASS = {
 	.api = TW_WIDGET_API,
-	.state_size = sizeof(struct status),
+	.state_size = sizeof(struct state),
 	.interval_ms = 1000,
 	.update = update,
 	.width = width,
 	.draw = draw,
+	.click = click,
+	.scroll = scroll,
+	.tooltip = tooltip,
 };
