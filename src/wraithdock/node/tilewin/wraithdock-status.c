@@ -58,8 +58,8 @@
 #define COMPACT 300.0 /* the compact card's width as designed */
 #define CROW 18.0     /* a resource's line in it */
 #define CHEAD 26.0    /* a machine's head in it */
-#define READABLE 0.7  /* below this scale the full card's text is too small: the compact one */
 #define LARGEST 1.6   /* above it a bigger card gets taller graphs, not bigger letters */
+#define MINROW 50.0   /* a row at its least: its title and value beside a graph */
 
 enum style { PLAIN, SPLIT, STACK, PAIR };
 static const double OUT[3] = {1.0, 0.80, 0.40}; /* a pair's second line: what is sent */
@@ -452,12 +452,14 @@ static void draw_bars(cairo_t *cr, const struct row *row, double x0, double y0, 
 	}
 }
 
-static void draw_row(cairo_t *cr, double top, const struct row *row, double width, double extra) {
+/* A row `height` tall (its bars below that): the graph takes the height, and the label column
+   keeps what fits of the title, the value and the three small lines. */
+static void draw_row(cairo_t *cr, double top, const struct row *row, double width, double height) {
 	double left = MARGIN;
 	double r = row->r, g = row->g, b = row->b;
 	white(cr, left, top + 18, row->title, 14, 1, 1, 0);
 	text(cr, left, top + 42, row->big, 21, 1, r * 0.6 + 0.4, g * 0.6 + 0.4, b * 0.6 + 0.4, 1, 0);
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 3 && 62 + 14 * i <= height; i++) {
 		if (row->style == PAIR && i < 2) { /* in and out, each in the colour of its line */
 			double lr = i == 0 ? r * 0.5 + 0.5 : OUT[0], lg = i == 0 ? g * 0.5 + 0.5 : OUT[1],
 				lb = i == 0 ? b * 0.5 + 0.5 : OUT[2];
@@ -466,7 +468,7 @@ static void draw_row(cairo_t *cr, double top, const struct row *row, double widt
 			white(cr, left, top + 58 + 14 * i, row->line[i], 10, 0, 0.7, LABEL - 8);
 		}
 	}
-	double x0 = left + LABEL, y0 = top + 8, w = width - MARGIN - x0, h = ROW - 16 + extra;
+	double x0 = left + LABEL, y0 = top + 8, w = width - MARGIN - x0, h = height - 16;
 	cairo_set_source_rgba(cr, 1, 1, 1, 0.04);
 	cairo_rectangle(cr, x0, y0, w, h);
 	cairo_fill(cr);
@@ -521,10 +523,13 @@ static void draw_row(cairo_t *cr, double top, const struct row *row, double widt
 	}
 }
 
-/* The panel `width` wide, each row `extra` taller than as designed. */
+/* The panel `width` wide with `lines` of its head's lines, each row `rows` tall. */
 static void draw_panel(cairo_t *cr, const struct status *s, double reserve, double width,
-		double extra) {
-	double h = natural_height(s) + extra * s->rows, top = header_height(s);
+		double rows, int lines) {
+	double top = 70 + LINE * lines, h = top + MARGIN;
+	for (int i = 0; i < s->rows; i++) {
+		h += rows + (s->row[i].bars > 0 ? BARS : 0);
+	}
 	rounded(cr, 0, 0, width, h, 12);
 	cairo_set_source_rgba(cr, 0.06, 0.07, 0.09, 0.82);
 	cairo_fill(cr);
@@ -539,13 +544,13 @@ static void draw_panel(cairo_t *cr, const struct status *s, double reserve, doub
 	cairo_arc(cr, 30, 34, 7, 0, 2 * M_PI);
 	cairo_fill(cr);
 	white(cr, 46, 41, s->title, 19, 1, 1, width - 70 - reserve);
-	for (int i = 0; i < s->lines; i++) {
+	for (int i = 0; i < lines; i++) {
 		int last = i == s->lines - 1; /* what the node is: quieter */
 		white(cr, 22, 68 + LINE * i, s->line[i], last ? 12 : 13.5, 0, last ? 0.75 : 1.0, width - 44);
 	}
 	for (int i = 0; i < s->rows; i++) {
-		draw_row(cr, top, &s->row[i], width, extra);
-		top += row_height(&s->row[i]) + extra;
+		draw_row(cr, top, &s->row[i], width, rows);
+		top += rows + (s->row[i].bars > 0 ? BARS : 0);
 	}
 }
 
@@ -733,22 +738,20 @@ static void draw(struct tw_widget *w, void *state, cairo_t *cr, double width, do
 		int at = index_of(st, st->current), several = st->count > 1 && at >= 0;
 		char which[32];
 		snprintf(which, sizeof(which), "%d/%d", at + 1, st->count);
-		k = fit(width, height, WIDTH, natural_height(s));
-		if (k >= READABLE) {
-			cairo_scale(cr, k, k);
-			double extra = s->rows ? (height / k - natural_height(s)) / s->rows : 0;
-			draw_panel(cr, s, several ? 40 : 0, width / k, fmax(0, extra));
-			if (several) { /* which of the machines, click for the next */
-				text_right(cr, width / k - 20, 41, which, 12, 0, 1, 1, 1, 0.75);
-			}
-		} else { /* too small for the panel to be read: this machine as the compact card has it */
-			const char *name = st->current;
-			k = fit(width, height, COMPACT, compact_height(s, 1, CROW));
-			cairo_scale(cr, k, k);
-			draw_compact(cr, s, &name, 1, width / k, height / k, several ? 40 : 0);
-			if (several) {
-				text_right(cr, width / k - 12, 26, which, 11, 0, 1, 1, 1, 0.75);
-			}
+		/* the least the panel can be: its title and rows of MINROW; the letters as large as
+		   that and the width allow, then the head's lines if they fit, and the rest to the rows */
+		double fixed = MARGIN, natural = natural_height(s);
+		for (int i = 0; i < s->rows; i++) {
+			fixed += s->row[i].bars > 0 ? BARS : 0;
+		}
+		k = fit(width, height, WIDTH, fmin(natural, 70 + fixed + s->rows * MINROW));
+		double room = height / k;
+		int lines = 70 + LINE * s->lines + fixed + s->rows * MINROW <= room ? s->lines : 0;
+		double rows = s->rows ? (room - 70 - LINE * lines - fixed) / s->rows : 0;
+		cairo_scale(cr, k, k);
+		draw_panel(cr, s, several ? 40 : 0, width / k, fmax(MINROW, rows), lines);
+		if (several) { /* which of the machines, click for the next */
+			text_right(cr, width / k - 20, 41, which, 12, 0, 1, 1, 1, 0.75);
 		}
 	}
 	cairo_restore(cr);

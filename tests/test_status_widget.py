@@ -141,7 +141,7 @@ WALLPAPER = (51, 115, 204)  # the harness's desktop behind the card
 @pytest.mark.parametrize(
     ("size", "options"),
     [
-        ((400, 300), ""),  # 4 x 3 cells: too small for the panel, this machine compactly
+        ((400, 300), ""),  # 4 x 3 cells: the panel without its small lines
         ((800, 300), ""),  # wide: the graphs widen
         ((500, 1000), ""),  # tall: the graphs grow taller
         ((600, 400), "mode=compact;source=all"),
@@ -158,3 +158,11 @@ def test_the_card_fills_whatever_size_it_is_given(
     for x, y in inside:
         pixel = _draw(harness, tmp_path, tmp_path / "fill.png", (x, y), options, size=size)
         assert pixel != WALLPAPER, (size, x, y)
+
+
+def test_a_small_full_card_stays_the_panel(harness: Path, tmp_path: Path) -> None:
+    """DESK-20: a 4 x 3 card is still the panel with its graphs, not the compact list: its head
+    is the green band across the card, not a dot beside a name."""
+    _node_status(tmp_path, "anvil", True)
+    head = _draw(harness, tmp_path, tmp_path / "small.png", (200, 20), size=(400, 300))
+    assert head[1] > head[0] + 30 and head[1] > head[2] + 30  # green, across the middle
