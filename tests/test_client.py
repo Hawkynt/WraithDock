@@ -434,9 +434,14 @@ def test_add_gives_a_known_node_an_address_mdns_does_not_reach(
 ) -> None:
     """CLI-14: a pre-bound node on another subnet keeps its binding and gains the address."""
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
-    node = registry.Node(id="n1", name="wd-anvil", addresses=["wd-anvil.local"], client_id="c1")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    node = registry.Node(id="n1", name="wd-anvil", addresses=["wd-anvil.local"], client_id="c1",
+                         user="dev", host_key="ssh-ed25519 AAAAC3Nza")  # fmt: skip
     registry.Registry().save(node)
     assert cli.main(["add", "192.168.0.131:2222", "--node", "wd-anvil"]) == 0
+    conf = (tmp_path / "config/wraithdock/ssh_config").read_text()  # what ssh connects with
+    assert "HostName 192.168.0.131\n    Port 2222\n" in conf
     nodes = list(registry.Registry().nodes())
     assert len(nodes) == 1 and nodes[0].bound
     assert nodes[0].addresses == ["192.168.0.131", "wd-anvil.local"] and nodes[0].port == 2222
