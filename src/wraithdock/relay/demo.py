@@ -1,7 +1,7 @@
 """Screenshot demos of the relay's window states (PRD-06 DESK-18, checklist 5.10).
 
 A real GTK window with fixed content stands in for a remote app; its picture then goes through
-the relay's own painting (`xpra_6.paint_frozen`, `paint_text`, `overlay_lines`,
+the relay's own painting (`xpra_6.paint_box`, `overlay_lines`,
 `attachments.placeholder_lines`), so the screenshot shows what a user sees, without Xpra or a
 node. Fixed clock and time zone: the same image on every run.
 
@@ -98,7 +98,7 @@ def frozen(surface: Any, lines: list[str]) -> Any:
     context = cairo.Context(out)
     context.set_source_surface(surface, 0, 0)
     context.paint()
-    xpra_6.paint_frozen(context, out.get_width(), out.get_height(), lines)
+    xpra_6.paint_box(context, out.get_width(), out.get_height(), lines)
     return out
 
 
@@ -110,7 +110,7 @@ def placeholder(width: int, height: int, lines: list[str]) -> Any:
     context = cairo.Context(out)
     context.set_source_rgb(0.32, 0.32, 0.32)
     context.paint()
-    xpra_6.paint_text(context, width, lines)
+    xpra_6.paint_box(context, width, height, lines)
     return out
 
 
@@ -143,14 +143,14 @@ def render(scenario: str) -> Any:
         raise ValueError(f"unknown scenario {scenario!r}; one of {', '.join(SCENARIOS)}")
     os.environ["TZ"] = "UTC"
     time.tzset()
-    state = xpra_6.State(node=NODE, last_live=NOW - 42, reason="connection lost", retry_at=NOW + 7)
+    state = xpra_6.State(node=NODE, last_live=NOW - 42, lost=NOW - 40, reason="connection lost",
+                         retry_at=NOW + 7)  # fmt: skip
     editor = app_picture(f"build.py - editor on {NODE}")
     if scenario == "disconnected":
-        return frozen(editor, xpra_6.overlay_lines(state, NOW))
-    ended = frozen(
-        app_picture(f"notes.md - editor on {NODE}"), xpra_6.overlay_lines(state, NOW, True)
-    )
-    lines = attachments.placeholder_lines(NODE, NOW - 3600 * 9, 12)
+        return frozen(editor, xpra_6.overlay_lines(state, NOW, "build.py - editor"))
+    notes = xpra_6.overlay_lines(state, NOW, "notes.md - editor", ended=True)
+    ended = frozen(app_picture(f"notes.md - editor on {NODE}"), notes)
+    lines = attachments.placeholder_lines(NODE, "todo.md - editor", NOW - 3600 * 9)
     return strip(
         [
             (editor, "live again: the same window"),

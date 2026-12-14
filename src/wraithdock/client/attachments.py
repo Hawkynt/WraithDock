@@ -252,14 +252,15 @@ def _write_bytes(file: Path, data: bytes) -> None:
     partial.replace(file)
 
 
-def placeholder_lines(node: str, last_live: float, wait: int) -> list[str]:
-    """The text on a placeholder (RLY-08): only metadata is known, never a picture."""
+def placeholder_lines(node: str, title: str, last_live: float) -> list[str]:
+    """The box on a placeholder (RLY-08): only metadata is known, never a picture; still, like
+    the box on a waiting window (RLY-02)."""
     last = time.strftime("%Y-%m-%d %H:%M", time.localtime(last_live)) if last_live else "-"
     return [
-        node or "node",
-        f"last seen {last}",
-        "node not reachable since this computer started",
-        f"reconnecting in {wait} s" if wait > 0 else "reconnecting…",
+        title or "A window",
+        f"from {node or 'its node'}",
+        f"Not reachable since this computer started (last seen {last})",
+        "Reconnects by itself when the connection is back",
     ]
 
 

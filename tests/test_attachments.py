@@ -156,10 +156,10 @@ def test_stop_ends_only_that_nodes_relay(tmp_path: Path) -> None:
 
 
 def test_placeholder_lines_say_what_is_known() -> None:
-    lines = attachments.placeholder_lines("alpha", time.time() - 60, 12)
-    assert lines[0] == "alpha"
-    assert any("not reachable" in line for line in lines)
-    assert any("12 s" in line for line in lines)
+    lines = attachments.placeholder_lines("alpha", "Editor", time.time() - 60)
+    assert lines[:2] == ["Editor", "from alpha"]
+    assert any("not reachable" in line.lower() for line in lines)
+    assert "Reconnects by itself when the connection is back" in lines
 
 
 def test_the_service_restores_only_wanted_unsuspended_bound_nodes(

@@ -22,7 +22,8 @@ patch or ship any Xpra file. One process serves one node display (RLY-07).
 | frames | `_process_draw` | marks a window live again and times the last frame (AC-6) |
 | close | `window_close_event` | an Ended window just goes; there is nothing remote to ask |
 | detach | `disconnect_and_quit` | the tray's Disconnect suspends automatic reattach (RLY-12) |
-| painting | `CairoBackingBase.cairo_draw_alert`, `cairo_draw_backing` | the greyed frame and its overlay (RLY-02), evicted frames and previews (RLY-09/10); the client runs with `--opengl=no`, since the OpenGL backing bypasses these |
+| alert | `schedule_timer_redraw` | Xpra's "server not answering" alert repaints every window ten times a second for its spinner; replaced by a check once a second that repaints a window only when it starts or stops waiting (RLY-02) |
+| painting | `CairoBackingBase.cairo_draw_alert`, `cairo_draw_backing` | the still status box over the frozen frame (RLY-02), evicted frames and previews (RLY-09/10); the client runs with `--opengl=no`, since the OpenGL backing bypasses these |
 
 Everything outside these hooks, such as attachments, placeholders, memory accounting and the
 preview cache, is WraithDock's own code in `wraithdock.client.attachments`.
