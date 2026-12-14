@@ -564,6 +564,35 @@ def test_unlock_uses_the_remembered_disk_key_unless_asked_to_type(
     assert sent == [b"remembered-key", b"typed"]
 
 
+@pytest.mark.parametrize(("disk", "code"), [("accept", 0), ("reject", cli.UNLOCK_REJECTED)])
+def test_unlock_says_unlocked_only_when_the_node_stops_asking(
+    reg: registry.Registry, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, disk: str, code: int
+) -> None:
+    """IMG-48: the agent exits 0 once it passed the answer on, right or wrong. A node that took
+    it leaves its initramfs and the next connection ends; one that refused it asks again."""
+    node = bound()
+    reg.save(node)
+    calls, got = tmp_path / "calls", tmp_path / "got"
+    fake = tmp_path / "ssh"
+    fake.write_text(
+        "#!/bin/sh\n"
+        f"n=$(cat {calls} 2>/dev/null || echo 0); echo $((n + 1)) >{calls}\n"
+        f'if [ "$n" -eq 0 ] || [ "{disk}" = reject ]; then\n'
+        "  printf 'Please enter passphrase for disk forge: '\n"
+        f'  read -r line; [ "$n" -eq 0 ] && printf %s "$line" >{got}\n'
+        "  exit 0\n"
+        "fi\n"
+        "echo 'WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!'\n"  # the booted system's
+        "echo 'Password authentication is disabled to avoid man-in-the-middle attacks.'\n"
+        "exit 255\n"  # the initramfs and its SSH server are gone
+    )
+    fake.chmod(0o755)
+    monkeypatch.setattr(cli, "unlock_argv", lambda *_a: [str(fake)])
+    assert cli.unlock(reg, node, ["192.0.2.7"], b"xydox 1404", settle=0) == code
+    assert got.read_bytes() == b"xydox 1404"
+    assert calls.read_text().strip() == "2"  # answered once, then only looked
+
+
 def test_a_node_that_does_not_answer_in_time_is_offline_not_a_crash(
     reg: registry.Registry, monkeypatch: pytest.MonkeyPatch
 ) -> None:

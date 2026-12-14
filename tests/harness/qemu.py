@@ -136,7 +136,11 @@ class Machine:
         self.proc.stdin.write(text.encode())
         self.proc.stdin.flush()
 
-    def unlock_and_login(self, hostname: str) -> None:
+    def unlock_and_login(self, hostname: str, wrong: int = 0) -> None:
+        """`wrong` passphrases first: the prompt must come back after each (IMG-48)."""
+        for _ in range(wrong):
+            self.expect(rf"[Pp]assphrase for .*{re.escape(hostname)}")
+            self.send("not-the-passphrase\n")
         self.expect(rf"[Pp]assphrase for .*{re.escape(hostname)}")  # IMG-33
         self.send(PASSPHRASE + "\n")
         self.expect(rf"{re.escape(hostname)} login:", 600)

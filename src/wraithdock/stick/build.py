@@ -105,7 +105,8 @@ def cmdline(config: StickConfig, ids: Ids, serial_console: bool = False) -> str:
         f"rd.luks.name={ids.luks}={config.hostname}",
         "rd.luks.options=discard",
         f"root=/dev/mapper/{config.hostname}",
-        "rootflags=subvol=@",
+        # IMG-48: the root device waits for the unlock however long it takes, never 90 s
+        "rootflags=subvol=@,x-systemd.device-timeout=0",
         "rw",
         "systemd.gpt_auto=0",
         "noresume",
@@ -135,11 +136,46 @@ def fstab(config: StickConfig, ids: Ids) -> str:
     return "\n".join(rows) + "\n"
 
 
+UNLOCK_LOOP = "/usr/local/lib/wraithdock/unlock-loop"
+# a template drop-in reaches the instance systemd-cryptsetup-generator makes from rd.luks.name
+UNLOCK_DROPIN = "/etc/systemd/system/systemd-cryptsetup@.service.d/wraithdock-unlock.conf"
+UNLOCK_MAX_PAUSE = 60
+
+
+def unlock_loop() -> str:
+    """IMG-48: one try per systemd-cryptsetup run, as often as it takes, the pause doubling up
+    to a minute. Three failed tries would fail the unit, the root device with it, and so the
+    boot into an emergency shell. No password cache: it would answer the next try with the
+    wrong passphrase instead of asking. busybox sh in the initramfs."""
+    return f"""#!/bin/sh
+# IMG-48: ask until the passphrase opens the disk, pausing longer after each wrong one.
+PATH="$PATH:/usr/lib/systemd"
+name="$1"
+device="$2"
+pause=1
+until [ -e "/dev/mapper/$name" ]; do
+    systemd-cryptsetup attach "$name" "$device" '' 'discard,tries=1,password-cache=no' && exit 0
+    plymouth display-message --text="Wrong passphrase: the next try in $pause s" 2>/dev/null
+    sleep "$pause"
+    pause=$((pause * 2))
+    [ "$pause" -gt {UNLOCK_MAX_PAUSE} ] && pause={UNLOCK_MAX_PAUSE}
+done
+"""
+
+
+def unlock_dropin(ids: Ids) -> str:
+    return (
+        "# IMG-48: ask until the passphrase opens the disk, never fail into emergency mode\n"
+        "[Service]\nTimeoutSec=infinity\nExecStart=\n"
+        f"ExecStart={UNLOCK_LOOP} %I /dev/disk/by-uuid/{ids.luks}\n"
+    )
+
+
 def mkinitcpio(config: StickConfig) -> str:
     """Generic, no `autodetect`: the stick boots on any PC (IMG-04)."""
     return (
         "MODULES=(usb_storage uas xhci_pci ehci_pci ahci nvme sd_mod btrfs)\n"
-        "BINARIES=()\nFILES=()\n"
+        f"BINARIES=()\nFILES=({UNLOCK_LOOP} {UNLOCK_DROPIN})\n"
         "HOOKS=(base systemd plymouth keyboard sd-vconsole microcode modconf block sd-encrypt"
         f" filesystems fsck{' systemd-tool' if config.remote_unlock else ''})\n"
     )
@@ -266,6 +302,16 @@ def tuning_files(config: StickConfig) -> dict[str, str]:
     return out
 
 
+def vconsole(keymap: str) -> str:
+    """IMG-48: KEYMAP for the text console, the XKB* lines for Plymouth's prompt, which reads
+    only those. One layout: no switch to US while typing the passphrase."""
+    from wraithdock.stick import regions
+
+    kb = regions.x11_keyboard(keymap)
+    xkb = {"LAYOUT": kb.layout, "MODEL": kb.model, "VARIANT": kb.variant, "OPTIONS": kb.options}
+    return f"KEYMAP={keymap}\n" + "".join(f"XKB{k}={v}\n" for k, v in xkb.items() if v)
+
+
 def keyboard_files(keymap: str) -> dict[str, str]:
     """IMG-43: the console keymap's X11 layout for the graphical login and sessions, with US
     beside it (Alt+Shift switches). Xorg and localed read 00-keyboard.conf (localectl's file);
@@ -334,7 +380,8 @@ def system_files(config: StickConfig, ids: Ids, target: Target) -> dict[str, str
         "etc/machine-id": ids.machine + "\n",
         "etc/locale.gen": f"{config.locale} UTF-8\n",
         "etc/locale.conf": f"LANG={config.locale}\n",
-        "etc/vconsole.conf": f"KEYMAP={config.keymap}\n",
+        "etc/vconsole.conf": vconsole(config.keymap),
+        UNLOCK_DROPIN.lstrip("/"): unlock_dropin(ids),
         **keyboard_files(config.keymap),
         "var/lib/wraithdock/node.json": json.dumps(
             {"schema": 1, "id": ids.node, "hostname": config.hostname, "created": created()}
@@ -555,6 +602,9 @@ def plan(
         ),
         Step("a mirror that resolves", file="etc/pacman.d/mirrorlist", content=MIRRORLIST),
         Step("filesystem table by UUID", file="etc/fstab", content=fstab(config, ids)),
+        Step(
+            "unlock until it opens", file=UNLOCK_LOOP.lstrip("/"), content=unlock_loop(), mode=0o755
+        ),  # fmt: skip
         *[
             Step(f"write /{name}", file=name, content=content)
             for name, content in {
