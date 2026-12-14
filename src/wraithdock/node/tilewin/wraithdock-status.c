@@ -58,6 +58,8 @@
 #define COMPACT 300.0 /* the compact card's width as designed */
 #define CROW 18.0     /* a resource's line in it */
 #define CHEAD 26.0    /* a machine's head in it */
+#define READABLE 0.7  /* below this scale the full card's text is too small: the compact one */
+#define LARGEST 1.6   /* above it a bigger card gets taller graphs, not bigger letters */
 
 enum style { PLAIN, SPLIT, STACK, PAIR };
 static const double OUT[3] = {1.0, 0.80, 0.40}; /* a pair's second line: what is sent */
@@ -450,7 +452,7 @@ static void draw_bars(cairo_t *cr, const struct row *row, double x0, double y0, 
 	}
 }
 
-static void draw_row(cairo_t *cr, double top, const struct row *row) {
+static void draw_row(cairo_t *cr, double top, const struct row *row, double width, double extra) {
 	double left = MARGIN;
 	double r = row->r, g = row->g, b = row->b;
 	white(cr, left, top + 18, row->title, 14, 1, 1, 0);
@@ -464,7 +466,7 @@ static void draw_row(cairo_t *cr, double top, const struct row *row) {
 			white(cr, left, top + 58 + 14 * i, row->line[i], 10, 0, 0.7, LABEL - 8);
 		}
 	}
-	double x0 = left + LABEL, y0 = top + 8, w = WIDTH - MARGIN - x0, h = ROW - 16;
+	double x0 = left + LABEL, y0 = top + 8, w = width - MARGIN - x0, h = ROW - 16 + extra;
 	cairo_set_source_rgba(cr, 1, 1, 1, 0.04);
 	cairo_rectangle(cr, x0, y0, w, h);
 	cairo_fill(cr);
@@ -519,12 +521,14 @@ static void draw_row(cairo_t *cr, double top, const struct row *row) {
 	}
 }
 
-static void draw_panel(cairo_t *cr, const struct status *s, double reserve) {
-	double h = natural_height(s), top = header_height(s);
-	rounded(cr, 0, 0, WIDTH, h, 12);
+/* The panel `width` wide, each row `extra` taller than as designed. */
+static void draw_panel(cairo_t *cr, const struct status *s, double reserve, double width,
+		double extra) {
+	double h = natural_height(s) + extra * s->rows, top = header_height(s);
+	rounded(cr, 0, 0, width, h, 12);
 	cairo_set_source_rgba(cr, 0.06, 0.07, 0.09, 0.82);
 	cairo_fill(cr);
-	rounded(cr, 8, 8, WIDTH - 16, top - 16, 9);
+	rounded(cr, 8, 8, width - 16, top - 16, 9);
 	if (s->online) {
 		cairo_set_source_rgba(cr, 0.10, 0.36, 0.18, 0.95);
 	} else {
@@ -534,19 +538,19 @@ static void draw_panel(cairo_t *cr, const struct status *s, double reserve) {
 	cairo_set_source_rgb(cr, 1, 1, 1);
 	cairo_arc(cr, 30, 34, 7, 0, 2 * M_PI);
 	cairo_fill(cr);
-	white(cr, 46, 41, s->title, 19, 1, 1, WIDTH - 70 - reserve);
+	white(cr, 46, 41, s->title, 19, 1, 1, width - 70 - reserve);
 	for (int i = 0; i < s->lines; i++) {
 		int last = i == s->lines - 1; /* what the node is: quieter */
-		white(cr, 22, 68 + LINE * i, s->line[i], last ? 12 : 13.5, 0, last ? 0.75 : 1.0, WIDTH - 44);
+		white(cr, 22, 68 + LINE * i, s->line[i], last ? 12 : 13.5, 0, last ? 0.75 : 1.0, width - 44);
 	}
 	for (int i = 0; i < s->rows; i++) {
-		draw_row(cr, top, &s->row[i]);
-		top += row_height(&s->row[i]);
+		draw_row(cr, top, &s->row[i], width, extra);
+		top += row_height(&s->row[i]) + extra;
 	}
 }
 
-static void draw_waiting(cairo_t *cr, const char *name) {
-	rounded(cr, 0, 0, WIDTH, 92, 12);
+static void draw_waiting(cairo_t *cr, const char *name, double width) {
+	rounded(cr, 0, 0, width, 92, 12);
 	cairo_set_source_rgba(cr, 0.06, 0.07, 0.09, 0.82);
 	cairo_fill(cr);
 	char says[TEXT];
@@ -555,22 +559,27 @@ static void draw_waiting(cairo_t *cr, const char *name) {
 	} else {
 		snprintf(says, sizeof(says), "Waiting for %s…", name);
 	}
-	white(cr, 22, 40, "WraithDock node status", 19, 1, 1, WIDTH - 44);
-	white(cr, 22, 66, says, 13.5, 0, 0.75, WIDTH - 44);
+	white(cr, 22, 40, "WraithDock node status", 19, 1, 1, width - 44);
+	white(cr, 22, 66, says, 13.5, 0, 0.75, width - 44);
 }
 
 /* ---------- the compact card: a block a machine, a line a resource ---------- */
 
-static double block_height(const struct status *s) {
-	return CHEAD + (s->valid && s->rows > 0 ? s->rows * CROW : CROW) + 6;
+/* The lines a machine takes in the compact card: one a resource, one saying why there are none. */
+static int block_lines(const struct status *s) {
+	return s->valid && s->rows > 0 ? s->rows : 1;
 }
 
-static double compact_height(const struct state *st) {
+static double block_height(const struct status *s, double crow) {
+	return CHEAD + block_lines(s) * crow + 6;
+}
+
+static double compact_height(const struct status *list, int n, double crow) {
 	double h = 8;
-	for (int i = 0; i < st->shown; i++) {
-		h += block_height(&st->status[i]);
+	for (int i = 0; i < n; i++) {
+		h += block_height(&list[i], crow);
 	}
-	return st->shown ? h + 2 : 70;
+	return n ? h + 2 : 70;
 }
 
 static void text_right(cairo_t *cr, double right, double y, const char *s, double size, int bold,
@@ -605,7 +614,8 @@ static void spark(cairo_t *cr, const struct row *row, double x0, double y0, doub
 	}
 }
 
-static void draw_block(cairo_t *cr, double top, const struct status *s, const char *name) {
+static void draw_block(cairo_t *cr, double top, const struct status *s, const char *name,
+		double width, double crow, double reserve) {
 	double dot_r = 0.55, dot_g = 0.55, dot_b = 0.58; /* no status: grey */
 	if (s->valid) {
 		dot_r = s->online ? 0.30 : 0.90;
@@ -617,43 +627,50 @@ static void draw_block(cairo_t *cr, double top, const struct status *s, const ch
 	cairo_fill(cr);
 	const char *shown = s->valid && s->name[0] ? s->name
 		: strcmp(name, "local") == 0 ? "This computer" : name;
-	white(cr, 28, top + 18, shown, 13, 1, 1, COMPACT - 40);
-	double y = top + CHEAD;
+	white(cr, 28, top + 18, shown, 13, 1, 1, width - 40 - reserve);
+	double y = top + CHEAD, base = crow / 2 + 3.5; /* a line's text, in its middle */
 	if (!s->valid || s->rows == 0) {
 		const char *says = !s->valid ? "No status" : s->lines ? s->line[0] : s->title;
-		white(cr, 28, y + 12, says, 10.5, 0, 0.7, COMPACT - 40);
+		white(cr, 28, y + base, says, 10.5, 0, 0.7, width - 40);
 		return;
 	}
-	for (int i = 0; i < s->rows; i++, y += CROW) {
+	for (int i = 0; i < s->rows; i++, y += crow) {
 		const struct row *row = &s->row[i];
-		white(cr, 14, y + 12.5, row->title, 10.5, 0, 0.85, 78);
-		spark(cr, row, 96, y + 2, COMPACT - 96 - 72, CROW - 5);
-		text_right(cr, COMPACT - 12, y + 12.5, row->big, 11, 1, row->r * 0.6 + 0.4,
+		white(cr, 14, y + base, row->title, 10.5, 0, 0.85, 78);
+		spark(cr, row, 96, y + 2, width - 96 - 72, crow - 5);
+		text_right(cr, width - 12, y + base, row->big, 11, 1, row->r * 0.6 + 0.4,
 			row->g * 0.6 + 0.4, row->b * 0.6 + 0.4, 1);
 	}
 }
 
-static void draw_compact(cairo_t *cr, const struct state *st) {
-	double h = compact_height(st);
-	rounded(cr, 0, 0, COMPACT, h, 12);
+/* The machines of `list`, a block each, in a card `width` x `height`: the lines share what the
+   card has beyond the design, so the graphs grow with it. */
+static void draw_compact(cairo_t *cr, const struct status *list, const char *const *names, int n,
+		double width, double height, double reserve) {
+	int lines = 0;
+	for (int i = 0; i < n; i++) {
+		lines += block_lines(&list[i]);
+	}
+	double crow = CROW + (lines ? fmax(0, height - compact_height(list, n, CROW)) / lines : 0);
+	rounded(cr, 0, 0, width, n ? compact_height(list, n, crow) : fmax(70, height), 12);
 	cairo_set_source_rgba(cr, 0.06, 0.07, 0.09, 0.82);
 	cairo_fill(cr);
-	if (st->shown == 0) {
-		white(cr, 16, 30, "WraithDock status", 15, 1, 1, COMPACT - 32);
-		white(cr, 16, 52, "No machine to show yet", 11, 0, 0.75, COMPACT - 32);
+	if (n == 0) {
+		white(cr, 16, 30, "WraithDock status", 15, 1, 1, width - 32);
+		white(cr, 16, 52, "No machine to show yet", 11, 0, 0.75, width - 32);
 		return;
 	}
 	double top = 8;
-	for (int i = 0; i < st->shown; i++) {
+	for (int i = 0; i < n; i++) {
 		if (i > 0) {
 			cairo_set_source_rgba(cr, 1, 1, 1, 0.10);
 			cairo_set_line_width(cr, 1);
 			cairo_move_to(cr, 12, top - 3 + 0.5);
-			cairo_line_to(cr, COMPACT - 12, top - 3 + 0.5);
+			cairo_line_to(cr, width - 12, top - 3 + 0.5);
 			cairo_stroke(cr);
 		}
-		draw_block(cr, top, &st->status[i], st->shown_name[i]);
-		top += block_height(&st->status[i]);
+		draw_block(cr, top, &list[i], names[i], width, crow, i == 0 ? reserve : 0);
+		top += block_height(&list[i], crow);
 	}
 }
 
@@ -666,6 +683,12 @@ static int index_of(const struct state *st, const char *name) {
 		}
 	}
 	return -1;
+}
+
+/* The scale that fits `natural` design pixels into the card, its letters never larger than
+   LARGEST times their design size. */
+static double fit(double width, double height, double design, double natural) {
+	return fmin(LARGEST, fmin(width / design, height / natural));
 }
 
 static void draw(struct tw_widget *w, void *state, cairo_t *cr, double width, double height) {
@@ -690,24 +713,43 @@ static void draw(struct tw_widget *w, void *state, cairo_t *cr, double width, do
 		tw_widget_text(w, cr, says, 0, 0, width, height, 0, TW_TEXT_CENTER);
 		return;
 	}
-	double design = st->compact ? COMPACT : WIDTH;
-	double natural = st->compact ? compact_height(st) : s->valid ? natural_height(s) : 92;
-	double k = fmin(width / design, height / natural);
+	/* The card is laid out for its own size: k scales the design's letters, and what the card
+	   has beyond that at this scale widens the graphs and makes them taller. */
+	double k;
 	cairo_save(cr);
-	cairo_translate(cr, (width - design * k) / 2, 0);
-	cairo_scale(cr, k, k);
 	if (st->compact) {
-		draw_compact(cr, st);
-	} else if (s->valid) {
-		int at = index_of(st, st->current);
-		draw_panel(cr, s, st->count > 1 && at >= 0 ? 40 : 0);
-		if (st->count > 1 && at >= 0) { /* which of the machines, click for the next */
-			char which[32];
-			snprintf(which, sizeof(which), "%d/%d", at + 1, st->count);
-			text_right(cr, WIDTH - 20, 41, which, 12, 0, 1, 1, 1, 0.75);
+		const char *names[MAX_SOURCES];
+		for (int i = 0; i < st->shown; i++) {
+			names[i] = st->shown_name[i];
 		}
+		k = fit(width, height, COMPACT, compact_height(st->status, st->shown, CROW));
+		cairo_scale(cr, k, k);
+		draw_compact(cr, st->status, names, st->shown, width / k, height / k, 0);
+	} else if (!s->valid) {
+		k = fit(width, height, WIDTH, 92);
+		cairo_scale(cr, k, k);
+		draw_waiting(cr, st->current, width / k);
 	} else {
-		draw_waiting(cr, st->current);
+		int at = index_of(st, st->current), several = st->count > 1 && at >= 0;
+		char which[32];
+		snprintf(which, sizeof(which), "%d/%d", at + 1, st->count);
+		k = fit(width, height, WIDTH, natural_height(s));
+		if (k >= READABLE) {
+			cairo_scale(cr, k, k);
+			double extra = s->rows ? (height / k - natural_height(s)) / s->rows : 0;
+			draw_panel(cr, s, several ? 40 : 0, width / k, fmax(0, extra));
+			if (several) { /* which of the machines, click for the next */
+				text_right(cr, width / k - 20, 41, which, 12, 0, 1, 1, 1, 0.75);
+			}
+		} else { /* too small for the panel to be read: this machine as the compact card has it */
+			const char *name = st->current;
+			k = fit(width, height, COMPACT, compact_height(s, 1, CROW));
+			cairo_scale(cr, k, k);
+			draw_compact(cr, s, &name, 1, width / k, height / k, several ? 40 : 0);
+			if (several) {
+				text_right(cr, width / k - 12, 26, which, 11, 0, 1, 1, 1, 0.75);
+			}
+		}
 	}
 	cairo_restore(cr);
 }
