@@ -197,7 +197,7 @@ def test_client_desktop(session: Lab, request: pytest.FixtureRequest, results: P
     observed = found["frozen"]
     assert isinstance(observed, dict)
     if observed["gtk_repaints"]:
-        assert frozen[0] < live[0], f"the frozen picture is dimmed (RLY-02): {observed}"
+        assert frozen != live, f"the frozen picture carries the status box (RLY-02): {observed}"
     marks = found["launchers"]
     assert isinstance(marks, dict) and marks["files"] and not marks["validate"], marks
     assert marks["gio"], marks

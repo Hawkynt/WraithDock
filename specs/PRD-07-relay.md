@@ -4,7 +4,7 @@
 
 ## Purpose
 
-When the transport to a node drops, the node's GUI windows stay on screen as frozen, desaturated, non-interactive views with a clear status overlay. When the link returns, they reconcile with the live remote state. Relay is the smallest possible extension or patch set on a **pinned Xpra client**. It adds no new protocol and no network relay. It depends on the M0 findings (PRD-01 SPK-07/SPK-09).
+When the transport to a node drops, the node's GUI windows stay on screen as frozen, non-interactive views with a still status box. When the link returns, they reconcile with the live remote state. Relay is the smallest possible extension or patch set on a **pinned Xpra client**. It adds no new protocol and no network relay. It depends on the M0 findings (PRD-01 SPK-07/SPK-09).
 
 ## Design constraints
 
@@ -17,7 +17,7 @@ When the transport to a node drops, the node's GUI windows stay on screen as fro
 | ID | Requirement |
 | --- | --- |
 | RLY-01 | **MUST** keep each local window object and its last valid frame when the transport is lost. |
-| RLY-02 | **MUST** desaturate the frozen frame and draw an overlay: node name, "last live HH:MM:SS", error reason, reconnect state/countdown. |
+| RLY-02 | **MUST** keep the frozen frame and draw one still box in its middle: the window's title, the node it is from, when the connection was lost (with the reason when it says more than that), and that it reconnects by itself; for an Ended window, that it cannot come back. No animation and no countdown: the box is repainted only when what it says changes. Xpra's own "not answering" alert (shade and spinner) is replaced by the same box. |
 | RLY-03 | **MUST** block remote mouse, keyboard, clipboard writes, drag-and-drop, remote resize and close while offline. Local move, minimize and **Hide locally** stay allowed. |
 | RLY-04 | **MUST NOT** queue or replay input. On reattach, release stuck modifiers and keys where the backend allows. |
 | RLY-05 | **MUST** keep the overlay until a complete current frame and window metadata have been received, then reconcile: update moved/renamed/resized windows, close the ones closed remotely, open the new ones. |

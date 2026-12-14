@@ -180,11 +180,12 @@ host-key fingerprint, the one-time code and the same as a QR code (synthetic val
 ![The node console while pairing: host-key fingerprint, one-time code and QR code](docs/screenshots/console.png)
 
 Remote windows outlive their connection. While a node is unreachable its windows stay where they
-are, greyed, with the last picture, why, and when the next attempt comes; input is paused, never
-queued (`python -m wraithdock.relay.demo --screenshot-demo=<scenario>:<file.png>`, the relay's own
+are with their last picture and one still box in the middle: which window, which node, when the
+connection was lost, and that it reconnects by itself. Nothing in it spins or counts down. Input
+is paused, never queued (`python -m wraithdock.relay.demo --screenshot-demo=<scenario>:<file.png>`, the relay's own
 painting over a stand-in window):
 
-![A remote editor window frozen during an outage: greyed last picture, node name, last live time, the reason, the reconnect countdown and that input is paused](docs/screenshots/relay-disconnected.png)
+![A remote editor window frozen during an outage: its last picture with a box in the middle naming the window and its node, when the connection was lost, and that it reconnects by itself](docs/screenshots/relay-disconnected.png)
 
 After the reconnect the same windows are live again; a window whose display restarted meanwhile
 is marked Ended instead of being mapped onto a new one, and after a reboot of this computer the
@@ -379,7 +380,7 @@ Prefer native local terminals connected over SSH to named tmux sessions for shel
 
 Use stock Xpra first for visible-window disappearance/reappearance. Implement WraithDock Relay as the smallest viable upstream-compatible extension or patch series to the Xpra **client**, not a new wire protocol. Establish extension boundaries against a pinned Xpra release before committing to a patch design. Xpra's ability to detach/reattach does not by itself guarantee that the same local window objects survive a broken transport.
 
-- Keep each last valid frame and local window object where supported; desaturate it and draw a local overlay with node, last live time, error and reconnect state.
+- Keep each last valid frame and local window object where supported, and draw one still box in its middle: the window, the node, when the connection was lost (and why, when that says more), and that it reconnects by itself. No spinner, no countdown: a desktop with many waiting windows stays calm.
 - Disable remote mouse/keyboard, clipboard writes, drops and remote resize/close effects while disconnected; permit local movement, minimization and explicit local dismissal. Do not queue or replay input. Release/reset stuck remote modifiers on reattachment where the backend permits it.
 - Reconnect independently per node/display. Hold the offline overlay until a complete current frame and window metadata are synchronized; reconcile opened, closed, renamed and resized windows before interaction resumes.
 - Key a window by authenticated node ID, server/display instance generation and an opaque backend window ID. Do not assume that XIDs or Xpra window IDs remain valid across server restarts. Add minimal upstream-compatible identity metadata only if tests prove it necessary. Never resurrect a stale window against an unrelated new process.

@@ -10,7 +10,7 @@ with the release marker and paste the "Success metrics" table from the release n
 WraithDock turns an encrypted USB stick (or an existing Arch machine) into a development node you
 can plug into any PC. Its terminals and GUI windows then come to your own desktop over OpenSSH,
 tmux and Xpra, and they outlive the connection. If you suspend the laptop, change Wi-Fi or reboot
-the client, the windows stay on screen, frozen and greyed, and come back live without replaying
+the client, the windows stay on screen, frozen with a note saying what happened, and come back live without replaying
 the input you typed in between.
 
 It is integration glue, not a new protocol: binding is a one-time pairing code that gets the

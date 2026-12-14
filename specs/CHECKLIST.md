@@ -106,7 +106,7 @@ Each step has a GitHub issue (linked after its number) and is one or a few PRs t
 
 - [x] **5.1** [#63](https://github.com/Hawkynt/WraithDock/issues/63) Write failing integration tests for RLY-01..06 against stock pinned Xpra (proof that custom code is needed). [X-01]
 - [x] **5.2** [#64](https://github.com/Hawkynt/WraithDock/issues/64) Adapter module skeleton `wraithdock.relay.xpra_<major>` following the M0 design decision.
-- [x] **5.3** [#65](https://github.com/Hawkynt/WraithDock/issues/65) Keep window objects and last frames on transport loss; desaturation plus overlay. [RLY-01, 02, AC-6]
+- [x] **5.3** [#65](https://github.com/Hawkynt/WraithDock/issues/65) Keep window objects and last frames on transport loss; a still status box over them. [RLY-01, 02, AC-6]
 - [x] **5.4** [#66](https://github.com/Hawkynt/WraithDock/issues/66) Input/clipboard/DnD/resize/close blocking, no queueing, modifier release on reattach. [RLY-03, 04, AC-2]
 - [x] **5.5** [#67](https://github.com/Hawkynt/WraithDock/issues/67) Synchronization barrier and reconciliation of new, closed, changed windows. [RLY-05, AC-1]
 - [x] **5.6** [#68](https://github.com/Hawkynt/WraithDock/issues/68) Window identity keyed on generation/instance; Ended state; relaunch offer. [RLY-06, 11, AC-3]

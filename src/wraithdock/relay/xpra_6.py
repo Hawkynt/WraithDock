@@ -6,8 +6,10 @@ process per node display that never quits on a lost connection and swaps its tra
 
 - RLY-01: a lost connection, a failed reconnect or a server-side shutdown takes the client offline
   instead of quitting, so every window object keeps its last frame.
-- RLY-02: offline, stale and ended windows are painted desaturated and dimmed with an overlay:
-  node, "last live HH:MM:SS", the reason and the reconnect countdown.
+- RLY-02: offline, stale and ended windows keep their last picture with one still box in their
+  middle: the window, the node, when the connection was lost, that it reconnects by itself. Xpra's
+  own "not answering" alert (a shade and a spinner, repainted ten times a second) is the same box,
+  repainted only when the state changes.
 - RLY-03/04: while not live, input, clipboard, file transfer, close and configure packets are
   dropped where they are sent; nothing is queued, and packets queued at the moment of loss are
   discarded. Held keys are released by the Xpra server when its last client goes (upstream).
@@ -63,6 +65,7 @@ class State:
     started: bool = False  # reached startup-complete once: from then on nothing quits on loss
     reason: str = ""
     last_live: float = 0.0  # wall clock of the last frame received (AC-6)
+    lost: float = 0.0  # wall clock of the loss of the connection the windows are waiting for
     retry_at: float = 0.0
     attempt: int = 0
     instance: str = ""  # the server session uuid: the display instance (RLY-06)
@@ -82,30 +85,46 @@ def blocked(packet_type: str, live: bool, handshaking: bool = False) -> bool:
     return not live and (packet_type in BLOCKED or packet_type.startswith(BLOCKED_PREFIXES))
 
 
+def when(moment: float, now: float) -> str:
+    """ "at 08:51" today, "on 13 Dec 21:56" another day."""
+    local, today = time.localtime(moment), time.localtime(now)
+    if local[:3] == today[:3]:
+        return time.strftime("at %H:%M", local)
+    return time.strftime("on %d %b %H:%M", local)
+
+
+BACK = "Reconnects by itself when the connection is back"
+
+
 def overlay_lines(
-    state: State, now: float, ended: bool = False, evicted: bool = False
+    state: State,
+    now: float,
+    title: str = "",
+    ended: bool = False,
+    evicted: bool = False,
+    silent: float = 0.0,
 ) -> list[str]:
-    """The text over a frozen window (RLY-02); `now` and the times are wall-clock seconds."""
-    last = time.strftime("%H:%M:%S", time.localtime(state.last_live)) if state.last_live else "-"
-    lines = [state.node or "node", f"last live {last}"]
-    if evicted:  # RLY-09
-        lines.append("picture dropped to keep memory in bounds")
+    """The box in a waiting window (RLY-02): what it is, where it is from, what happened and
+    when, what comes next; the first line is its heading. Nothing in it counts, so it is drawn
+    again only when something happens. `silent`: since when a live node stopped answering."""
+    lines = [title or "A window", f"from {state.node or 'its node'}"]
+    lost = state.lost or state.last_live or now
     if ended:
         return [
             *lines,
-            "Ended: the display restarted",
-            "close this window; relaunch from WraithDock",
+            "Its node's display restarted: this window cannot come back",
+            "Close it and start the app again",
         ]
+    if state.live and silent:
+        since = when(silent, now).replace("at ", "", 1).replace("on ", "", 1)
+        return [*lines, f"Not answering since {since}", BACK]
     if state.live:
-        return [*lines, "reconnected, waiting for the current picture"]
-    pending = state.retry_at - now
-    wait = round(pending) if pending != IN_FLIGHT and pending > 0 else 0
-    return [
-        *lines,
-        state.reason or "connection lost",
-        f"reconnecting in {wait} s" if wait else "reconnecting…",
-        "input is paused, nothing queued",
-    ]
+        return [*lines, "Reconnected, waiting for the current picture"]
+    reason = state.reason if state.reason and state.reason != "connection lost" else ""
+    out = [*lines, f"Connection lost {when(lost, now)}" + (f": {reason}" if reason else ""), BACK]
+    if evicted:  # RLY-09
+        out.append("Its picture was dropped to keep memory in bounds")
+    return out
 
 
 REASONS = {
@@ -213,16 +232,15 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
             window.move(item.x, item.y)
             area = Gtk.DrawingArea()
 
-            def draw(widget: Any, context: Any, wid: int = item.wid) -> bool:
-                wait = state.retry_at - time.time()
-                lines = attachments.placeholder_lines(
-                    state.node, since, round(wait) if wait != IN_FLIGHT and wait > 0 else 0
-                )
+            def draw(
+                widget: Any, context: Any, wid: int = item.wid, title: str = item.title
+            ) -> bool:
+                lines = attachments.placeholder_lines(state.node, title, since)
                 size = widget.get_allocation()
                 context.set_source_rgb(0.32, 0.32, 0.32)
                 context.paint()
                 paint_picture(context, attachments.preview(state.node_id, wid), *size_of(size))
-                paint_text(context, size.width, lines)
+                paint_box(context, *size_of(size), lines)
                 return False
 
             def closed(window: Any, *_: object) -> bool:
@@ -273,9 +291,15 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
         for window in placeholders:
             window.queue_draw()
 
+    drawn: list[object] = [None]  # what the boxes said when last drawn
+
     def tick(client: Any) -> bool:
-        """Once a second for the life of the process: overlays, countdown, reconnect."""
-        if not state.live or ended or any(stale(w) for w in client._id_to_window.values()):
+        """Once a second for the life of the process: the boxes when what they say changed,
+        memory, reconnects."""
+        stale_ids = sorted(wid for wid, w in client._id_to_window.items() if stale(w))
+        said = (state.live, state.lost, state.reason, sorted(ended), stale_ids, len(placeholders))
+        if said != drawn[0]:
+            drawn[0] = said
             redraw(client)
         if state.live and state.node_id:
             save(client)
@@ -297,6 +321,8 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
     def go_offline(client: Any, reason: str) -> None:
         was_live, state.live, state.handshaking = state.live, False, False
         state.last_live = state.last_live or time.time()
+        if was_live or not state.lost:
+            state.lost = time.time()
         state.reason = reason
         state.attempt += 1
         state.retry_at = time.time() + backoff(state.attempt, state.rng)
@@ -397,6 +423,7 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
                     client.destroy_window(wid, window)
         drop_placeholders()  # the real windows came, where the server keeps them
         state.started, state.live, state.attempt, state.reason = True, True, 0, ""
+        state.lost = 0.0
         original["_process_startup_complete"](client, packet)
         focused = getattr(client, "_focused", None)
         if again and focused:  # Xpra sends focus on a change only, and to the new session the
@@ -430,7 +457,6 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
         setattr(cls, name, fn)
 
     backing_cls: Any = cairo_backing_base.CairoBackingBase
-    draw_alert = backing_cls.cairo_draw_alert
     draw_backing = backing_cls.cairo_draw_backing
 
     def cairo_draw_backing(backing: Any, context: Any, surface: Any) -> None:
@@ -443,16 +469,53 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
 
     backing_cls.cairo_draw_backing = cairo_draw_backing
 
+    def title_of(wid: int) -> str:
+        window = app._id_to_window.get(wid) or ended.get(wid)
+        if window is None:
+            return ""
+        title = window._metadata.strget("title", "")  # the app's own, without Xpra's " on host"
+        return str(title or window.get_title() or "")
+
     def cairo_draw_alert(backing: Any, context: Any) -> None:
+        """RLY-02: the box, for a window waiting for its node; Xpra's shade and spinner never."""
         gone = getattr(backing, "_relay_ended", False)
-        if not (gone or not state.live or getattr(backing, "_relay_stale", False)):
-            draw_alert(backing, context)
+        frozen = gone or not state.live or getattr(backing, "_relay_stale", False)
+        silent = getattr(backing, "_relay_silent", 0.0) if backing.alert_state else 0.0
+        if not frozen and not silent:
             return
         w, h = backing.size
         evicted = getattr(backing, "_relay_evicted", False)
-        paint_frozen(context, w, h, overlay_lines(state, time.time(), gone, evicted))
+        lines = overlay_lines(state, time.time(), title_of(backing.wid), gone, evicted, silent)
+        paint_box(context, w, h, lines)
 
     backing_cls.cairo_draw_alert = cairo_draw_alert
+    watching: list[bool] = [False]
+
+    def schedule_timer_redraw(client: Any) -> None:
+        """Xpra repaints every window ten times a second while the server does not answer, for
+        its spinner; here a window is repainted when it starts or stops waiting, and the check
+        runs once a second until the server answers again."""
+
+        def check() -> bool:
+            if client._protocol is None:
+                watching[0] = False
+                return False
+            waiting = not client._server_ok
+            for window in client._id_to_window.values():
+                backing = window._backing
+                if window.is_tray() or backing is None or bool(backing.alert_state) == waiting:
+                    continue
+                window.set_alert_state(waiting)
+                if bool(backing.alert_state) == waiting:  # windows of some types take none
+                    backing._relay_silent = time.time() if waiting else 0.0
+                    window.redraw()
+            watching[0] = waiting
+            return waiting
+
+        if not watching[0] and check():
+            GLib.timeout_add(1000, check)
+
+    cls.schedule_timer_redraw = schedule_timer_redraw
 
 
 PREVIEW_WIDTH = 480
@@ -497,45 +560,51 @@ def paint_picture(context: Any, png: Any, width: int, height: int) -> None:  # p
     context.restore()
 
 
-def paint_frozen(
-    context: Any, width: int, height: int, lines: list[str]
-) -> None:  # pragma: no cover
-    """RLY-02: the last picture, desaturated and dimmed, with the overlay text over it."""
+def paint_box(context: Any, width: int, height: int, lines: list[str]) -> None:  # pragma: no cover
+    """RLY-02: one still box in the middle of the window, over its last picture; the first line
+    is its heading. Small windows get smaller text, never clipped text."""
     import cairo
 
     context.save()
-    context.set_operator(cairo.OPERATOR_HSL_SATURATION)  # grey source: zero saturation
-    context.set_source_rgb(0.5, 0.5, 0.5)
-    context.rectangle(0, 0, width, height)
-    context.fill()
-    context.set_operator(cairo.OPERATOR_OVER)
-    context.set_source_rgba(0, 0, 0, 0.35)
-    context.rectangle(0, 0, width, height)
-    context.fill()
-    paint_text(context, width, lines)
-    context.restore()
-
-
-def paint_text(context: Any, width: int, lines: list[str]) -> None:  # pragma: no cover - cairo
-    """Shadowed white lines, shrunk to fit narrow windows, never clipped (RLY-02)."""
-    import cairo
-
-    context.select_font_face("sans-serif", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-    size = 14.0
-    context.set_font_size(size)
-    widest = max(context.text_extents(line).x_advance for line in lines)
-    if widest > width - 24:  # small windows get smaller text, never clipped text
-        size = max(7.0, size * (width - 24) / widest)
-        context.set_font_size(size)
-    step = size * 1.4
-    widest = max(context.text_extents(line).x_advance for line in lines)
-    context.set_source_rgba(0.08, 0.08, 0.08, 0.78)  # a panel: legible over any picture
-    context.rectangle(6, 6, min(width - 12, widest + 12), step * len(lines) + size * 0.7)
-    context.fill()
+    pad, size = 14.0, 13.0
+    widths: list[float] = []
+    for scale in (1.0, 0.0):
+        if scale == 0.0:  # shrink once, to the widest line
+            widest = max(widths)
+            size = max(7.0, size * min(1.0, (width - 4 * pad) / max(1.0, widest)))
+        widths = []
+        for n, line in enumerate(lines):
+            bold = cairo.FONT_WEIGHT_BOLD if n == 0 else cairo.FONT_WEIGHT_NORMAL
+            context.select_font_face("sans-serif", cairo.FONT_SLANT_NORMAL, bold)
+            context.set_font_size(size * (1.15 if n == 0 else 1.0))
+            widths.append(context.text_extents(line).x_advance)
+    step = size * 1.55
+    box_w = min(width - 8.0, max(widths) + 2 * pad)
+    box_h = step * len(lines) + pad * 1.4
+    x, y = (width - box_w) / 2, max(4.0, (height - box_h) / 2)
+    radius = min(10.0, box_h / 4)
+    context.new_sub_path()
+    context.arc(x + box_w - radius, y + radius, radius, -1.5708, 0)
+    context.arc(x + box_w - radius, y + box_h - radius, radius, 0, 1.5708)
+    context.arc(x + radius, y + box_h - radius, radius, 1.5708, 3.1416)
+    context.arc(x + radius, y + radius, radius, 3.1416, 4.7124)
+    context.close_path()
+    context.set_source_rgb(
+        0.10, 0.11, 0.13
+    )  # opaque: Xpra windows have alpha, the desktop would show
+    context.fill_preserve()
+    context.set_source_rgba(1, 1, 1, 0.18)
+    context.set_line_width(1)
+    context.stroke()
     for n, line in enumerate(lines):
-        context.set_source_rgb(1, 1, 1) if n else context.set_source_rgb(1, 0.85, 0.4)
-        context.move_to(12, 8 + step * (n + 1) - size * 0.25)
+        bold = cairo.FONT_WEIGHT_BOLD if n == 0 else cairo.FONT_WEIGHT_NORMAL
+        context.select_font_face("sans-serif", cairo.FONT_SLANT_NORMAL, bold)
+        context.set_font_size(size * (1.15 if n == 0 else 1.0))
+        shade = 1.0 if n < 2 else 0.85
+        context.set_source_rgba(shade, shade, shade, 1.0 if n != 1 else 0.75)
+        context.move_to(x + (box_w - widths[n]) / 2, y + pad * 0.7 + step * (n + 1) - size * 0.35)
         context.show_text(line)
+    context.restore()
 
 
 def attach_argv(argv: list[str]) -> list[str]:
