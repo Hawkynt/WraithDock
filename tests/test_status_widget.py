@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from wraithdock.client import registry, status
 from wraithdock.node import desktop, panel
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,10 +42,20 @@ def harness(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return out
 
 
-def _draw(harness: Path, runtime: Path, png: Path, at: tuple[int, int]) -> tuple[int, ...]:
+def _draw(
+    harness: Path,
+    runtime: Path,
+    png: Path,
+    at: tuple[int, int],
+    options: str = "",
+    clicks: int = 0,
+    size: tuple[int, int] = (500, 600),
+) -> tuple[int, ...]:
+    env = {**os.environ, "XDG_RUNTIME_DIR": str(runtime), "HARNESS_OPTIONS": options,
+           "HARNESS_CLICKS": str(clicks)}  # fmt: skip
     done = subprocess.run(
-        [str(harness), str(png), "500", "600", str(at[0]), str(at[1])],
-        env={**os.environ, "XDG_RUNTIME_DIR": str(runtime)},
+        [str(harness), str(png), str(size[0]), str(size[1]), str(at[0]), str(at[1])],
+        env=env,
         capture_output=True, text=True, check=True,
     )  # fmt: skip
     return tuple(int(v) for v in done.stdout.split())
@@ -80,3 +91,42 @@ def test_without_a_fresh_status_file_it_says_it_waits(harness: Path, tmp_path: P
     status = tmp_path / "wraithdock/status"
     panel.publish(status, "something-else 7\nhead 1\n")  # another schema: nothing guessed
     assert _draw(harness, tmp_path, tmp_path / "other.png", (250, 300)) == (51, 115, 204)
+
+
+def _node_status(runtime: Path, name: str, online: bool) -> None:
+    net = desktop.Net(online, ("192.168.0.20",))
+    head = desktop.header(name, net, ["OS: Arch Linux x86_64"], ())
+    panel.publish(runtime / "wraithdock/status.d" / name, panel.snapshot(head, _rows()))
+
+
+def test_on_a_client_the_full_card_shows_a_node_and_a_click_shows_the_next(
+    harness: Path, tmp_path: Path
+) -> None:
+    _node_status(tmp_path, "anvil", True)
+    _node_status(tmp_path, "forge", False)
+    head = _draw(harness, tmp_path, tmp_path / "first.png", (250, 20))
+    assert head[1] > head[0]  # nothing of this computer yet: the first node, online
+    assert (tmp_path / "wraithdock/want/anvil").exists()  # asked for it to be streamed
+    head = _draw(harness, tmp_path, tmp_path / "next.png", (250, 20), clicks=1)
+    assert head[0] > head[1]  # forge: offline
+    assert (tmp_path / "wraithdock/want/forge").exists()
+    head = _draw(harness, tmp_path, tmp_path / "fixed.png", (250, 20), "source=forge")
+    assert head[0] > head[1]
+
+
+def test_the_compact_card_lists_every_machine_with_a_line_a_resource(
+    harness: Path, tmp_path: Path
+) -> None:
+    net = desktop.Net(True, ("192.168.0.10",))
+    here = desktop.header("desk", net, ["OS: Arch"], (), node=False)
+    panel.publish(tmp_path / "wraithdock/status", panel.snapshot(here, _rows()))
+    _node_status(tmp_path, "anvil", True)
+    locked = registry.Node(id="f", name="forge", client_id="c", state="locked")
+    panel.publish(tmp_path / "wraithdock/status.d/forge", status.placeholder(locked))
+    # a card of 3 x 4 cells: the three machines' dots down its left edge
+    block = 26 + 4 * 18 + 6  # a head, four resources, a gap
+    dots = [_draw(harness, tmp_path, tmp_path / f"c{y}.png", (16, y), "mode=compact;source=all",
+                  size=(300, 400)) for y in (21, 21 + block, 21 + 2 * block)]  # fmt: skip
+    assert (tmp_path / "wraithdock/want/all").exists()
+    assert dots[0][1] > dots[0][0] and dots[1][1] > dots[1][0]  # desk and anvil: online
+    assert dots[2][0] > dots[2][1]  # forge: locked, red

@@ -1,5 +1,7 @@
 /* Stands in for tileWin's taskbar: loads the widget class, updates it once and draws it on a
- * desktop card of the given size into a PNG; prints the colour of one pixel. */
+ * desktop card of the given size into a PNG; prints the colour of one pixel. The card's options
+ * come from HARNESS_OPTIONS ("mode=compact;source=all"); HARNESS_CLICKS left clicks follow the
+ * update, as on the card. */
 #include <cairo.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,7 +28,19 @@ double tw_widget_text_width(struct tw_widget *w, cairo_t *cr, const char *text, 
 	return 0;
 }
 const char *tw_widget_option(struct tw_widget *w, const char *key, const char *fallback) {
-	(void)w; (void)key;
+	(void)w;
+	static char value[256];
+	const char *all = getenv("HARNESS_OPTIONS");
+	size_t n = strlen(key);
+	for (const char *at = all; at && *at;) {
+		const char *end = strchr(at, ';');
+		size_t len = end ? (size_t)(end - at) : strlen(at);
+		if (len > n && strncmp(at, key, n) == 0 && at[n] == '=') {
+			snprintf(value, sizeof(value), "%.*s", (int)(len - n - 1), at + n + 1);
+			return value;
+		}
+		at = end ? end + 1 : NULL;
+	}
 	return fallback;
 }
 void tw_widget_command(struct tw_widget *w, const char *command) { (void)w; (void)command; }
@@ -40,6 +54,10 @@ int main(int argc, char **argv) {
 	void *state = calloc(1, tw_widget_class.state_size);
 	if (tw_widget_class.update) {
 		tw_widget_class.update(NULL, state);
+	}
+	const char *clicks = getenv("HARNESS_CLICKS");
+	for (int i = clicks ? atoi(clicks) : 0; i > 0 && tw_widget_class.click; i--) {
+		tw_widget_class.click(NULL, state, 1, 10, 10);
 	}
 	cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height);
 	cairo_t *cr = cairo_create(surface);
