@@ -26,7 +26,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from wraithdock.client import machine, registry, ssh, status
+from wraithdock.client import clipboard, machine, registry, ssh, status
 
 APPS = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "applications"
 SAFE = re.compile(r"[^A-Za-z0-9._-]")
@@ -336,6 +336,17 @@ class Service:
 # -- the terminal bridge (DESK-07..09) -----------------------------------------------------------
 
 
+def tmux_argv(session: str) -> list[str]:
+    """The node's tmux, letting a program's copy (OSC 52) through to this computer: tmux drops
+    it unless set-clipboard is on, and one wrapped for tmux unless allow-passthrough is. `\\;`
+    reaches tmux as its command separator through the node's shell."""
+    return [
+        "tmux", "start-server", "\\;", "set", "-s", "set-clipboard", "on",
+        "\\;", "set", "-g", "allow-passthrough", "on",
+        "\\;", "new-session", "-A", "-s", session,
+    ]  # fmt: skip
+
+
 def terminal(reg: registry.Registry, node: registry.Node, session: str = "main") -> int:
     """`ssh -t … tmux new-session -A -s <session>`, supervised (DESK-13, 14). The window stays
     open on loss with a status line; keys typed while offline are discarded, never replayed."""
@@ -348,9 +359,9 @@ def terminal(reg: registry.Registry, node: registry.Node, session: str = "main")
     while True:
         sys.stdout.write(f"\x1b]2;{name}\x07")  # the window title; tmux may refine it
         sys.stdout.flush()
-        argv = ssh_argv_tty(node, ["tmux", "new-session", "-A", "-s", session], True)
+        argv = ssh_argv_tty(node, tmux_argv(session), True)
         started = time.monotonic()
-        code = subprocess.call(argv)
+        code = clipboard.relay(argv)  # its copies onto this computer's clipboard
         if code != 255:  # tmux detached or exited, so the user ended it; 255 is ssh's own
             return 0
         if time.monotonic() - started > 10:
