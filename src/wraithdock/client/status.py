@@ -12,9 +12,11 @@ nobody asked for in `WANTED` seconds ends.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import threading
 import time
+import zlib
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -86,6 +88,24 @@ def placeholder(node: registry.Node) -> str:
     return "\n".join(lines) + "\n"
 
 
+def inflate(chunks: Iterable[bytes], limit: int = FRAME_LIMIT) -> Iterator[str]:
+    """The lines of a node's deflated stream; a line past `limit` is dropped, and no chunk
+    inflates past `limit` at once."""
+    z = zlib.decompressobj()
+    pending = b""
+    for chunk in chunks:
+        data = z.decompress(chunk, limit)
+        while True:
+            *done, pending = (pending + data).split(b"\n")
+            for line in done:
+                yield line.decode("utf-8", "replace") + "\n"
+            if len(pending) > limit:
+                pending = b""  # no status line is that long
+            if not z.unconsumed_tail:
+                break
+            data = z.decompress(z.unconsumed_tail, limit)
+
+
 def frames(lines: Iterable[str], limit: int = FRAME_LIMIT) -> Iterator[str]:
     """The statuses in a node's stream; one that runs past `limit` is dropped, not cut."""
     parts: list[str] = []
@@ -101,7 +121,7 @@ def frames(lines: Iterable[str], limit: int = FRAME_LIMIT) -> Iterator[str]:
             parts.append(line)
 
 
-def spawn(node: registry.Node) -> subprocess.Popen[str]:
+def spawn(node: registry.Node) -> subprocess.Popen[bytes]:
     from wraithdock.client import ssh
 
     return subprocess.Popen(
@@ -109,14 +129,13 @@ def spawn(node: registry.Node) -> subprocess.Popen[str]:
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
         start_new_session=True,
     )
 
 
 @dataclass
 class _Stream:
-    process: subprocess.Popen[str]
+    process: subprocess.Popen[bytes]
     reader: threading.Thread
     shown: list[bool] = field(default_factory=lambda: [False])  # a status arrived
 
@@ -127,7 +146,7 @@ class Feeds:
     def __init__(
         self,
         base: Path | None = None,
-        start: Callable[[registry.Node], subprocess.Popen[str]] = spawn,
+        start: Callable[[registry.Node], subprocess.Popen[bytes]] = spawn,
         local: Callable[[], None] | None = None,
     ) -> None:
         self.base = base or folder()
@@ -136,12 +155,16 @@ class Feeds:
         self.streams: dict[str, _Stream] = {}
         self.ended: dict[str, float] = {}
 
-    def _read(self, name: str, process: subprocess.Popen[str], shown: list[bool]) -> None:
+    def _read(self, name: str, process: subprocess.Popen[bytes], shown: list[bool]) -> None:
         assert process.stdout is not None  # noqa: S101 - narrowing: stdout=PIPE
         path = self.base / "status.d" / name
-        for frame in frames(process.stdout):
-            panel.publish(path, frame)
-            shown[0] = True
+        fd = process.stdout.fileno()
+        try:
+            for frame in frames(inflate(iter(lambda: os.read(fd, 65536), b""))):
+                panel.publish(path, frame)
+                shown[0] = True
+        except (zlib.error, OSError, ValueError):
+            process.kill()  # not a status stream: ended, and started again later
 
     def _stop(self, name: str, now: float) -> None:
         stream = self.streams.pop(name, None)
@@ -245,13 +268,17 @@ class Local:
 
 def setup(home: Path, state: Path) -> bool:
     """On a tileWin desktop: the widget installed (kept current), and a compact card placed
-    once; one the user removed stays removed (`state` remembers it was placed)."""
+    once, only on a desktop without cards of the user's own: a card of ours among theirs takes
+    the cells one of theirs was placed in by itself, and tileWin then drops that one. One the
+    user removed stays removed (`state` remembers it was placed)."""
     if not (home / ".config/tileWin").is_dir():
         return False
     desktop.install_widget(home)
     conf = home / ".config/tileWin/taskbar.conf"
     if state.exists() or not conf.exists():
         return False
+    if re.search(r"^[ \t]*desktop_widgets\s*\{", conf.read_text(encoding="utf-8"), re.M):
+        return False  # the user's desktop: the widget is there to add in tileWin's settings
     placed = desktop.place_card(conf, COMPACT_CARD, "mode compact; source all")
     state.parent.mkdir(parents=True, exist_ok=True)
     state.write_text("placed\n", encoding="utf-8")

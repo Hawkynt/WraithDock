@@ -386,7 +386,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 1
             return 0
         if args.follow:
-            return desktop.follow(sys.stdout)
+            return desktop.follow(sys.stdout.buffer)
         return desktop.run(once=args.once)
     st = state.State()
     match args.command:

@@ -23,10 +23,11 @@ import socket
 import subprocess
 import sys
 import time
+import zlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import BinaryIO
 
 from wraithdock.node import panel
 
@@ -374,7 +375,7 @@ def fresh(path: Path, now: float) -> str | None:
 
 
 def follow(
-    out: TextIO,
+    out: BinaryIO,
     path: Path | None = None,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.time,
@@ -384,9 +385,11 @@ def follow(
     """This node's status once a second on `out`, each followed by `FRAME_END`, for a client's
     widget (PRD-06 DESK-20): the session's status file while its helper writes it, else this
     process samples the node itself (a node with nobody logged in on its screen); that feeder
-    leaves the history to the session's."""
+    leaves the history to the session's. One deflate stream, flushed after each status: a status
+    is mostly the one before, which the window still holds, so a second costs little."""
     path = path or status_path()
     feeder: Feeder | None = None
+    deflate = zlib.compressobj(6)
     try:
         for tick in itertools.count(1):
             text = fresh(path, clock())
@@ -394,7 +397,8 @@ def follow(
                 if feeder is None:
                     feeder = own() if own else Feeder(Path.home(), keep=False)
                 text = feeder.step()
-            out.write(text + FRAME_END)
+            out.write(deflate.compress((text + FRAME_END).encode()))
+            out.write(deflate.flush(zlib.Z_SYNC_FLUSH))
             out.flush()
             if ticks is not None and tick >= ticks:
                 break
