@@ -23,7 +23,7 @@ import socket
 import subprocess
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from wraithdock.node import luks, unlock
@@ -353,7 +353,7 @@ def renew(state: State, client_id: str, port: int = 22) -> dict[str, object]:
     b = bindings(state).get(client_id)
     if b is None:
         raise LookupError("unknown or revoked binding")
-    b = Binding(**(b.__dict__ | {"serial": b.serial + 1}))
+    b = replace(b, serial=b.serial + 1)
     cert = sign(state, b)
     _save(state, b)
     return reply(state, b, cert, port)
