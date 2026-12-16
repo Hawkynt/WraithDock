@@ -343,10 +343,11 @@ def plan(
                 running=True,
             )
         )
-    if t0.kernel != t1.kernel:
+    hibernate = t1.swap == "zram+swapfile"
+    if t0.kernel != t1.kernel or (t0.swap == "zram+swapfile") != hibernate:
         run.append(
             Step(
-                f"the boot menu starts {t1.kernel}",
+                f"the boot menu for {t1.kernel}",
                 (
                     *SELF,
                     "boot-theme",
@@ -357,9 +358,11 @@ def plan(
                     t1.kernel,
                     "--options",
                     OPTIONS,
+                    *(("--hibernate",) if hibernate else ()),
                 ),
             )  # fmt: skip
         )
+    if t0.kernel != t1.kernel:
         out.notes.append(f"kernel {t1.kernel}: {REBOOT}; {t0.kernel} stays installed")
 
     # -- users ------------------------------------------------------------------------------------
@@ -499,6 +502,8 @@ def plan(
             if new.desktop_session
             else []
         )
+        if new.desktop_session == "tilewin":
+            run.append(live(build.tilewin_power_defaults(dev)))
         out.notes.append(f"desktop session {new.desktop_session or 'none'}: {REBOOT}")
 
     out.steps += [

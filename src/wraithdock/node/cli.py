@@ -383,7 +383,13 @@ def desktop(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--version", action="version", version=f"wraithdock-desktop {__version__}")
     p.add_argument("--once", action="store_true", help="draw once and end")
     p.add_argument("--follow", action="store_true", help="the status once a second, for a client")
+    p.add_argument("--seed-power", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args(argv)
+    if args.seed_power:
+        from wraithdock.node import desktop as status
+
+        status.seed_power(Path.home())
+        return 0
     return main(["desktop", *(["--once"] if args.once else []),
                  *(["--follow"] if args.follow else [])])  # fmt: skip
 

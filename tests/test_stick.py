@@ -21,6 +21,7 @@ import pytest
 
 from wraithdock.stick import (
     assets,
+    bootart,
     build,
     cli,
     devices,
@@ -395,6 +396,25 @@ def test_plan_renders_tuning() -> None:
     files = {s.file: s.content for s in steps if s.file}
     assert files["etc/default/scx"].startswith("SCX_SCHEDULER=scx_rusty")
     assert "tmpfs /tmp" not in files["etc/fstab"]
+
+
+def test_disk_swap_enables_hibernation_on_the_stick_only() -> None:
+    options = "root=/dev/mapper/wd-forge rootflags=subvol=@ rw noresume quiet"
+    config = model.with_preset(DEV, "memory-hungry")
+    steps, _ = make_plan(config)
+    theme = next(step for step in steps if "boot-theme" in step.argv)
+    assert "--hibernate" in theme.argv
+    assert steps.index(theme) > next(i for i, step in enumerate(steps) if "mkswapfile" in step.argv)
+    conf = next(step.content for step in steps if step.file == build.LOGIND_POWER)
+    assert "HandlePowerKey=hibernate\n" in conf
+    resume = bootart.resume_options(options, 421)
+    text = bootart.refind_conf(build.boot_entries(config.hostname, "linux"), resume)
+    primary, fallback = [line for line in text.splitlines() if 'options "' in line]
+    assert "resume=/dev/mapper/wd-forge resume_offset=421" in primary
+    assert "noresume" not in primary
+    assert "noresume" in fallback and "resume_offset" not in fallback
+    steps, _ = make_plan()
+    assert "--hibernate" not in next(step.argv for step in steps if "boot-theme" in step.argv)
 
 
 def test_the_stick_keeps_its_profile_for_later_changes() -> None:
@@ -1093,6 +1113,33 @@ def test_a_tilewin_session_starts_the_node_status_helper() -> None:
     assert {"fastfetch", "gcc", "pkgconf"} <= set(packages)
     steps, _ = make_plan(replace(TILE, desktop_session="gnome", display_manager="gdm"))
     assert not any(s.file == "etc/xdg/autostart/wraithdock-desktop.desktop" for s in steps)
+
+
+def test_stick_installs_the_autostart_launcher(tmp_path: Path) -> None:
+    from wraithdock.stick.cli import install_self
+
+    (tmp_path / "usr/bin").mkdir(parents=True)
+    install_self(tmp_path)
+    launcher = tmp_path / "usr/bin/wraithdock-desktop"
+    assert launcher.stat().st_mode & 0o111
+    result = subprocess.run(
+        [sys.executable, str(launcher), "--version"],
+        env=os.environ | {"PYTHONPATH": str(tmp_path / "usr/lib/wraithdock")},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.startswith("wraithdock-desktop ")
+
+
+def test_tilewin_lid_policy_is_seeded_as_the_desktop_user() -> None:
+    steps, _ = make_plan(TILE)
+    logind = next(step.content for step in steps if step.file == build.LOGIND_POWER)
+    for mode in ("", "ExternalPower", "Docked"):
+        assert f"HandleLidSwitch{mode}=ignore\n" in logind
+    seed = next(step for step in steps if "--seed-power" in step.argv)
+    assert seed.argv[-6:] == ("runuser", "-u", "dev", "--", "wraithdock-desktop", "--seed-power")
+    assert steps.index(seed) > next(i for i, s in enumerate(steps) if "check-dkms" in s.argv)
 
 
 def test_the_development_user_logs_in_to_fish() -> None:

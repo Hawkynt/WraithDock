@@ -76,7 +76,8 @@ def test_refind_shows_only_its_entries_and_writes_nothing_to_nvram() -> None:
     assert 'menuentry "wd-forge (previous kernel)" {' in lines
     assert "    loader /vmlinuz-linux-lts" in lines
     assert "    initrd /initramfs-linux-lts-previous.img" in lines
-    assert lines.count('    options "root=/dev/mapper/wd-forge rw quiet splash"') == 2
+    assert '    options "root=/dev/mapper/wd-forge rw quiet splash"' in lines
+    assert '    options "root=/dev/mapper/wd-forge rw quiet splash noresume"' in lines
     for line in lines:  # every picture it names is one the theme ships
         key, _, value = line.strip().partition(" ")
         if key in {"banner", "selection_big", "selection_small"}:

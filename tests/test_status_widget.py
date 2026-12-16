@@ -36,7 +36,7 @@ def harness(tmp_path_factory: pytest.TempPathFactory) -> Path:
     subprocess.run(
         [cc, "-std=gnu17", "-O2", "-Wall", "-Werror", "-I", str(ROOT / "Vendored/tileWin"),
          "-o", str(out), str(widget), str(ROOT / "tests/data/status_widget_harness.c"),
-         *cairo, "-lm"],
+         *cairo, "-lm", "-Wl,--wrap=cairo_show_text"],
         check=True, capture_output=True, text=True,
     )  # fmt: skip
     return out
@@ -166,3 +166,39 @@ def test_a_small_full_card_stays_the_panel(harness: Path, tmp_path: Path) -> Non
     _node_status(tmp_path, "anvil", True)
     head = _draw(harness, tmp_path, tmp_path / "small.png", (200, 20), size=(400, 300))
     assert head[1] > head[0] + 30 and head[1] > head[2] + 30  # green, across the middle
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_small_cards_show_the_metrics_in_the_label_column(
+    harness: Path, tmp_path: Path, legacy: bool
+) -> None:
+    cpu, mem, disk, net = _rows()
+    cpu.detail, cpu.extra = "user 49% · kernel 1%", ("62 °C · 2.4 GHz",)
+    mem.detail, mem.extra = "1.3 GiB of 15.3 GiB", ("cache 6.3 GiB", "zram 0.0 · swap 0.0 GiB")
+    net.detail, net.extra = "in 1 KB/s", ("out 1 KB/s", "Wi-Fi 300 Mbit/s")
+    gpu = panel.Row(
+        "gpu-card1", "GPU", panel.PERCENT, panel.COLORS["gpu"], subtitle="Intel UHD 770"
+    )
+    memory_facts = ("15.3 GiB", "zram 0.0", "swap 0.0 GiB")
+    cpu_name: tuple[str, ...] = ()
+    if not legacy:
+        memory_facts = ("16 GiB", "zram 0/8 GiB", "swap 0/16 GiB")
+        cpu_name = ("Intel Core i5-13500T",)
+        cpu.inline = (*cpu_name, "62 °C", "2.4 GHz")
+        mem.inline = memory_facts
+        net.inline = ("300 Mbit/s",)
+        gpu.inline = (gpu.subtitle,)
+    header = panel.Header(True, "forge is online", ("Find it on the LAN",), "forge")
+    panel.publish(
+        tmp_path / "wraithdock/status", panel.snapshot(header, (cpu, mem, disk, net, gpu))
+    )
+    result = subprocess.run(
+        [str(harness), str(tmp_path / "stats.png"), "400", "300", "20", "20"],
+        env=os.environ | {"XDG_RUNTIME_DIR": str(tmp_path), "HARNESS_TRACE_TEXT": "1"},
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    labels = [line.split("\t", 2) for line in result.stderr.splitlines()]
+    for metric in (*cpu_name, "62 °C", "2.4 GHz", *memory_facts, "300 Mbit/s", "Intel UHD 770"):
+        assert any(14 < float(x) < 154 and metric in text for x, _, text in labels), metric

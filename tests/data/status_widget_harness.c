@@ -10,6 +10,17 @@
 
 extern const struct tw_widget_class tw_widget_class;
 
+void __real_cairo_show_text(cairo_t *cr, const char *text);
+
+void __wrap_cairo_show_text(cairo_t *cr, const char *text) {
+	if (getenv("HARNESS_TRACE_TEXT")) {
+		double x, y;
+		cairo_get_current_point(cr, &x, &y);
+		fprintf(stderr, "%.1f\t%.1f\t%s\n", x, y, text);
+	}
+	__real_cairo_show_text(cr, text);
+}
+
 void tw_widget_redraw(struct tw_widget *w) { (void)w; }
 const char *tw_widget_name(struct tw_widget *w) { (void)w; return "wraithdock-status"; }
 bool tw_widget_on_desktop(struct tw_widget *w) { (void)w; return true; }

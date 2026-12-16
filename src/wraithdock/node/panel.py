@@ -88,7 +88,7 @@ class Series:
 class Row:
     key: str
     title: str
-    kind: str  # PERCENT or RATE
+    kind: str  # PERCENT, RATE, or unavailable
     color: tuple[float, float, float]
     subtitle: str = ""
     detail: str = ""  # the current value in words, under the big number
@@ -96,6 +96,7 @@ class Row:
     style: str = ""  # how the second series is drawn: SPLIT, STACK, PAIR, or not at all
     extra: tuple[str, ...] = ()  # up to two more lines under the detail
     bars: tuple[float, ...] = ()  # one bar each, now: the CPU's cores
+    inline: tuple[str, ...] = ()  # one fact beside the title, two beside the value
 
 
 # Task Manager's colours: CPU blue, memory purple, disk green, network brown, GPU teal.
@@ -148,17 +149,27 @@ def cache(meminfo: str) -> float:
     return max(0, sum(kb.get(k, 0) for k in parts) - kb.get("Shmem", 0)) * 1024.0
 
 
-def swaps(text: str) -> tuple[float, float]:
-    """(zram, other swap) bytes in use, from /proc/swaps."""
-    zram = other = 0.0
+@dataclass(frozen=True)
+class Swap:
+    used: int
+    size: int
+
+    def label(self, name: str) -> str:
+        if not self.size:
+            return f"{name} off"
+        return f"{name} {round(self.used / 2**30, 1):g}/{round(self.size / 2**30, 1):g} GiB"
+
+
+def swaps(text: str) -> tuple[Swap, Swap]:
+    """Used and total bytes, grouped by zram and other swap, from /proc/swaps."""
+    used, size = [0, 0], [0, 0]
     for line in text.splitlines()[1:]:
         parts = line.split()
-        if len(parts) >= 4 and parts[3].isdigit():
-            if parts[0].startswith("/dev/zram"):
-                zram += int(parts[3]) * 1024
-            else:
-                other += int(parts[3]) * 1024
-    return zram, other
+        if len(parts) >= 4 and parts[2].isdigit() and parts[3].isdigit():
+            group = 0 if parts[0].startswith("/dev/zram") else 1
+            size[group] += int(parts[2]) * 1024
+            used[group] += int(parts[3]) * 1024
+    return Swap(used[0], size[0]), Swap(used[1], size[1])
 
 
 def disk_sectors(diskstats: str, name: str) -> tuple[int, int]:
@@ -252,7 +263,7 @@ def net_bytes(netdev: str) -> tuple[int, int]:
 @dataclass(frozen=True)
 class GpuSource:
     key: str  # gpu-card1, gpu-nv0
-    kind: str  # amd (gpu_busy_percent), intel (rc6 residency), nvidia
+    kind: str  # amd (gpu_busy_percent), intel (rc6 residency), nvidia, inventory
     path: str  # the counters' directory, relative to the root; empty for nvidia
     index: str = ""
     vram: bool = False
@@ -303,10 +314,11 @@ class Sampler:
         nvidia: Callable[[], str] | None = None,
         disk: str = "",
         clock: Callable[[], float] = time.monotonic,
-        iw: Callable[[str], str] | None = None,
+        wifi_rate: Callable[[str], int] | None = None,
+        installed_ram: int = 0,
     ) -> None:
         self.root, self.gpus, self.nvidia, self.clock = root, list(gpus), nvidia, clock
-        self.iw = iw
+        self.wifi_rate, self.installed_ram = wifi_rate, installed_ram
         self.disk = disk or root_disk(root)
         self.sensors = find_temperatures(root)
         self.rows = [
@@ -317,11 +329,12 @@ class Sampler:
         ]
         for i, gpu in enumerate(self.gpus):
             name = f"GPU {i}" if len(self.gpus) > 1 else "GPU"
-            self.rows.append(Row(gpu.key, name, PERCENT, COLORS["gpu"]))
+            kind = "unavailable" if gpu.kind == "inventory" else PERCENT
+            self.rows.append(Row(gpu.key, name, kind, COLORS["gpu"]))
             if gpu.vram:
                 self.rows.append(Row(f"{gpu.key}-vram", f"{name} memory", PERCENT, COLORS["vram"]))
         self._last: dict[str, Any] = {}
-        self._link: tuple[float, str] = (-1e9, "")  # (when, text): wifi asks `iw`, not each tick
+        self._link: tuple[float, str, str] = (-1e9, "", "")  # time, link description, speed
 
     def row(self, key: str) -> Row:
         return next(r for r in self.rows if r.key == key)
@@ -347,7 +360,10 @@ class Sampler:
         mem.detail = f"{gib(used)} of {gib(size)}"
         zram, swap = current["swap"]
         mem.extra = (f"cache {gib(current['cache'])}",
-                     f"zram {zram / 2**30:.1f} · swap {gib(swap)}")  # fmt: skip
+                     f"zram {zram.used / 2**30:.1f} · swap {gib(swap.used)}")  # fmt: skip
+        total = self.installed_ram or size
+        mem.inline = (f"{round(total / 2**30, 1):g} GiB" if total else "", zram.label("zram"),
+                      swap.label("swap"))  # fmt: skip
         active = (current["io"] - previous["io"]) / (seconds * 10)
         disk = self.row("disk")
         disk.series.add(min(100.0, max(0.0, active)))
@@ -360,7 +376,9 @@ class Sampler:
         net = self.row("net")
         net.series.add(rx, tx)
         net.detail = f"in {human_rate(rx)}"
-        net.extra = (f"out {human_rate(tx)}", self._link_text(now))
+        link, speed = self._link_status(now)
+        net.extra = (f"out {human_rate(tx)}", link)
+        net.inline = (speed,)
         smi = self._smi()
         for gpu in self.gpus:
             self._gpu(gpu, previous, current, seconds, smi)
@@ -381,6 +399,7 @@ class Sampler:
         if freq := self._frequency():
             facts.append(freq)
         cpu.extra = (" · ".join(f for f in facts if f),)
+        cpu.inline = (cpu.subtitle, *(f for f in facts if f))
 
     def _frequency(self) -> str:
         values = []
@@ -391,22 +410,23 @@ class Sampler:
                 continue
         return f"{sum(values) / len(values) / 1e6:.1f} GHz" if values else ""
 
-    def _link_text(self, now: float) -> str:
-        """The default route's interface and its speed: sysfs for a cable, `iw` for Wi-Fi."""
+    def _link_status(self, now: float) -> tuple[str, str]:
+        """The default route's link description and negotiated speed."""
         if now - self._link[0] < 10:
-            return self._link[1]
+            return self._link[1], self._link[2]
         name = default_route(self._read("proc/net/route"))
-        text = ""
+        text = speed = ""
         if name:
             base = f"sys/class/net/{name}"
-            if (self.root / base / "wireless").exists():
-                rate = wifi_bitrate(self.iw(name)) if self.iw else 0
-                text = f"Wi-Fi {link_speed(rate)}".strip()
+            if any((self.root / base / field).exists() for field in ("wireless", "phy80211")):
+                speed = link_speed(self.wifi_rate(name)) if self.wifi_rate else ""
+                text = f"Wi-Fi {speed}".rstrip()
             else:
-                speed = self._read(f"{base}/speed").strip()
-                text = f"{link_speed(int(speed)) if speed.isdigit() else ''} {name}".strip()
-        self._link = (now, text)
-        return text
+                rate = self._read(f"{base}/speed").strip()
+                speed = link_speed(int(rate)) if rate.isdigit() else ""
+                text = f"{speed} {name}".lstrip()
+        self._link = (now, text, speed)
+        return text, speed
 
     def _gpu(
         self,
@@ -416,22 +436,26 @@ class Sampler:
         seconds: float,
         smi: dict[str, list[float]],
     ) -> None:
-        load, vram, temp = 0.0, None, ""
+        load: float | None = None
+        vram, temp = None, ""
         if gpu.kind == "amd":
-            load = float(self._read(f"{gpu.path}/gpu_busy_percent") or 0)
+            busy = self._read(f"{gpu.path}/gpu_busy_percent").strip()
+            load = float(busy) if busy.isdigit() else None
             used = float(self._read(f"{gpu.path}/mem_info_vram_used") or 0)
             size = float(self._read(f"{gpu.path}/mem_info_vram_total") or 0)
             vram = (used, size)
             temp = _temp(self._read(self.sensors.get(gpu.key, "-")))
-        elif gpu.kind == "intel":
-            idle = current.get(gpu.key, 0) - previous.get(gpu.key, 0)
+        elif gpu.kind == "intel" and gpu.key in current and gpu.key in previous:
+            idle = current[gpu.key] - previous[gpu.key]
             load = 100 - idle / (seconds * 10)
         elif gpu.index in smi:
             load, used, size, *rest = smi[gpu.index]
             vram = (used * 2**20, size * 2**20)
             temp = f"{rest[0]:.0f} °C" if rest else ""
         row = self.row(gpu.key)
-        row.series.add(min(100.0, max(0.0, load)))
+        row.kind = "unavailable" if load is None else PERCENT
+        if load is not None:
+            row.series.add(min(100.0, max(0.0, load)))
         row.extra = (temp,) if temp else ()
         if gpu.vram and vram:
             mem = self.row(f"{gpu.key}-vram")
@@ -469,7 +493,8 @@ class Sampler:
         for gpu in self.gpus:
             if gpu.kind == "intel":
                 text = self._read(f"{gpu.path}/rc6_residency_ms")
-                out[gpu.key] = int(text) if text.strip().isdigit() else 0
+                if text.strip().isdigit():
+                    out[gpu.key] = int(text)
         return out
 
     def save(self, path: Path) -> None:
@@ -547,6 +572,8 @@ def cells(rows: int, lines: int = 3, strips: int = 1) -> tuple[int, int]:
 def big(row: Row) -> str:
     if row.kind == PERCENT:
         return f"{row.series.now:.0f}%"
+    if row.kind == "unavailable":
+        return "—"
     return human_rate(row.series.now + (row.series.now2 if row.style == PAIR else 0.0))
 
 
@@ -570,7 +597,7 @@ def snapshot(header: Header, rows: Sequence[Row]) -> str:
         lines = [row.detail or row.subtitle, *row.extra][:3]
         lines += [""] * (3 - len(lines))
         fields = (_clean(row.title), row.kind, color, _clean(big(row)), row.style,
-                  *(_clean(x) for x in lines))  # fmt: skip
+                  *(_clean(x) for x in lines), *(_clean(x) for x in row.inline[:3]))  # fmt: skip
         out.append("row " + "\t".join(fields))
         for tier, second in zip(reversed(row.series.tiers), reversed(row.series.second),
                                 strict=True):  # fmt: skip

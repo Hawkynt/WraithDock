@@ -116,6 +116,7 @@ def parser() -> argparse.ArgumentParser:
     bt.add_argument("--hostname", required=True)
     bt.add_argument("--kernel", required=True)
     bt.add_argument("--options", required=True)
+    bt.add_argument("--hibernate", action="store_true")
     bb = sub.add_parser("build-sources", help="build source components for a node (#208)")
     bb.add_argument("--stage", type=Path, required=True)
     bb.add_argument("--repositories", default="")
@@ -312,8 +313,8 @@ def create(args: argparse.Namespace) -> int:
 LAUNCHER = """#!/usr/bin/python3
 import sys
 sys.path.insert(0, "/usr/lib/wraithdock")
-from wraithdock.{module}.cli import main
-sys.exit(main())
+from wraithdock.{module}.cli import {entrypoint}
+sys.exit({entrypoint}())
 """
 
 
@@ -331,9 +332,13 @@ def install_self(root: Path) -> None:
         ignore=shutil.ignore_patterns("__pycache__"),
     )
     (lib / "VERSION").write_text(__version__ + "\n")
-    for name, module in (("wraithdock-node", "node"), ("wraithdock", "client")):
+    for name, module, entrypoint in (
+        ("wraithdock-node", "node", "main"),
+        ("wraithdock", "client", "main"),
+        ("wraithdock-desktop", "node", "desktop"),
+    ):
         exe = root / "usr/bin" / name
-        exe.write_text(LAUNCHER.format(module=module))
+        exe.write_text(LAUNCHER.format(module=module, entrypoint=entrypoint))
         exe.chmod(0o755)
 
 
@@ -423,7 +428,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         from wraithdock.stick import bootart
 
         entries = build.boot_entries(args.hostname, args.kernel)
-        bootart.install(args.root, args.hostname, entries, args.options)
+        offset = bootart.swap_offset(args.root) if args.hibernate else None
+        options = bootart.resume_options(args.options, offset)
+        bootart.install(args.root, args.hostname, entries, options)
     elif args.command == "install-self":
         install_self(args.root)
     elif args.command == "build-sources":

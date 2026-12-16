@@ -106,6 +106,7 @@ def test_the_sampler_turns_counters_into_task_manager_values(tmp_path: Path) -> 
     assert values["memory"] == 25.0 and mem.detail.endswith("of 15.3 GiB")
     assert mem.series.now2 == 100 * 2_000_000 / 16_000_000  # cache: buffers+cached+slab-shmem
     assert mem.extra == ("cache 1.9 GiB", "zram 0.5 · swap 1.0 GiB")
+    assert mem.inline == ("15.3 GiB", "zram 0.5/7.7 GiB", "swap 1/8 GiB")
     assert values["disk"] == 25.0  # 500 ms of I/O in 2 s
     assert sampler.row("disk").extra == ("read 1.0 MB/s", "write 2.0 MB/s")  # 512-byte sectors
     net = sampler.row("net")

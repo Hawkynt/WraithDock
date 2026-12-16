@@ -187,7 +187,7 @@ def boot_entries(hostname: str, kernel: str) -> list[bootart.Entry]:
         bootart.Entry(hostname, f"vmlinuz-{kernel}", f"initramfs-{kernel}.img",
                       "os_wraithdock.png"),
         bootart.Entry(f"{hostname} (previous kernel)", f"vmlinuz-{kernel}-previous",
-                      f"initramfs-{kernel}-previous.img", "os_previous.png"),
+                      f"initramfs-{kernel}-previous.img", "os_previous.png", resume=False),
     ]  # fmt: skip
 
 
@@ -279,8 +279,23 @@ done
 """
 
 
+LOGIND_POWER = "etc/systemd/logind.conf.d/60-wraithdock-power.conf"
+
+
 def tuning_files(config: StickConfig) -> dict[str, str]:
-    t, out = config.tuning, {}
+    t = config.tuning
+    out = {
+        LOGIND_POWER: "[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=ignore\n"
+        "HandleLidSwitchDocked=ignore\n",
+    }
+    if t.swap == "zram+swapfile":
+        out[LOGIND_POWER] += "HandlePowerKey=hibernate\n"
+        # The boot entry names the swapfile explicitly. Keep systemd's optional EFI
+        # hibernation location off the host's NVRAM for every disk sleep mode (IMG-03).
+        for mode in ("hibernate", "hybrid-sleep", "suspend-then-hibernate"):
+            out[f"etc/systemd/system/systemd-{mode}.service.d/60-wraithdock-efi.conf"] = (
+                "[Service]\nInaccessiblePaths=-/sys/firmware/efi/efivars\n"
+            )
     if t.swap != "none":
         cap = f"min(ram * {t.zram_fraction}, {t.zram_cap_gib * 1024})"
         out["etc/systemd/zram-generator.conf"] = (
@@ -758,6 +773,8 @@ def plan(
             )
         )
     steps += source_steps(list(selection.aur))
+    if config.desktop_session == "tilewin" and "desktop" in config.workloads:
+        steps.append(tilewin_power_defaults(config.developer.name))
     if containers and config.docker_rootless:  # its user units came with the source builds
         steps += rootless_docker(config.developer.name)
     for asset in selection.assets:
@@ -830,6 +847,7 @@ def plan(
                 config.tuning.kernel,
                 "--options",
                 cmdline(config, ids, serial_console),
+                *(("--hibernate",) if t.swap == "zram+swapfile" else ()),
             ),
         ),  # fmt: skip
         Step("initramfs (generic)", (*chroot, "mkinitcpio", "-P")),
@@ -1252,6 +1270,13 @@ Exec=wraithdock-desktop
 OnlyShowIn=tileWin;
 NoDisplay=true
 """
+
+
+def tilewin_power_defaults(user: str) -> Step:
+    return Step(
+        f"screen-off lid action for {user}'s tileWin session",
+        (*CHROOT, "runuser", "-u", user, "--", "wraithdock-desktop", "--seed-power"),
+    )
 
 
 def autologin(manager: str, user: str, session: str) -> list[Step]:
