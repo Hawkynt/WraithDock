@@ -64,8 +64,14 @@ def parser() -> argparse.ArgumentParser:
         node_arg(sub.add_parser(verb))
     t = node_arg(sub.add_parser("terminal", help="a terminal window on the node (DESK-13)"))
     t.add_argument("--session", default="main")
-    at = node_arg(sub.add_parser("attach", help="the supervised tmux bridge a terminal runs"))
+    at = node_arg(
+        sub.add_parser("attach", help="attach to a node's tmux session or shared Xpra display")
+    )
     at.add_argument("--session", default="main")
+    at.add_argument(
+        "--display", nargs="?", const=attachments.DISPLAY, type=int, default=None,
+        help="attach to this Xpra display instead of tmux (default: 100)",
+    )  # fmt: skip
     fav = node_arg(sub.add_parser("favourite", help="a launcher for one remote app (DESK-12)"))
     fav.add_argument("app")
     fav.add_argument("--remove", action="store_true")
@@ -518,6 +524,28 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return diagnose(reg, node)
             open_terminal(node, args.session)
         elif cmd == "attach":
+            if args.display is not None:
+                if args.display < 0:
+                    raise ValueError(f"invalid display: {args.display}")
+                node = reg.get(args.node)
+                if args.display == attachments.DISPLAY:
+                    if attachments.running(node.id) is None:
+                        with contextlib.suppress(RuntimeError):
+                            ssh.rpc(node, "display")
+                    attach(node)
+                else:
+                    subprocess.Popen(
+                        desktop_attach_argv(node, args.display),
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
+                emit(
+                    args,
+                    {"node": node.alias, "display": args.display},
+                    f"attached {node.alias}:{args.display}",
+                )
+                return 0
             from wraithdock.client import service
 
             return service.terminal(reg, reg.get(args.node), args.session)
@@ -769,7 +797,7 @@ def ssh_argv_tty(node: registry.Node, remote: list[str], tty: bool) -> list[str]
 def desktop_attach_argv(node: registry.Node, display: int) -> list[str]:
     conf = registry.config_home() / "ssh_config"
     return ["xpra", "attach", f"ssh://{node.alias}/{display}", f"--ssh=ssh -F {conf}",
-            "--splash=no"]  # fmt: skip
+            "--splash=no", "--sharing=yes"]  # fmt: skip
 
 
 def resolve_host(host: str) -> str:

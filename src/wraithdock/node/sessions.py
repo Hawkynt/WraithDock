@@ -365,7 +365,7 @@ def desktop_argv(display: int, argv: list[str]) -> list[str]:
     return [
         "systemd-run", "--user", "--collect", f"--unit=wd-desktop-{display}", "--",
         "xpra", "start-desktop", f":{display}", "--daemon=no", "--systemd-run=no", "--mdns=no",
-        "--exit-with-children=yes", f"--start-child={shlex.join(argv)}",
+        "--sharing=yes", "--exit-with-children=yes", f"--start-child={shlex.join(argv)}",
     ]  # fmt: skip
 
 

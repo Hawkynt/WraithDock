@@ -851,7 +851,9 @@ class Manager:
                 (t["name"], "attached" if t.get("attached") == "1" else "detached", "terminal")
                 for t in s.get("tmux", [])
             ]
-            displays = [(f":{d['display']}", d.get("state", ""), "") for d in s.get("displays", [])]
+            displays = [
+                (f":{d['display']}", d.get("state", ""), "display") for d in s.get("displays", [])
+            ]
             jobs = [
                 (j["Id"], f"{j.get('ActiveState')} ({j.get('Result')})", "")
                 for j in s.get("jobs", [])
@@ -870,6 +872,11 @@ class Manager:
                     if kind == "terminal":
                         again = later(self.act, "terminal", "--node-id", node_id, "--session", name)
                         actions.append(("Reattach", again))
+                    elif kind == "display":
+                        again = later(
+                            self.act, "attach", "--node-id", node_id, "--display", name.lstrip(":")
+                        )
+                        actions.append(("Attach", again))
                     actions.append(("Stop remotely…", later(self.confirm_stop, node_id, name)))
                     holder.append(self.row(lb, name, state, "", actions))
             box.show_all()

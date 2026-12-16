@@ -753,9 +753,15 @@ def test_a_desktop_session_is_its_own_display_with_a_quoted_child() -> None:
     argv = sessions.desktop_argv(201, ["xsetroot", "-solid", "red; rm -rf ~"])
     assert argv[:5] == ["systemd-run", "--user", "--collect", "--unit=wd-desktop-201", "--"]
     assert argv[5:7] == ["xpra", "start-desktop"] and ":201" in argv
+    assert "--sharing=yes" in argv
     assert "--start-child=xsetroot -solid 'red; rm -rf ~'" in argv
     assert "--exit-with-children=yes" in argv
     assert sessions.free_display({200, 201, 203}) == 202
+
+
+def test_the_seamless_display_unit_allows_shared_clients() -> None:
+    unit = (Path(sessions.__file__).parent / "units/wraithdock-display@.service").read_text()
+    assert "--sharing=yes" in unit
 
 
 def test_the_pairing_screen_shows_at_once_and_sigterm_closes_the_window(

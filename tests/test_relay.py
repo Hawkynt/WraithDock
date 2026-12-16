@@ -117,3 +117,10 @@ def test_the_relay_draws_with_the_backing_it_paints_frozen_windows_on() -> None:
     argv = xpra_6.attach_argv(["ssh://node/100", "--splash=no"])
     assert argv[:2] == ["xpra", "attach"] and "--opengl=no" in argv
     assert argv[-2:] == ["ssh://node/100", "--splash=no"]
+
+
+def test_the_relay_shares_the_display_with_other_clients() -> None:
+    """Multiple clients attached to the same node share its windows instead of kicking each other
+    off with `new client`."""
+    argv = xpra_6.attach_argv(["ssh://node/100", "--splash=no"])
+    assert "--sharing=yes" in argv
