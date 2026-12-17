@@ -33,7 +33,7 @@ Make bound nodes feel like part of the local desktop. That means a node manager 
 | ID | Requirement |
 | --- | --- |
 | DESK-13 | **MUST** open terminals in the configured local emulator, running `wraithdock attach --node-id <uuid> --session <name>`. That bridge supervises `ssh -t … tmux new-session -A -s <name>`, with tmux letting a program's copy (OSC 52) through, and puts each copy on this computer's clipboard (`wl-copy`, else `xclip`/`xsel`), since VTE terminals ignore OSC 52; a request to read the clipboard is never answered. |
-| DESK-14 | **MUST** keep the terminal window open when ssh dies. The bridge shows an inline status line ("offline since 14:02 — retrying"), discards input while offline (never queues it) and reattaches to the same tmux session. |
+| DESK-14 | **MUST** keep the terminal window open when ssh dies. In every terminal emulator the last picture turns grey (its palette with OSC 4/10/11, RGB colours with DECCARA where the terminal has it) under one still box in its middle: the session and node, when the connection was lost and why, that it reconnects by itself (as RLY-02). An attempt gives up after 10 s without an answer. Attempts to reconnect write nothing and the box is drawn again only when what it says changes. Input is discarded while offline, attempts included (never queued); Ctrl+C closes the window. It reattaches to the same tmux session, with its colours back. |
 | DESK-15 | **SHOULD** offer an embedded VTE terminal mode that desaturates the surface while offline, for emulators that cannot do this. |
 | DESK-16 | **MUST** let tmux keep scrollback on the node. After reattach the user sees the current pane content. |
 
