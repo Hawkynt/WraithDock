@@ -97,6 +97,7 @@ Each step has a GitHub issue (linked after its number) and is one or a few PRs t
 - [x] **4.7** [#60](https://github.com/Hawkynt/WraithDock/issues/60) `--screenshot-demo` mechanism with a fake backend. Produce all scenarios except the disconnected window. [DESK-17, 18]
 - [x] **4.8** [#61](https://github.com/Hawkynt/WraithDock/issues/61) Client restart, IP change, node reboot scenarios. [CLI AC-2..5]
 - [x] **4.9** [#62](https://github.com/Hawkynt/WraithDock/issues/62) `wraithdock-client` user unit; package both halves in the PKGBUILD; `namcap` clean. [REL-11]
+- [x] **4.11** [#254](https://github.com/Hawkynt/WraithDock/issues/254) Terminals: grey picture and one still box while the node is out of reach, in any emulator; invisible reconnects, no replayed keys. [DESK-14]
 
 **Gate 4 (M3):** online/offline icons, meaningful click errors, tmux reattach, two nodes at once, client restart with nothing lost.
 

@@ -762,8 +762,10 @@ def configure_argv(node_id: str) -> list[str]:
     return [*head, "wizard", "--node", node_id]
 
 
-def ssh_argv_tty(node: registry.Node, remote: list[str], tty: bool) -> list[str]:
-    return ssh.ssh_argv(node, *remote, tty=tty, batch=False)
+def ssh_argv_tty(
+    node: registry.Node, remote: list[str], tty: bool, batch: bool = False
+) -> list[str]:
+    return ssh.ssh_argv(node, *remote, tty=tty, batch=batch)
 
 
 def desktop_attach_argv(node: registry.Node, display: int) -> list[str]:
