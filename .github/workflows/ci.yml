@@ -26,7 +26,7 @@ jobs:
     uses: Hawkynt/RepositoryTemplate/.github/workflows/polyglot-ci.yml@v1
     with:
       tier: full
-      projects: '[{"language":"python","path":".","lint":"python -m ruff check . && python -m ruff format --check . && python -m mypy","test":"python -m pytest -m \"not (os_integration or end_to_end or performance)\" --junitxml=\"$TEST_RESULTS_DIR/pytest-full.xml\""}]'
+      projects: '[{"language":"python","path":".","lint":"python -m ruff check . && python -m ruff format --check . && python -m mypy","test":"sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb x11-xkb-utils cryptsetup-bin python3-gi python3-gi-cairo gir1.2-gtk-3.0 && python -m pytest -m \"not (os_integration or end_to_end or performance)\" --junitxml=\"$TEST_RESULTS_DIR/pytest-full.xml\""}]'
       # The README follows the house convention and its screenshots are generated (CHECKLIST 8.8).
       repo-readme: true
       repo-readme-gui: true
