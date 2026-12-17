@@ -506,7 +506,7 @@ def desktop_argv(display: int, argv: list[str]) -> list[str]:
         f"--property=UnsetEnvironment={' '.join(OWN_DESKTOP)}", "--",
         "xpra", "start-desktop", f":{display}", "--daemon=no", "--systemd-run=no", "--mdns=no",
         "--opengl=no",  # as wraithdock-display@.service, which says why
-        "--exit-with-children=yes", f"--start-child={shlex.join(argv)}",
+        "--sharing=yes", "--exit-with-children=yes", f"--start-child={shlex.join(argv)}",
     ]  # fmt: skip
 
 

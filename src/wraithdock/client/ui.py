@@ -988,6 +988,10 @@ class Manager:
                         self.act, "terminal", "--node-id", node_id, "--session", r.reattach
                     )
                     actions.append(("Reattach", again))
+                elif r.stop.startswith("display:"):
+                    number = r.stop.partition(":")[2]
+                    again = later(self.act, "attach", "--node-id", node_id, "--display", number)
+                    actions.append(("Attach", again))
                 actions.append(("Stop remotely…", later(self.confirm_stop, node_id, r)))
                 holder.append(self.row(lb, r.name, r.state, "", actions))
         box.show_all()

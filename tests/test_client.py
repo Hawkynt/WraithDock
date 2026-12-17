@@ -781,3 +781,37 @@ def test_a_terminal_app_opens_a_terminal_here_on_its_session(
     reply["session"] = "gui:100:blender"
     assert cli.main(["--json", "run", "forge", "--app", "blender.desktop"]) == 0
     assert opened == [(node.id, "btop-1a2b")]  # a window app needs no terminal
+
+
+def test_attach_display_shares_seamless_and_desktop_displays(
+    reg: registry.Registry, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A second client attaches to an already-running display without launching another app, and
+    both seamless and desktop attaches opt into Xpra sharing."""
+    node = bound()
+    reg.save(node)
+    assert "--sharing=yes" in cli.desktop_attach_argv(node, 201)
+
+    monkeypatch.setattr(registry, "Registry", lambda: reg)
+    seen: list[str] = []
+    monkeypatch.setattr(attachments, "running", lambda _id: None)
+
+    def rpc(
+        n: registry.Node, op: str, body: dict[str, object] | None = None, timeout: float = 20
+    ) -> dict[str, object]:
+        seen.append(op)
+        return {"v": 1, "display": 100}
+
+    monkeypatch.setattr(ssh, "rpc", rpc)
+    monkeypatch.setattr(cli, "attach", lambda n: seen.append(f"relay:{n.id}"))
+    spawned: list[list[str]] = []
+    monkeypatch.setattr(subprocess, "Popen", lambda argv, **k: spawned.append(argv))
+
+    assert cli.main(["--json", "attach", "forge", "--display"]) == 0
+    assert seen == ["display", f"relay:{node.id}"]
+    assert json.loads(capsys.readouterr().out) == {"node": node.alias, "display": 100}
+
+    assert cli.main(["--json", "attach", "forge", "--display", "201"]) == 0
+    assert spawned == [cli.desktop_attach_argv(node, 201)]
+    assert json.loads(capsys.readouterr().out) == {"node": node.alias, "display": 201}
+    assert cli.main(["attach", "forge", "--display", "-1"]) == 2

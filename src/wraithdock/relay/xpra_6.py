@@ -608,10 +608,11 @@ def paint_box(context: Any, width: int, height: int, lines: list[str]) -> None: 
 
 
 def attach_argv(argv: list[str]) -> list[str]:
-    """`xpra attach` for the relay: reconnecting is the relay's own job (RLY-04), and the windows
-    draw through the cairo backing, the one the frozen picture is painted on (RLY-02); Xpra's
-    OpenGL backing, taken wherever GLX works, bypasses it."""
-    return ["xpra", "attach", "--reconnect=no", "--opengl=no", *argv]
+    """`xpra attach` for the relay: reconnecting is the relay's own job (RLY-04), multiple clients
+    share the node's windows simultaneously, and the windows draw through the cairo backing, the
+    one the frozen picture is painted on (RLY-02); Xpra's OpenGL backing, taken wherever GLX works,
+    bypasses it."""
+    return ["xpra", "attach", "--reconnect=no", "--opengl=no", "--sharing=yes", *argv]
 
 
 def main(argv: list[str]) -> int:  # pragma: no cover - the process the client service starts

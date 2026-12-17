@@ -11,6 +11,6 @@ Description=WraithDock Xpra display :%i
 [Service]
 UnsetEnvironment=WAYLAND_DISPLAY SWAYSOCK I3SOCK TILEWINSOCK
 ExecStartPre=/bin/sh -c 'cat /proc/sys/kernel/random/uuid > %t/wd-display-%i.id'
-ExecStart=/usr/bin/xpra start :%i --daemon=no --systemd-run=no --exit-with-client=no --exit-with-children=no --mdns=no --opengl=no
+ExecStart=/usr/bin/xpra start :%i --daemon=no --systemd-run=no --exit-with-client=no --exit-with-children=no --mdns=no --opengl=no --sharing=yes
 ExecStopPost=/bin/rm -f %t/wd-display-%i.id
 Restart=no
