@@ -1175,3 +1175,41 @@ def test_a_dead_display_does_not_empty_the_list(
     monkeypatch.setattr(sessions, "windows", lambda _d: set())
     assert [d["display"] for d in sessions.sessions(tmp_path)["displays"]] == [100]
     assert 12 <= waits["xpra list"] < 20  # the client gives the whole request 20 s
+
+
+def test_a_workload_is_added_with_a_full_upgrade_never_from_stale_package_lists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PROF-15: the mirror keeps only the newest versions, so the lists of the day the stick was
+    built lead to 404s; fresh lists without the upgrade would be a partial one (PROF-10)."""
+    from wraithdock.node import updates
+
+    logged: list[str] = []
+    ran: list[list[str]] = []
+    monkeypatch.setattr(updates, "log", lambda message, run=None: logged.append(message))
+    monkeypatch.setattr(updates, "record", lambda action, names: None)
+
+    def fake(argv: list[str], check: bool = False) -> subprocess.CompletedProcess[str]:
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def snapshot(run: object) -> str:
+        ran.append(["snapshot"])
+        return "/.snapshots/@-pre-update-1"
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    monkeypatch.setattr(updates, "pre_update_snapshot", snapshot)
+    run = FakeRun({"pacman -Qu": ["linux 7.3.8-1 -> 7.3.9-1\n"]})
+    assert updates.workloads_change("add", ["go"], run) == 0
+    assert ran[:2] == [["pacman", "-Sy"], ["snapshot"]]
+    assert ran[2][:3] == ["pacman", "-Su", "--needed"] and "go" in ran[2]
+    assert any("this update changes linux" in m for m in logged)  # PROF-11
+
+    ran.clear()
+
+    def broken(run: object) -> str:
+        raise RuntimeError("pre-update snapshot failed: no space")
+
+    monkeypatch.setattr(updates, "pre_update_snapshot", broken)
+    assert updates.workloads_change("add", ["go"], run) == 1
+    assert ran == [["pacman", "-Sy"]]  # without the way back nothing is upgraded

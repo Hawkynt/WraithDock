@@ -246,6 +246,14 @@ def watched(packages: list[str]) -> list[str]:
     return [p for p in packages if p in WATCHED or p.startswith("xpra")]
 
 
+def warning(risky: list[str]) -> str:
+    return (
+        f"this update changes {', '.join(risky)}. Running sessions keep the old versions "
+        "until they end; a kernel change takes effect at the next boot, which you choose. "
+        "The previous kernel stays bootable."
+    )
+
+
 def pre_update_snapshot(run: Run = _run, now: Callable[[], float] = time.time) -> str:
     """PROF-12: a read-only snapshot of / before the upgrade, where @snapshots is mounted.
 
@@ -273,11 +281,7 @@ def system(confirm: Callable[[str], bool], run: Run = _run, unattended: bool = F
         log("system: up to date", run)
         return 0
     if risky := watched(todo):
-        message = (
-            f"this update changes {', '.join(risky)}. Running sessions keep the old versions "
-            "until they end; a kernel change takes effect at the next boot, which you choose. "
-            "The previous kernel stays bootable."
-        )
+        message = warning(risky)
         log(f"system: warning: {message}", run)
         if not unattended and not confirm(message + "\nContinue? [y/N] "):
             log("system: cancelled", run)
@@ -302,6 +306,23 @@ def ask(prompt: str) -> bool:
 # -- workloads on a running node (PROF-15) -------------------------------------------------------
 
 
+def install(packages: list[str], run: Run = _run) -> int:
+    """With a full upgrade: the mirror no longer has the versions in the stick's old package
+    lists, and fresh lists alone would make it a partial one. pacman itself asks to proceed."""
+    sync = subprocess.run(["pacman", "-Sy"], check=False)
+    if sync.returncode:
+        return sync.returncode
+    if risky := watched(pending(run)):
+        log(f"workloads: warning: {warning(risky)}", run)
+    try:
+        if snap := pre_update_snapshot(run):
+            log(f"workloads: snapshot {snap}", run)
+    except RuntimeError as e:
+        log(f"workloads: {e}; nothing was installed", run)
+        return 1
+    return subprocess.run(["pacman", "-Su", "--needed", *packages], check=False).returncode
+
+
 def workloads_change(action: str, names: list[str], run: Run = _run) -> int:
     from wraithdock.stick import workloads
     from wraithdock.stick.model import StickConfig, User
@@ -317,7 +338,7 @@ def workloads_change(action: str, names: list[str], run: Run = _run) -> int:
     core = workloads.resolve(StickConfig("x", (User("x"),), workloads=("core",)), catalog)
     packages = sorted(set(chosen.packages) - set(core.packages))
     if action == "add":
-        code = subprocess.run(["pacman", "-S", "--needed", *packages], check=False).returncode
+        code = install(packages, run)
         if code == 0 and chosen.services:
             run(["systemctl", "enable", "--now", *chosen.services])
     else:

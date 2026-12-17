@@ -1683,3 +1683,12 @@ def test_every_stick_with_remote_windows_has_a_file_and_a_task_manager() -> None
     assert "wd:tanksmanager" not in workloads.resolve(without, workloads.catalog()).aur
     for spec in chosen:
         assert Path(sources.parse(spec).location, "PKGBUILD").is_file()
+
+
+def test_a_stick_does_not_listen_for_llmnr() -> None:
+    """NODE-04, PROF-19: Avahi does the discovery; systemd-resolved's default would open port
+    5355 on every network the stick visits."""
+    target = build.Target("x.img", 2**35, image=True)
+    steps = build.plan(DEV, workloads.resolve(DEV, workloads.catalog()), target, build.Ids())
+    files = {s.file: s.content for s in steps if s.file}
+    assert files["etc/systemd/resolved.conf.d/50-wraithdock.conf"] == "[Resolve]\nLLMNR=no\n"

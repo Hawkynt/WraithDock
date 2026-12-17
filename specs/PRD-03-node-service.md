@@ -28,7 +28,7 @@ The node side of WraithDock: a small system service plus SSH forced-command entr
 
 | ID | Requirement |
 | --- | --- |
-| NODE-04 | **MUST** publish `_wraithdock._tcp` via an Avahi static service file, with the port set to sshd's port, over IPv4 and IPv6. |
+| NODE-04 | **MUST** publish `_wraithdock._tcp` via an Avahi static service file, with the port set to sshd's port, over IPv4 and IPv6. On a stick Avahi is the only responder: systemd-resolved's LLMNR is off, so beyond localhost only sshd accepts connections unless the user opens a service. |
 | NODE-05 | **MUST** publish TXT keys: `v` (schema), `id` (UUID), `name`, `os`, `arch`, `cpu`, `cores`, `mem`, `gpu` (coarse class), `disk` (coarse), `enroll` (0/1). Each string ≤ 255 bytes, total ≤ 1 KiB, with no usernames, serials or MACs. |
 | NODE-06 | **MUST** allow disabling detail keys (`discovery.details = false` leaves only `v`, `id`, `enroll`) and disabling advertisement entirely. |
 | NODE-07 | **MUST** rewrite the service file atomically and only when it changes. Avahi reloads it itself. |
