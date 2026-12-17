@@ -125,9 +125,10 @@ def parse(workload_id: str, text: str) -> Workload:
     lists = {k: tuple(v) for k, v in data.items() if isinstance(v, list)}
     if bad := set(lists.get("repositories", ())) - set(REPOSITORIES):
         raise ValueError(f"workload {workload_id}: unknown repositories {sorted(bad)}")
+    data.update(lists)
     return Workload(
         id=workload_id,
-        **(data | lists),
+        **data,
         assets=assets,
         first_boot=first_boot,
         licences=licences,

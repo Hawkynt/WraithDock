@@ -41,5 +41,9 @@ def test_a_pkgbuild_builds_in_a_clean_chroot_then_comes_from_the_cache(
         assert built["wd-hello"]["kind"] == "dir"
         assert list(built["wd-hello"]["packages"]) == ["wd-hello-1-1-any.pkg.tar.zst"]
         assert (work / "root2/var/cache/wd-built/wd-hello-1-1-any.pkg.tar.zst").exists()
-        assert (work / "root1/var/lib/wraithdock/build-logs/wd-hello.log").stat().st_size > 0
-        assert (work / "root2/var/lib/wraithdock/build-logs/wd-hello.log").stat().st_size == 0
+        logs = [
+            (work / root / "var/lib/wraithdock/build-logs/wd-hello.log").read_text()
+            for root in ("root1", "root2")
+        ]
+        # the second log holds the clean chroot's update and no build
+        assert ["Making package: wd-hello" in log for log in logs] == [True, False]

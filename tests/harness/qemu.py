@@ -147,6 +147,9 @@ class Machine:
         self.send("dev\n")
         self.expect("Password:")
         self.send(PASSWORD + "\n")
+        # fish is the login shell (IMG-27); the tests' commands are written for bash
+        self.expect(r"\x1b\[m> |\$ $", 120)
+        self.send("exec bash --login\n")
         self.expect(r"\$ $", 60)
         self.run(f"printf '%s\\n' '{PASSWORD}' | sudo -S -p '' true 2>/dev/null")  # the lecture
         self.run("unalias -a")  # grep --color=auto and friends write escapes into the results
