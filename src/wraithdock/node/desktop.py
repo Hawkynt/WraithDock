@@ -20,7 +20,6 @@ import re
 import shutil
 import signal
 import socket
-import subprocess
 import sys
 import time
 import zlib
@@ -29,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-from wraithdock.node import panel
+from wraithdock.node import panel, tools
 
 # Lines whose values keep changing (the graphs show them) or that "Find it" already says.
 DROP = (
@@ -249,11 +248,7 @@ def place_card(conf: Path, size: tuple[int, int], options: str = "") -> bool:
 
 
 def _out(argv: Sequence[str]) -> str:
-    try:
-        done = subprocess.run(list(argv), capture_output=True, text=True, timeout=20, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-    return done.stdout if done.returncode == 0 else ""
+    return tools.output(argv, must_succeed=True)
 
 
 def _probe() -> Net:
@@ -317,7 +312,7 @@ class Feeder:
         text = panel.snapshot(self.head, self.sampler.rows)
         if self.ticks % 5 == 0:
             if time.monotonic() - self.stamp > FULL_EVERY:
-                self.lines = summary(_out(["fastfetch", "--pipe", "--logo", "none"]))
+                self.lines = summary(_out(["fastfetch", "--pipe", "--logo", "none"])) or self.lines
                 self.stamp = time.monotonic()
             self.head = self._head()
         if self.keep and self.ticks % 60 == 0:

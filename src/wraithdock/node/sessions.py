@@ -22,13 +22,12 @@ from pathlib import Path
 from typing import Any
 
 from wraithdock import __version__
+from wraithdock.node import tools
+from wraithdock.node.tools import TOOL_WAIT
 
 DISPLAY = 100
 REMOTE_ARGS = Path("/usr/share/wraithdock/remote-args.json")  # from the workloads (NODE-11)
 FIELD_CODE = re.compile(r"^%[fFuUdDnNickvm]$")
-
-
-TOOL_WAIT = 10.0  # s: what one tool may take before its part of the answer stays empty
 
 
 # `xpra list` asks every socket twice when a display has died, about 10 s in all; the client
@@ -37,22 +36,7 @@ LIST_WAIT = 15.0
 
 
 def _run(*argv: str, timeout: float = TOOL_WAIT) -> str:
-    """The tool's output, or "" when it is missing or hangs. A tool can block in the kernel where
-    not even SIGKILL ends it (`lspci` on a device that does not wake up), so it is left behind
-    rather than waited for, and holds none of this process's descriptors: sshd keeps a session
-    open until they are closed, and refuses new ones after ten."""
-    try:
-        tool = subprocess.Popen(
-            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, errors="replace",
-        )  # fmt: skip
-    except OSError:
-        return ""
-    try:
-        return tool.communicate(timeout=timeout)[0]
-    except subprocess.TimeoutExpired:
-        tool.kill()
-        return ""
+    return tools.output(argv, timeout)
 
 
 def inventory() -> dict[str, Any]:

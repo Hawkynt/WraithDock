@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from wraithdock.common import records
-from wraithdock.node import cli, discovery, luks, sessions, state, trust, unlock
+from wraithdock.node import cli, discovery, luks, sessions, state, tools, trust, unlock
 
 
 @pytest.fixture
@@ -1167,7 +1167,7 @@ def test_a_dead_display_does_not_empty_the_list(
     """`xpra list` asks the socket of a dead display again and takes about 10 s for it."""
     waits: dict[str, float] = {}
 
-    def run(*argv: str, timeout: float = sessions.TOOL_WAIT) -> str:
+    def run(*argv: str, timeout: float = tools.TOOL_WAIT) -> str:
         waits[" ".join(argv[:2])] = timeout
         return "\tLIVE session at :100\n" if argv == ("xpra", "list") else ""
 
