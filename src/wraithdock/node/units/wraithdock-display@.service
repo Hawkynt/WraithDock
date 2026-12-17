@@ -1,10 +1,16 @@
 # One Xpra display per instance (PRD-03 NODE-03, NODE-13): a fresh instance ID on every start, no
 # automatic restart after the user ends it, independent of any client or SSH login.
+# Its apps must not reach the node's own desktop session: a file dialog asked of that session's
+# portal opens on the node's screen and blocks the app here. Xpra gives them a session bus of
+# their own, which its OpenGL probe can take away again: it restores an environment it copied
+# before the bus was there (xpra 6.4, load_opengl). The probe only fills in `xpra info`, so it is
+# off; apps use OpenGL on the display as before.
 [Unit]
 Description=WraithDock Xpra display :%i
 
 [Service]
+UnsetEnvironment=WAYLAND_DISPLAY SWAYSOCK I3SOCK TILEWINSOCK
 ExecStartPre=/bin/sh -c 'cat /proc/sys/kernel/random/uuid > %t/wd-display-%i.id'
-ExecStart=/usr/bin/xpra start :%i --daemon=no --systemd-run=no --exit-with-client=no --exit-with-children=no --mdns=no --sharing=yes
+ExecStart=/usr/bin/xpra start :%i --daemon=no --systemd-run=no --exit-with-client=no --exit-with-children=no --mdns=no --opengl=no --sharing=yes
 ExecStopPost=/bin/rm -f %t/wd-display-%i.id
 Restart=no

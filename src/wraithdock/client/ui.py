@@ -21,7 +21,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from contextlib import suppress
-from dataclasses import fields
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
@@ -98,8 +98,12 @@ class Backend:
         return self.rows("apps", "--node-id", node_id)
 
     def sessions(self, node_id: str) -> Row:
+        """Raises RuntimeError with the reason when the node does not answer: an empty list
+        would say that nothing runs there."""
         code, out = self.verb("sessions", "--node-id", node_id)
-        data = json.loads(out) if code == 0 and out else {}
+        if code:
+            raise RuntimeError(out.strip() or f"no answer ({code})")
+        data = json.loads(out) if out else {}
         return data if isinstance(data, dict) else {}
 
     def preferences(self) -> prefs.Settings:
@@ -197,8 +201,27 @@ class DemoBackend(Backend):
         _app("wraithdock-claude.desktop", "Claude Code", "Development", "", terminal=True),
     ]
     SESSIONS = {
-        "tmux": [{"name": "main", "attached": "1"}, {"name": "build", "attached": "0"}],
+        "tmux": [
+            {"name": "main", "attached": "1", "command": "nvim"},
+            {"name": "btop-36a8", "attached": "0", "command": "btop"},
+        ],
         "displays": [{"display": 100, "state": "live", "instance": "a41c"}],
+        "apps": [
+            {
+                "id": "app:100:4211:901",
+                "display": 100,
+                "pid": 4211,
+                "command": "NotepadNext",
+                "windows": ["build.log - Notepad Next"],
+            },
+            {
+                "id": "app:100:4377:955",
+                "display": 100,
+                "pid": 4377,
+                "command": "blender",
+                "windows": [],
+            },
+        ],
         "jobs": [
             {"Id": "wd-job-cargo-test.service", "ActiveState": "active", "Result": "success"},
             {"Id": "wd-job-nightly-backup.service", "ActiveState": "failed", "Result": "exit-code"},
@@ -236,6 +259,60 @@ class DemoBackend(Backend):
 
     def save(self, value: prefs.Settings) -> None:
         pass
+
+
+# -- the sessions of a node (DESK-04) ------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SessionRow:
+    stop: str  # what NODE-12's `stop` takes
+    name: str
+    state: str
+    reattach: str = ""  # the tmux session a terminal opens again
+
+
+DESKTOP_DISPLAYS = range(200, 300)  # whole desktops; single windows are on the displays below
+
+
+def session_groups(reply: Row) -> list[tuple[str, list[SessionRow]]]:
+    """The node's `sessions` reply as the page lists it. Node software before NODE-09 named the
+    apps and the running commands sends neither."""
+    apps = []
+    for a in reply.get("apps", []):
+        titles = [str(t) for t in a.get("windows", []) if t]
+        where = f"{a['command']}  ·  process {a['pid']} on :{a['display']}"
+        where += "" if a.get("windows") else "  ·  no window"
+        apps.append(SessionRow(str(a["id"]), ", ".join(titles) or str(a["command"]), where))
+    terminals = []
+    for t in reply.get("tmux", []):
+        state = "detached" if str(t.get("attached", "0")) == "0" else "attached"
+        state += f"  ·  runs {t['command']}" if t.get("command") else ""
+        terminals.append(SessionRow(f"tui:{t['name']}", t["name"], state, t["name"]))
+    displays = [
+        SessionRow(
+            f"{'desktop' if d['display'] in DESKTOP_DISPLAYS else 'display'}:{d['display']}",
+            f":{d['display']}",
+            str(d.get("state", "")),
+        )
+        for d in reply.get("displays", [])
+    ]
+    jobs = [
+        SessionRow(f"job:{j['Id']}", j["Id"], f"{j.get('ActiveState')} ({j.get('Result')})")
+        for j in reply.get("jobs", [])
+    ]
+    return [
+        ("Apps", apps),
+        ("Terminals (tmux)", terminals),
+        ("Displays (Xpra)", displays),
+        ("Jobs", jobs),
+    ]
+
+
+def first_node(nodes: list[Row]) -> str:
+    """The node a page opens on: the first that is online, else the first."""
+    online = [n for n in nodes if n.get("state") == "online"]
+    return str((online or nodes)[0]["id"]) if nodes else ""
 
 
 # -- the window ----------------------------------------------------------------------------------
@@ -702,6 +779,7 @@ class Manager:
         self.stack.add_titled(self.apps_page(), "apps", "Apps")
         self.stack.add_titled(self.sessions_page(), "sessions", "Sessions")
         self.stack.add_titled(self.settings_page(), "settings", "Settings")
+        self.stack.connect("notify::visible-child-name", lambda *_: self.page_shown())
         self.win.add(self.stack)
         self.win.connect("destroy", lambda *_: gtk.main_quit())
 
@@ -839,50 +917,84 @@ class Manager:
         return scroll
 
     def sessions_page(self) -> Any:
+        gtk = self.Gtk
         scroll, box = self.page()
-        shown: list[Any] = []
-
-        def fill(node_id: str) -> None:
-            for old in shown:
-                box.remove(old)
-            shown.clear()
-            s = self.backend.sessions(node_id)
-            terminals = [
-                (t["name"], "attached" if t.get("attached") == "1" else "detached", "terminal")
-                for t in s.get("tmux", [])
-            ]
-            displays = [
-                (f":{d['display']}", d.get("state", ""), "display") for d in s.get("displays", [])
-            ]
-            jobs = [
-                (j["Id"], f"{j.get('ActiveState')} ({j.get('Result')})", "")
-                for j in s.get("jobs", [])
-            ]
-            for title, items in (
-                ("Terminals (tmux)", terminals),
-                ("Displays (Xpra)", displays),
-                ("Jobs", jobs),
-            ):
-                shown.append(self.heading(box, title))
-                lb = self.listbox(box)
-                shown.append(lb)
-                for name, state, kind in items:
-                    holder: list[Any] = []  # the row, once built: "hide" removes it here only
-                    actions = [("Hide locally", later(_hide, holder))]
-                    if kind == "terminal":
-                        again = later(self.act, "terminal", "--node-id", node_id, "--session", name)
-                        actions.append(("Reattach", again))
-                    elif kind == "display":
-                        again = later(
-                            self.act, "attach", "--node-id", node_id, "--display", name.lstrip(":")
-                        )
-                        actions.append(("Attach", again))
-                    actions.append(("Stop remotely…", later(self.confirm_stop, node_id, name)))
-                    holder.append(self.row(lb, name, state, "", actions))
-            box.show_all()
-
-        self.sessions_combo = self.node_picker(box, fill)
+        top = gtk.Box(spacing=8)
+        box.pack_start(top, False, False, 0)
+        self.sessions_combo = self.node_picker(top, lambda _id: self.load_sessions())
+        again = gtk.Button(label="Refresh")
+        again.connect("clicked", _clicked, self.load_sessions)
+        top.pack_start(again, False, False, 0)
+        self.sessions_note = gtk.Label(xalign=0, wrap=True, no_show_all=True)
+        box.pack_start(self.sessions_note, False, False, 0)
+        self.sessions_box = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=12)
+        box.pack_start(self.sessions_box, False, False, 0)
+        self.sessions_asked = 0  # counts requests: only the latest answer is shown
         return scroll
+
+    def page_shown(self) -> None:
+        """What runs on a node changes by itself: the Sessions page asks again when it opens."""
+        if self.stack.get_visible_child_name() != "sessions":
+            return
+        if self.sessions_combo.get_active_id():
+            self.load_sessions()
+        else:  # selecting one loads it
+            self.sessions_combo.set_active_id(first_node(self.backend.nodes()))
+
+    def say(self, text: str) -> None:
+        self.sessions_note.set_text(text)
+        self.sessions_note.set_visible(bool(text))
+
+    def load_sessions(self, failed: str = "") -> None:
+        """Asks the node off the UI thread: one that does not answer takes a while to say so.
+        `failed` is what went wrong just before, and stays above the new list."""
+        from gi.repository import GLib
+
+        node_id = self.sessions_combo.get_active_id() or ""
+        if not node_id:
+            return
+        self.sessions_asked += 1
+        asked = self.sessions_asked
+        self.say(failed or "Asking the node…")
+
+        def work() -> None:
+            reply: Row | None = None
+            try:
+                reply, error = self.backend.sessions(node_id), ""
+            except (RuntimeError, ValueError, OSError) as e:
+                error = f"The node did not answer: {e}"
+            GLib.idle_add(done, reply, error)
+
+        def done(reply: Row | None, error: str) -> bool:
+            if asked == self.sessions_asked:
+                self.say("\n".join(t for t in (failed, error) if t))
+                self.fill_sessions(node_id, reply)
+            return False
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def fill_sessions(self, node_id: str, reply: Row | None) -> None:
+        box = self.sessions_box
+        for old in box.get_children():
+            box.remove(old)
+        for title, rows in session_groups(reply) if reply is not None else ():
+            self.heading(box, title)
+            lb = self.listbox(box)
+            for r in rows:
+                holder: list[Any] = []  # the row, once built: "hide" removes it here only
+                actions = [("Hide locally", later(_hide, holder))]
+                if r.reattach:
+                    again = later(
+                        self.act, "terminal", "--node-id", node_id, "--session", r.reattach
+                    )
+                    actions.append(("Reattach", again))
+                elif r.stop.startswith("display:"):
+                    number = r.stop.partition(":")[2]
+                    again = later(self.act, "attach", "--node-id", node_id, "--display", number)
+                    actions.append(("Attach", again))
+                actions.append(("Stop remotely…", later(self.confirm_stop, node_id, r)))
+                holder.append(self.row(lb, r.name, r.state, "", actions))
+        box.show_all()
 
     def settings_page(self) -> Any:
         gtk = self.Gtk
@@ -1104,19 +1216,40 @@ class Manager:
         page.show_all()
         self.stack.set_visible_child(page)
 
-    def confirm_stop(self, node_id: str, session: str) -> None:
+    def confirm_stop(self, node_id: str, session: SessionRow) -> None:
         gtk = self.Gtk
         d = gtk.MessageDialog(
             transient_for=self.win,
             modal=True,
             message_type=gtk.MessageType.QUESTION,
             buttons=gtk.ButtonsType.OK_CANCEL,
-            text=f"Stop {session} on the node?",
+            text=f"Stop {session.name} on the node?",
         )
-        d.format_secondary_text("Programs in it end. This cannot be undone.")
-        if d.run() == gtk.ResponseType.OK:
-            self.act("stop", "--node-id", node_id, session)
+        d.format_secondary_text(
+            f"{session.state}\n\nWhat runs in it ends, and unsaved work in it is lost."
+        )
+        agreed = d.run() == gtk.ResponseType.OK
         d.destroy()
+        if agreed:
+            self.stop_session(node_id, session)
+
+    def stop_session(self, node_id: str, session: SessionRow) -> None:
+        """Off the UI thread: an app that hangs gets a few seconds before it is ended."""
+        from gi.repository import GLib
+
+        self.sessions_asked += 1  # an answer from before the stop no longer counts
+        self.say(f"Stopping {session.name}…")
+
+        def work() -> None:
+            code, output = self.backend.verb("stop", "--node-id", node_id, session.stop)
+            said = f"{session.name} was not stopped: {output.strip() or code}" if code else ""
+            GLib.idle_add(done, said)
+
+        def done(said: str) -> bool:
+            self.load_sessions(said)
+            return False
+
+        threading.Thread(target=work, daemon=True).start()
 
     def act(self, *argv: str) -> None:
         self.backend.verb(*argv)

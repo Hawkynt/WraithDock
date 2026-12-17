@@ -12,6 +12,7 @@ release artifact changes.
 | `wraithdock/relay/xpra_6.py` | GPL-2.0-or-later, in addition | Runs combined with Xpra; corresponding source in every package and in `wraithdock-relay-source-<version>.tar.gz` ([relay.md](relay.md), `THIRD-PARTY-NOTICE.Xpra.txt`) |
 | `wraithdock/stick/eff_large_wordlist.txt` | CC BY 3.0 US | Attribution in `src/wraithdock/stick/THIRD_PARTY_NOTICES.md` |
 | `wraithdock/stick/pkgbuilds/failbrauwser/PKGBUILD` | LGPL-3.0-or-later (ours) | Build instructions only; failBrauwser's sources are fetched at creation |
+| `wraithdock/stick/pkgbuilds/tanksmanager/PKGBUILD` | LGPL-3.0-or-later (ours) | Build instructions only; tanksManager's sources are fetched at creation |
 
 The release ships no Xpra file, no Arch package, no firmware and no vendor binary. There is no
 published node image: every stick is created on the user's own machine (PRD-02).
@@ -30,6 +31,7 @@ For GPL packages, Arch publishes the corresponding source.
 | Xpra | GPL-2.0-or-later | Arch package `xpra` |
 | tileWin | MIT | Built from its upstream PKGBUILD at creation |
 | failBrauwser | GPL-3.0-only | Built from upstream source with the bundled PKGBUILD at creation |
+| tanksManager | GPL-3.0-or-later | Built from upstream source with the bundled PKGBUILD at creation |
 | Own tools (CompressionWorkbench, PNGCrushCS, PB-Compiler) | Their repositories' licences | Release assets or Git builds at creation (PROF-26) |
 
 ## What the user accepts (PROF-21)

@@ -23,7 +23,8 @@ import sys
 import termios
 import tty
 from collections.abc import Callable
-from types import FrameType
+
+from wraithdock.client import outage
 
 START = b"\x1b]52;"
 LIMIT = 8 * 1024 * 1024  # base64 of one copy; a larger one is dropped, never buffered on
@@ -90,10 +91,17 @@ def relay(
     copied: Callable[[str, bytes], None] = copy,
     stdin: int = 0,
     stdout: int = 1,
+    screen: outage.Screen | None = None,
 ) -> int:
     """Runs `argv` behind a pseudo-terminal: keys from `stdin` go to it, its output goes to
     `stdout` as it came, and every copy in that output goes to `copied`. The window size
-    follows `stdin`'s. Returns the program's exit code."""
+    follows `stdin`'s. Returns the program's exit code.
+
+    While `screen` waits for its node, this is one more attempt to reconnect: what ssh says stays
+    in `screen.said` and typed keys are dropped, until the session itself draws (its first escape
+    sequence; ssh's own messages have none)."""
+    screen = screen or outage.Screen("", "", stdin, stdout)
+    screen.live, screen.said = False, b""
     pid, master = pty.fork()
     if pid == 0:  # pragma: no cover - the child
         try:
@@ -103,57 +111,57 @@ def relay(
     interactive = os.isatty(stdin)
     saved = termios.tcgetattr(stdin) if interactive else None
 
-    def resize(_signum: int = 0, _frame: FrameType | None = None) -> None:
+    def fit() -> None:
         with contextlib.suppress(OSError):
             size = fcntl.ioctl(stdin, termios.TIOCGWINSZ, b"\0" * 8)
             fcntl.ioctl(master, termios.TIOCSWINSZ, size)
 
-    previous = signal.getsignal(signal.SIGWINCH)
-    if interactive:
-        resize()
-        signal.signal(signal.SIGWINCH, resize)
-        tty.setraw(stdin)
+    def resized() -> None:
+        fit()
+        screen.draw()
+
     scan, sources = Scanner(), [master, stdin]
     try:
-        while True:
-            try:
+        with outage.on_resize(resized) if interactive else contextlib.nullcontext():
+            if interactive:
+                fit()
+                tty.setraw(stdin, termios.TCSANOW)  # never drops a Ctrl+C typed just now
+            while True:
                 ready, _, _ = select.select(sources, [], [])
-            except InterruptedError:
-                continue
-            if master in ready:
-                try:
-                    data = os.read(master, 65536)
-                except OSError:  # EIO: the program and its terminal are gone
-                    data = b""
-                if not data:
-                    break
-                _write(stdout, data)
-                for selection, text in scan.feed(data):
-                    copied(selection, text)
-            if stdin in ready:
-                keys = os.read(stdin, 65536)
-                if keys:
-                    _write(master, keys)
-                else:
-                    sources.remove(stdin)  # nothing more to type: the output still comes
+                if master in ready:
+                    try:
+                        data = os.read(master, 65536)
+                    except OSError:  # EIO: the program and its terminal are gone
+                        data = b""
+                    if not data:
+                        break
+                    if screen.waiting:
+                        screen.said = (screen.said + data)[-65536:]
+                        _, found, rest = screen.said.partition(outage.ESC)
+                        if not found:
+                            continue
+                        screen.back()
+                        data = found + rest
+                    screen.live = screen.live or outage.ESC in data
+                    outage.write(stdout, data)
+                    for selection, text in scan.feed(data):
+                        copied(selection, text)
+                if stdin in ready:
+                    keys = os.read(stdin, 65536)
+                    if not keys:
+                        sources.remove(stdin)  # nothing more to type: the output still comes
+                    elif not screen.waiting:
+                        outage.write(master, keys)
+                    elif outage.INTERRUPT in keys:
+                        screen.cancelled = True
+                        os.kill(pid, signal.SIGTERM)
+                        break
     finally:
         if saved is not None:
-            termios.tcsetattr(stdin, termios.TCSAFLUSH, saved)
-        if interactive:
-            signal.signal(signal.SIGWINCH, previous)
+            termios.tcsetattr(stdin, termios.TCSANOW, saved)
         os.close(master)
     _, status = os.waitpid(pid, 0)
     return os.waitstatus_to_exitcode(status)
-
-
-def _write(fd: int, data: bytes) -> None:
-    while data:
-        try:
-            data = data[os.write(fd, data) :]
-        except InterruptedError:
-            continue
-        except BlockingIOError:
-            select.select([], [fd], [])
 
 
 if __name__ == "__main__":  # pragma: no cover - by hand: relay a command

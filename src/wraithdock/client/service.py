@@ -19,14 +19,13 @@ import shutil
 import socket
 import subprocess
 import sys
-import termios
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from wraithdock.client import clipboard, machine, registry, ssh, status
+from wraithdock.client import clipboard, machine, outage, registry, ssh, status
 
 APPS = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "applications"
 SAFE = re.compile(r"[^A-Za-z0-9._-]")
@@ -347,36 +346,33 @@ def tmux_argv(session: str) -> list[str]:
     ]  # fmt: skip
 
 
-def terminal(reg: registry.Registry, node: registry.Node, session: str = "main") -> int:
+def terminal(
+    reg: registry.Registry,
+    node: registry.Node,
+    session: str = "main",
+    stdin: int = 0,
+    stdout: int = 1,
+) -> int:
     """`ssh -t … tmux new-session -A -s <session>`, supervised (DESK-13, 14). The window stays
-    open on loss with a status line; keys typed while offline are discarded, never replayed."""
+    open on loss: grey, with one still box; keys typed meanwhile are discarded, never replayed."""
     from wraithdock.client.cli import ssh_argv_tty
 
     session = SAFE.sub("", session) or "main"
     rng = random.SystemRandom()
-    attempt, since = 0, ""
-    name = SAFE.sub("", node.name)
-    while True:
-        sys.stdout.write(f"\x1b]2;{name}\x07")  # the window title; tmux may refine it
-        sys.stdout.flush()
-        argv = ssh_argv_tty(node, tmux_argv(session), True)
-        started = time.monotonic()
-        code = clipboard.relay(argv)  # its copies onto this computer's clipboard
-        if code != 255:  # tmux detached or exited, so the user ended it; 255 is ssh's own
-            return 0
-        if time.monotonic() - started > 10:
-            attempt, since = 0, ""  # it was up a while: a fresh outage
-        attempt += 1
-        since = since or time.strftime("%H:%M")
-        delay = machine.backoff(attempt, rng)
-        sys.stdout.write(f"\x1b]2;{name} (offline)\x07")  # DESK-15: the VTE window greys out
-        sys.stdout.write(f"\r\x1b[2K[{name} offline since {since} - retrying]")
-        sys.stdout.flush()
-        try:
-            time.sleep(delay)
-        except KeyboardInterrupt:
-            print()
-            return ssh.EXIT_OFFLINE
-        if sys.stdin.isatty():
-            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
-        node = reg.get(node.id)
+    attempt = 0
+    screen = outage.Screen(SAFE.sub("", node.name), session, stdin, stdout)
+    screen.title()  # the window title; tmux may refine it
+    with screen.raw():
+        while True:
+            # nobody would see a question ssh asks during an outage: it fails instead
+            argv = ssh_argv_tty(node, tmux_argv(session), True, batch=screen.waiting)
+            code = clipboard.relay(argv, clipboard.copy, stdin, stdout, screen)
+            # 255 is ssh's own code; any other: tmux detached or exited, so the user ended it
+            if code == 255 and not screen.cancelled:
+                attempt = 1 if screen.live else attempt + 1  # it was up: a fresh outage
+                screen.lost()
+                if screen.wait(machine.backoff(attempt, rng)):
+                    node = reg.get(node.id)
+                    continue
+            screen.close()
+            return ssh.EXIT_OFFLINE if screen.cancelled else 0

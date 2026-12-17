@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import base64
 import configparser
+import contextlib
 import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import time
 from collections.abc import Callable
@@ -20,14 +22,21 @@ from pathlib import Path
 from typing import Any
 
 from wraithdock import __version__
+from wraithdock.node import tools
+from wraithdock.node.tools import TOOL_WAIT
 
 DISPLAY = 100
 REMOTE_ARGS = Path("/usr/share/wraithdock/remote-args.json")  # from the workloads (NODE-11)
 FIELD_CODE = re.compile(r"^%[fFuUdDnNickvm]$")
 
 
-def _run(*argv: str) -> str:
-    return subprocess.run(argv, capture_output=True, text=True, check=False).stdout
+# `xpra list` asks every socket twice when a display has died, about 10 s in all; the client
+# gives a whole request 20 s
+LIST_WAIT = 15.0
+
+
+def _run(*argv: str, timeout: float = TOOL_WAIT) -> str:
+    return tools.output(argv, timeout)
 
 
 def inventory() -> dict[str, Any]:
@@ -54,17 +63,19 @@ def inventory() -> dict[str, Any]:
 
 
 def sessions(runtime: Path) -> dict[str, Any]:
-    fmt = "#{session_name}\t#{session_created}\t#{session_attached}\t#{session_activity}"
+    fields = ("name", "created", "attached", "activity", "command")
+    fmt = "\t".join(f"#{{{f}}}" for f in (*(f"session_{f}" for f in fields[:4]),
+                                          "pane_current_command"))  # fmt: skip
     tmux = [
-        dict(zip(("name", "created", "attached", "activity"), line.split("\t"), strict=True))
+        dict(zip(fields, line.split("\t"), strict=True))
         for line in _run("tmux", "list-sessions", "-F", fmt).splitlines()
-        if line.count("\t") == 3
+        if line.count("\t") == len(fields) - 1
     ]
     # `xpra list` names a display once per socket directory and keeps the sockets of earlier
     # boots: one entry per display, live wins, and one that is not live and has no instance file
     # (the runtime directory starts empty on every boot) belongs to no display of this boot (AC-5)
     found: dict[int, dict[str, Any]] = {}
-    for line in _run("xpra", "list").splitlines():
+    for line in _run("xpra", "list", timeout=LIST_WAIT).splitlines():
         if m := re.search(r"(LIVE|DEAD|UNKNOWN) session at :(\d+)", line):
             ident = runtime / f"wd-display-{m[2]}.id"
             entry = {
@@ -83,7 +94,127 @@ def sessions(runtime: Path) -> dict[str, Any]:
     for unit in (line.split()[0] for line in units.splitlines() if line.strip()):
         shown = _run("systemctl", "--user", "show", "-p", props, unit)
         jobs.append(dict(line.split("=", 1) for line in shown.splitlines() if "=" in line))
-    return {"tmux": tmux, "displays": displays, "jobs": jobs}
+    apps = [a for d in displays if d["state"] == "live" for a in display_apps(d["display"])]
+    return {"tmux": tmux, "displays": displays, "apps": apps, "jobs": jobs}
+
+
+# -- the apps on a display (NODE-09, NODE-12) ------------------------------------------------------
+
+APP_ID = re.compile(r"^app:(\d{1,5}):(\d{1,10}):(\d{1,20})$")
+XPRA_CHILD = re.compile(r"^child\.(\d+)\.(name|pid|dead)=(.*)$", re.M)
+
+
+def _stat(pid: int) -> tuple[str, int, int] | None:
+    """(command, parent, start time) of a running process, from /proc/<pid>/stat."""
+    try:
+        text = Path(f"/proc/{pid}/stat").read_text(errors="replace")
+    except OSError:
+        return None
+    head, _, rest = text.rpartition(")")
+    fields = rest.split()
+    if fields[0] in ("Z", "X"):
+        return None
+    return head.partition("(")[2], int(fields[1]), int(fields[19])
+
+
+def _running(pid: int) -> bool:
+    return _stat(pid) is not None
+
+
+def _on_display(pid: int, display: int) -> bool:
+    """Whether the process belongs to the display's own unit. A window names any pid it likes."""
+    try:
+        group = Path(f"/proc/{pid}/cgroup").read_text()
+    except OSError:
+        return False
+    names = {f"wraithdock-display@{display}.service", f"wd-desktop-{display}.service"}
+    return any(part in names for part in group.strip().split("/"))
+
+
+def _window(display: int, window: str) -> tuple[int, str]:
+    """(pid, title) of a window; pid 0 when it names none."""
+    said = _run(
+        "xprop", "-display", f":{display}", "-id", window, "_NET_WM_PID", "_NET_WM_NAME", "WM_NAME"
+    )
+    pid = re.search(r"^_NET_WM_PID\(CARDINAL\) = (\d+)$", said, re.M)
+    title = re.search(r'^_?(?:NET_)?WM_NAME\(\w+\) = "(.*)"$', said, re.M)
+    text = re.sub(r"\\(.)", r"\1", title[1]) if title else ""
+    return int(pid[1]) if pid else 0, text[:200]
+
+
+def display_apps(display: int) -> list[dict[str, Any]]:
+    """The apps on a display: every process with a window there, and what Xpra started that shows
+    none (it may hang before its first one). The id carries the start time: pids come again."""
+    titles: dict[int, list[str]] = {}
+    children: dict[str, dict[str, str]] = {}
+    for index, key, value in XPRA_CHILD.findall(_run("xpra", "info", f":{display}")):
+        children.setdefault(index, {})[key] = value
+    for child in children.values():
+        alive = child.get("dead") == "False" and child.get("pid", "").isdigit()
+        if alive and child.get("name") != "xvfb":  # the display's own X server is no app
+            titles[int(child["pid"])] = []
+    for window in sorted(windows(display) or ()):
+        pid, title = _window(display, window)
+        if pid:
+            titles.setdefault(pid, []).append(title)
+    out = []
+    for pid, shown in sorted(titles.items()):
+        stat = _stat(pid)
+        if stat is None or not _on_display(pid, display):
+            continue
+        out.append({
+            "id": f"app:{display}:{pid}:{stat[2]}", "display": display, "pid": pid,
+            "command": stat[0], "windows": shown,
+        })  # fmt: skip
+    return out
+
+
+def _family(pid: int) -> list[int]:
+    """The process and everything it started that still hangs below it."""
+    parents: dict[int, list[int]] = {}
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit() and (stat := _stat(int(entry.name))):
+            parents.setdefault(stat[1], []).append(int(entry.name))
+    found = [pid]
+    for one in found:
+        found += parents.get(one, [])
+    return found
+
+
+def _signal(pids: dict[int, int], number: signal.Signals) -> None:
+    for pid, started in pids.items():
+        if (stat := _stat(pid)) and stat[2] == started:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, number)
+
+
+def _gone(pids: dict[int, int], wait: float) -> bool:
+    deadline = time.monotonic() + wait
+    while any((stat := _stat(p)) and stat[2] == started for p, started in pids.items()):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+STOP_GRACE = 5.0  # s between asking an app to end and ending it
+
+
+def end_app(session: str, grace: float = STOP_GRACE) -> None:
+    """Asks the app to end (SIGTERM), then ends what is left of it and of what it started: an
+    app that hangs does not react to the request."""
+    found = APP_ID.match(session)
+    if not found:
+        raise ValueError(f"cannot stop {session!r}")
+    display, pid = int(found[1]), int(found[2])
+    if session not in {a["id"] for a in display_apps(display)}:
+        raise LookupError("this app has already ended")
+    family = {p: stat[2] for p in _family(pid) if (stat := _stat(p))}
+    for number, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, 2.0)):
+        _signal(family, number)
+        if _gone(family, wait):
+            return
+    raise ValueError("the app hangs in the kernel: only a restart of the node ends it")
 
 
 def desktop_entries(dirs: list[Path] | None = None) -> dict[str, dict[str, str]]:
@@ -327,13 +458,16 @@ def launch_waiting(
         sleep(0.1)
 
 
-def stop(session: str) -> None:
+def stop(session: str, grace: float = STOP_GRACE) -> None:
     """Terminates exactly the named workload (NODE-12)."""
     kind, _, rest = session.partition(":")
-    if kind == "tui" and ":" in rest:  # a window in a shared session, from before
+    if kind == "app":
+        end_app(session, grace)
+    elif kind == "tui" and ":" in rest:  # a window in a shared session, from before
         subprocess.run(["tmux", "kill-window", "-t", rest], check=True)
     elif kind == "tui":
-        subprocess.run(["tmux", "kill-session", "-t", rest], check=True)
+        # "=": exactly this name; tmux otherwise takes another session that starts with it
+        subprocess.run(["tmux", "kill-session", "-t", f"={rest}"], check=True)
     elif kind == "job" and rest.startswith("wd-job-"):
         subprocess.run(["systemctl", "--user", "stop", rest], check=True)
     elif kind == "desktop":
@@ -359,12 +493,19 @@ def free_display(used: set[int]) -> int:
     raise LookupError("no free desktop display")
 
 
+# The node's own desktop session, which its user manager exports: a remote app that finds it talks
+# to the node's screen (its windows, its file dialogs) instead of the remote display.
+OWN_DESKTOP = ("WAYLAND_DISPLAY", "SWAYSOCK", "I3SOCK", "TILEWINSOCK")
+
+
 def desktop_argv(display: int, argv: list[str]) -> list[str]:
     """`xpra start-desktop` as a transient user unit that ends with its program. Xpra takes the
     child as one command line, so the argv is quoted into it, never joined with spaces."""
     return [
-        "systemd-run", "--user", "--collect", f"--unit=wd-desktop-{display}", "--",
+        "systemd-run", "--user", "--collect", f"--unit=wd-desktop-{display}",
+        f"--property=UnsetEnvironment={' '.join(OWN_DESKTOP)}", "--",
         "xpra", "start-desktop", f":{display}", "--daemon=no", "--systemd-run=no", "--mdns=no",
+        "--opengl=no",  # as wraithdock-display@.service, which says why
         "--sharing=yes", "--exit-with-children=yes", f"--start-child={shlex.join(argv)}",
     ]  # fmt: skip
 

@@ -9,13 +9,14 @@ import secrets
 import shutil
 import subprocess
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 from wraithdock.common import records
-from wraithdock.node import cli, discovery, luks, sessions, state, trust, unlock
+from wraithdock.node import cli, discovery, luks, sessions, state, tools, trust, unlock
 
 
 @pytest.fixture
@@ -751,8 +752,9 @@ def test_a_system_update_snapshots_the_root_first_when_snapshots_are_on() -> Non
 def test_a_desktop_session_is_its_own_display_with_a_quoted_child() -> None:
     """CMP-04: the fallback for apps that do not work seamlessly; argv stays one argv."""
     argv = sessions.desktop_argv(201, ["xsetroot", "-solid", "red; rm -rf ~"])
-    assert argv[:5] == ["systemd-run", "--user", "--collect", "--unit=wd-desktop-201", "--"]
-    assert argv[5:7] == ["xpra", "start-desktop"] and ":201" in argv
+    assert argv[:4] == ["systemd-run", "--user", "--collect", "--unit=wd-desktop-201"]
+    at = argv.index("--")
+    assert argv[at + 1 : at + 3] == ["xpra", "start-desktop"] and ":201" in argv
     assert "--sharing=yes" in argv
     assert "--start-child=xsetroot -solid 'red; rm -rf ~'" in argv
     assert "--exit-with-children=yes" in argv
@@ -879,7 +881,7 @@ def test_sessions_list_each_display_once_and_only_this_boots(
     socket directory and keeps sockets of earlier boots, whose instance file (in the runtime
     directory) is gone; a display that is not live and has none is no display of this boot."""
     (tmp_path / "wd-display-100.id").write_text("i-100\n")
-    monkeypatch.setattr(sessions, "_run", lambda *argv: XPRA_LIST if argv[0] == "xpra" else "")
+    monkeypatch.setattr(sessions, "_run", lambda *argv, **_: XPRA_LIST if argv[0] == "xpra" else "")
     displays = sessions.sessions(tmp_path)["displays"]
     assert displays == [{"display": 100, "state": "live", "instance": "i-100"}]
 
@@ -1052,4 +1054,168 @@ def test_a_terminal_app_gets_its_own_tmux_session(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(subprocess, "run", lambda argv, **_: stopped.append(argv))
     sessions.stop(session)
     sessions.stop("tui:wd:@6")  # a window from before: only that window
-    assert stopped == [["tmux", "kill-session", "-t", name], ["tmux", "kill-window", "-t", "wd:@6"]]
+    assert stopped == [
+        ["tmux", "kill-session", "-t", f"={name}"],
+        ["tmux", "kill-window", "-t", "wd:@6"],
+    ]
+
+
+# -- apps on the remote display, and ending them (NODE-09, NODE-12) --------------------------------
+
+
+@contextlib.contextmanager
+def a_process(*argv: str) -> Iterator[subprocess.Popen[str]]:
+    """Killed on the way out, so a failed assertion does not wait for it to end by itself."""
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, text=True) as process:
+        try:
+            yield process
+        finally:
+            process.kill()
+
+
+def a_display_with_an_app(monkeypatch: pytest.MonkeyPatch, pid: int) -> None:
+    """One window of `pid` on :100, as the window list, its properties and Xpra report it."""
+    answers = {
+        "_NET_CLIENT_LIST": "_NET_CLIENT_LIST(WINDOW): window id # 0x400007\n",
+        "_NET_WM_PID": f"_NET_WM_PID(CARDINAL) = {pid}\n"
+        '_NET_WM_NAME(UTF8_STRING) = "Neu \\"1\\""\n',
+    }
+
+    def run(*argv: str, **_: object) -> str:
+        if argv[0] == "xprop":
+            return next((text for key, text in answers.items() if key in argv), "")
+        return ""
+
+    monkeypatch.setattr(sessions, "_run", run)
+    monkeypatch.setattr(sessions, "windows", lambda _d: {"0x400007"})
+    monkeypatch.setattr(sessions, "_on_display", lambda p, _d: p == pid)
+
+
+def test_the_apps_on_a_display_are_listed_with_their_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with a_process("sleep", "60") as app:
+        a_display_with_an_app(monkeypatch, app.pid)
+        [found] = sessions.display_apps(100)
+    assert found["command"] == "sleep" and found["windows"] == ['Neu "1"']
+    assert re.fullmatch(rf"app:100:{app.pid}:\d+", found["id"])
+
+
+def test_an_app_xpra_started_is_listed_without_a_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    with a_process("sleep", "60") as app:
+        info = (
+            f"child.2.name=xvfb\nchild.2.pid=1\nchild.2.dead=False\n"
+            f"child.5.name=sleep\nchild.5.pid={app.pid}\nchild.5.dead=False\n"
+            "child.6.name=gone\nchild.6.pid=4194000\nchild.6.dead=True\n"
+        )
+        monkeypatch.setattr(sessions, "_run", lambda *a, **_: info if a[0] == "xpra" else "")
+        monkeypatch.setattr(sessions, "windows", lambda _d: set())
+        monkeypatch.setattr(sessions, "_on_display", lambda _p, _d: True)
+        found = sessions.display_apps(100)
+    assert [(a["pid"], a["windows"]) for a in found] == [(app.pid, [])]
+
+
+def test_ending_an_app_ends_one_that_ignores_the_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A hung app does not react to SIGTERM, and what it started must not stay behind."""
+    script = "trap '' TERM; sleep 60 & echo $!; wait; sleep 60"
+    with a_process("sh", "-c", script) as app:
+        assert app.stdout is not None
+        child = int(app.stdout.readline())
+        a_display_with_an_app(monkeypatch, app.pid)
+        [found] = sessions.display_apps(100)
+        sessions.stop(found["id"], grace=0.2)
+        assert app.wait(5) == -9
+    assert not sessions._running(child)
+
+
+def test_only_an_app_of_that_display_is_ended(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pids are used again and a window names any pid it likes: the id carries the start time,
+    and only a process in the display's own unit is an app of it."""
+    with a_process("sleep", "60") as other:
+        a_display_with_an_app(monkeypatch, other.pid)
+        [found] = sessions.display_apps(100)
+        for wrong in (f"app:100:{other.pid}:1", "app:100:1:1", "app:100:x:y"):
+            with pytest.raises((LookupError, ValueError)):
+                sessions.stop(wrong)
+        monkeypatch.setattr(sessions, "_on_display", lambda _p, _d: False)
+        assert sessions.display_apps(100) == []
+        with pytest.raises(LookupError):
+            sessions.stop(found["id"])
+        assert other.poll() is None
+
+
+def test_a_tool_that_hangs_in_the_kernel_never_holds_the_answer(tmp_path: Path) -> None:
+    """`lspci` can block for good in the kernel (a device that does not wake up): the request
+    then lived on and kept its SSH session, ten of them all sshd allows per connection."""
+    started = time.monotonic()
+    assert sessions._run("sh", "-c", "echo partial; exec sleep 30", timeout=0.2) == ""
+    assert time.monotonic() - started < 5
+    assert sessions._run(str(tmp_path / "missing")) == ""
+
+
+def test_the_display_keeps_remote_apps_off_the_node_s_own_desktop() -> None:
+    """Xpra's OpenGL probe restores an old environment over the private session bus: apps then
+    used the node's desktop portal, and their file dialogs opened on the node's own screen."""
+    unit = Path("src/wraithdock/node/units/wraithdock-display@.service").read_text()
+    assert "--opengl=no" in unit
+    for leak in ("SWAYSOCK", "I3SOCK", "TILEWINSOCK", "WAYLAND_DISPLAY"):
+        assert leak in unit
+    argv = sessions.desktop_argv(201, ["app"])
+    assert "--opengl=no" in argv
+    assert any(a.startswith("--property=UnsetEnvironment=") and "SWAYSOCK" in a for a in argv)
+
+
+def test_a_dead_display_does_not_empty_the_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`xpra list` asks the socket of a dead display again and takes about 10 s for it."""
+    waits: dict[str, float] = {}
+
+    def run(*argv: str, timeout: float = tools.TOOL_WAIT) -> str:
+        waits[" ".join(argv[:2])] = timeout
+        return "\tLIVE session at :100\n" if argv == ("xpra", "list") else ""
+
+    monkeypatch.setattr(sessions, "_run", run)
+    monkeypatch.setattr(sessions, "windows", lambda _d: set())
+    assert [d["display"] for d in sessions.sessions(tmp_path)["displays"]] == [100]
+    assert 12 <= waits["xpra list"] < 20  # the client gives the whole request 20 s
+
+
+def test_a_workload_is_added_with_a_full_upgrade_never_from_stale_package_lists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PROF-15: the mirror keeps only the newest versions, so the lists of the day the stick was
+    built lead to 404s; fresh lists without the upgrade would be a partial one (PROF-10)."""
+    from wraithdock.node import updates
+
+    logged: list[str] = []
+    ran: list[list[str]] = []
+    monkeypatch.setattr(updates, "log", lambda message, run=None: logged.append(message))
+    monkeypatch.setattr(updates, "record", lambda action, names: None)
+
+    def fake(argv: list[str], check: bool = False) -> subprocess.CompletedProcess[str]:
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def snapshot(run: object) -> str:
+        ran.append(["snapshot"])
+        return "/.snapshots/@-pre-update-1"
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    monkeypatch.setattr(updates, "pre_update_snapshot", snapshot)
+    run = FakeRun({"pacman -Qu": ["linux 7.3.8-1 -> 7.3.9-1\n"]})
+    assert updates.workloads_change("add", ["go"], run) == 0
+    assert ran[:2] == [["pacman", "-Sy"], ["snapshot"]]
+    assert ran[2][:3] == ["pacman", "-Su", "--needed"] and "go" in ran[2]
+    assert any("this update changes linux" in m for m in logged)  # PROF-11
+
+    ran.clear()
+
+    def broken(run: object) -> str:
+        raise RuntimeError("pre-update snapshot failed: no space")
+
+    monkeypatch.setattr(updates, "pre_update_snapshot", broken)
+    assert updates.workloads_change("add", ["go"], run) == 1
+    assert ran == [["pacman", "-Sy"]]  # without the way back nothing is upgraded
