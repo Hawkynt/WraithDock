@@ -407,6 +407,8 @@ def system_files(config: StickConfig, ids: Ids, target: Target) -> dict[str, str
         )
         + "\n",
         "etc/systemd/journald.conf.d/50-wraithdock.conf": "[Journal]\nSystemMaxUse=200M\n",
+        # Avahi does the discovery; LLMNR would listen on every network the stick visits
+        "etc/systemd/resolved.conf.d/50-wraithdock.conf": "[Resolve]\nLLMNR=no\n",
         "etc/fish/conf.d/50-wraithdock-user-path.fish": (
             "# What the user installs for themselves: the agents' installers and npm's prefix\n"
             "# (PROF-08) go to ~/.local/bin and add it for bash only. Missing ones are skipped.\n"
