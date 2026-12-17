@@ -102,3 +102,7 @@ def test_an_app_on_the_remote_display_has_its_own_session_bus_and_can_be_ended(l
     finally:
         lab.user(lab.node, "systemctl", "--user", "stop", "wraithdock-display@100", check=False)
         lab.user(lab.node, "systemctl", "--user", "start", "wd-xpra")
+        # the lab is shared: the tests after this one find its display and fixture as they were
+        up = "xprop -display :100 -root _NET_SUPPORTING_WM_CHECK | grep -q 0x && echo up"
+        wait("the lab's display", lambda: "up" in lab.user(lab.node, "sh", "-c", up, check=False))
+        wait("the lab's fixture", lab.counter_running)
