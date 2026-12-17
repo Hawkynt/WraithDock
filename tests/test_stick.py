@@ -1405,13 +1405,14 @@ def wizard_display(*tools: str) -> Iterator[tuple[str, dict[str, str]]]:
 
     if missing := [t for t in ("Xvfb", *tools) if not shutil.which(t)]:
         pytest.skip(f"needs {', '.join(missing)}")
+    probe = "import gi; gi.require_version('Gtk', '3.0')"
     gtk = [  # the wizard needs PyGObject, which a virtualenv may lack and the system has
         py
         for py in dict.fromkeys((sys.executable, shutil.which("python3") or "", "/usr/bin/python3"))
-        if py and subprocess.run([py, "-c", "import gi"], capture_output=True).returncode == 0
+        if py and subprocess.run([py, "-c", probe], capture_output=True).returncode == 0
     ]
     if not gtk:
-        pytest.skip("needs PyGObject")
+        pytest.skip("needs PyGObject and the GTK 3 bindings")
     x11 = Path("/tmp")  # noqa: S108 - where every X server keeps its lock and socket
     number = next(  # -displayfd alone picks :0 here, which another session's server holds
         n
