@@ -184,7 +184,7 @@ def test_resolution_keeps_provenance_and_applies_changes() -> None:
     assert sel.packages["openssh"] == ("core",)
     assert sel.packages["btop"] == ("optional",)
     assert "sccache" not in sel.packages
-    assert set(sel.aur) == {"dosbox-x", "qb64"}
+    assert set(sel.aur) == {"dosbox-x", "qb64", "wd:failbrauwser", "wd:tanksmanager"}
     with pytest.raises(ValueError, match="required by core"):
         workloads.resolve(replace(DEV, remove_packages=("openssh",)), workloads.catalog())
     with pytest.raises(ValueError, match="unknown workloads"):
@@ -1673,6 +1673,17 @@ def test_the_3d_workload_starts_blender_with_opengl_on_the_remote_display() -> N
     with pytest.raises(ValueError, match="remote_args"):
         workloads.parse("x", 'schema = 1\nname = "x"\ndescription = "x"\n'
                         '[remote_args]\n"blender.desktop" = "--gpu-backend opengl"\n')  # fmt: skip
+
+
+def test_every_stick_with_remote_windows_has_a_file_and_a_task_manager() -> None:
+    """PROF-31: failBrauwser and tanksManager, without choosing them; removing them still works."""
+    plain = replace(DEV, workloads=("core", "remote-gui"), add_packages=(), remove_packages=())
+    chosen = {"wd:failbrauwser", "wd:tanksmanager"}
+    assert chosen <= set(workloads.resolve(plain, workloads.catalog()).aur)
+    without = replace(plain, remove_packages=("wd:tanksmanager",))
+    assert "wd:tanksmanager" not in workloads.resolve(without, workloads.catalog()).aur
+    for spec in chosen:
+        assert Path(sources.parse(spec).location, "PKGBUILD").is_file()
 
 
 def test_a_stick_does_not_listen_for_llmnr() -> None:

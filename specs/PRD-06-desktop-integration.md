@@ -13,7 +13,7 @@ Make bound nodes feel like part of the local desktop. That means a node manager 
 | DESK-01 | **MUST** list nodes with name, state badge, CPU/RAM/GPU/OS, last seen and auth/cert state. Unbound discovered nodes go in a separate section. |
 | DESK-02 | **MUST** provide a binding dialog: identity summary, fingerprint, manual code input, QR import (file or camera through a local decoder), and distinct errors for expired, invalid, throttled and fingerprint mismatch. |
 | DESK-03 | **MUST** provide a per-node application catalog (from NODE-10) with search and launch buttons for GUI/TUI/terminal. |
-| DESK-04 | **MUST** provide a sessions view (tmux, displays, jobs) with **Hide locally**, **Stop remotely** (confirmation) and **Reattach**. |
+| DESK-04 | **MUST** provide a sessions view (apps, tmux, displays, jobs) with **Hide locally**, **Stop remotely** (confirmation that names what runs in it) and **Reattach**. It opens on a node that is online, asks again when it is shown, after a stop and on **Refresh**, and says why when the node does not answer or refuses a stop. |
 | DESK-05 | **MUST** provide settings for discovery, retry policy, desktop integration (desktop icons yes/no, menu entries), security (cert validity display, preview cache off/on) and updates. |
 | DESK-06 | **SHOULD** offer a tray/StatusNotifierItem with node states and quick terminal launch where the desktop supports it. |
 | DESK-07 | **MUST** be a view over the client service only (CLI-13), with no own state besides window geometry. |
