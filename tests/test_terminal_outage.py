@@ -12,7 +12,7 @@ from collections.abc import Callable
 
 import pytest
 
-from wraithdock.client import clipboard, machine, outage, registry, service
+from wraithdock.client import cli, clipboard, machine, outage, registry, service
 
 
 def placed(drawn: bytes) -> dict[int, tuple[int, str]]:
@@ -162,3 +162,11 @@ def test_a_node_out_of_reach_from_the_start_shows_the_box_too(
     os.write(b.master, b"\x03")
     b.thread.join(5)
     assert not b.thread.is_alive()
+
+
+def test_an_attempt_gives_up_soon_where_nothing_answers() -> None:
+    """Another network drops the packets: ssh then waits over two minutes, the window shows no
+    box that long, and a node that is back is tried that much later."""
+    node = registry.Node(id="n", name="forge", addresses=["192.0.2.7"], client_id="c")
+    argv = cli.ssh_argv_tty(node, ["tmux"], True)
+    assert "ConnectTimeout=10" in argv[: argv.index(node.alias)]

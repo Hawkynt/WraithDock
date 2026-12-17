@@ -765,7 +765,9 @@ def configure_argv(node_id: str) -> list[str]:
 def ssh_argv_tty(
     node: registry.Node, remote: list[str], tty: bool, batch: bool = False
 ) -> list[str]:
-    return ssh.ssh_argv(node, *remote, tty=tty, batch=batch)
+    argv = ssh.ssh_argv(node, *remote, tty=tty, batch=batch)
+    # on another network nothing answers at all, and ssh's own patience is over two minutes
+    return [argv[0], "-o", "ConnectTimeout=10", *argv[1:]]
 
 
 def desktop_attach_argv(node: registry.Node, display: int) -> list[str]:
