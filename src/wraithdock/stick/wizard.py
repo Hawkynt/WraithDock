@@ -1099,7 +1099,7 @@ class Wizard:
         g = self.grid(box)
         self.preset = self.field(g, 0, "Preset", self.combo(presets, t.preset))
         self.preset.connect("changed", lambda c: self.apply_preset(c.get_active_id()))
-        swaps = {"none": "", "zram": "recommended", "zram+swapfile": "flash wear on USB"}
+        swaps = {"none": "", "zram": "recommended", "zram+swapfile": "hibernation, USB flash wear"}
         self.swap = self.field(g, 1, "Swap", self.combo(swaps, t.swap))
         tmps = {"tmpfs": "counts against RAM", "disk": ""}
         self.tmp = self.field(g, 2, "/tmp", self.combo(tmps, t.tmp))  # noqa: S108 - a label

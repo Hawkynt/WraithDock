@@ -63,6 +63,87 @@ def test_the_head_says_how_to_find_the_node_in_one_line() -> None:
     assert desktop.value(FACTS, "CPU") == "13th Gen Intel Core i5-13500T (20) @ 4.60 GHz"
 
 
+def test_fastfetch_matches_gpu_models_by_card_and_counts_physical_memory() -> None:
+    modules = [
+        {"type": "GPU", "result": [
+            {"platformApi": "DRM (card2)", "vendor": "NVIDIA", "name": "GeForce GTX 870M",
+             "type": "Discrete", "memory": {"dedicated": {"total": 3 * 2**30}}},
+            {"platformApi": "DRM (card1)", "vendor": "Intel", "name": "Intel HD Graphics 4600",
+             "type": "Integrated"},
+        ]},
+        {"type": "PhysicalMemory", "result": [
+            {"installed": True, "size": 8 * 2**30}, {"installed": True, "size": 8 * 2**30},
+            {"installed": False, "size": None},
+        ]},
+    ]  # fmt: skip
+    installed, names = desktop.hardware_details(json.dumps(modules))
+    assert installed == 16 * 2**30
+    assert names == {
+        "card1": desktop.GpuInfo("Intel", "HD Graphics 4600", False, 0),
+        "card2": desktop.GpuInfo("NVIDIA", "GeForce GTX 870M", True, 3 * 2**30),
+    }
+
+
+def test_the_widget_selects_the_largest_discrete_gpu_without_faking_usage(tmp_path: Path) -> None:
+    from wraithdock.node import panel
+
+    intel = panel.GpuSource("gpu-card1", "intel", "")
+    inventory = {
+        "card1": desktop.GpuInfo("Intel", "Integrated", False, 8 * 2**30),
+        "card2": desktop.GpuInfo("NVIDIA", "GeForce GTX 870M", True, 3 * 2**30),
+        "card3": desktop.GpuInfo("AMD", "Discrete 2 GiB", True, 2 * 2**30),
+    }
+    [(gpu, info)] = desktop.widget_gpu([intel], inventory, "", tmp_path)
+    assert gpu.key == "gpu-card2" and info.labels() == ("NVIDIA", "GeForce GTX 870M", "3 GB")
+    sampler = panel.Sampler(tmp_path, [gpu])
+    sampler.tick()
+    sampler.tick()
+    row = sampler.row(gpu.key)
+    assert panel.big(row) == "—" and not row.series.tiers[0]
+    assert desktop.widget_gpu([intel], {"card1": inventory["card1"]}, "", tmp_path) == [
+        (intel, inventory["card1"])
+    ]
+
+
+def test_nouveau_video_ram_is_assigned_by_pci_slot(tmp_path: Path) -> None:
+    from wraithdock.node import panel
+
+    card = tmp_path / "sys/class/drm/card2"
+    card.mkdir(parents=True)
+    (card / "device").symlink_to(tmp_path / "sys/devices/0000:01:00.0")
+    detected = desktop.nouveau_memory("nouveau 0000:01:00.0: fb: 6144 MiB GDDR5\n")
+    nvidia = desktop.GpuInfo("NVIDIA", "GeForce GTX 870M", True, 0)
+    [(gpu, info)] = desktop.widget_gpu([], {"card2": nvidia}, "", tmp_path, detected)
+    assert isinstance(gpu, panel.GpuSource) and gpu.key == "gpu-card2"
+    assert info.labels() == ("NVIDIA", "GeForce GTX 870M", "6 GB GDDR5")
+
+
+def test_disk_label_uses_the_physical_parent_of_the_encrypted_volume(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def command(argv: list[str]) -> str:
+        assert argv[0] == "lsblk" and argv[-1] == "/dev/dm-0"
+        return "crypt 999112572928 dm-0\npart 999129350144 sda2\ndisk 1000204886016 sda\n"
+
+    monkeypatch.setattr(desktop, "_out", command)
+    assert desktop.disk_capacity("dm-0") == "1 TB"
+
+
+def test_wifi_link_falls_back_to_networkmanagers_current_bitrate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def command(argv: list[str]) -> str:
+        if argv[0] == "iw":
+            return ""
+        if argv[0] == "nmcli":
+            return "/org/freedesktop/NetworkManager/Devices/3\n"
+        assert argv[0] == "busctl" and argv[-1] == "Bitrate"
+        return "u 300000\n"
+
+    monkeypatch.setattr(desktop, "_out", command)
+    assert desktop._link_bitrate("wlan0") == 300
+
+
 def _card(root: Path, n: int, vendor: str, busy: bool, vram: bool) -> None:
     dev = root / f"sys/class/drm/card{n}/device"
     dev.mkdir(parents=True)
@@ -137,6 +218,28 @@ def test_the_widget_joins_a_desktop_block_of_the_users_own(tmp_path: Path) -> No
     conf.write_text(mine)
     desktop.taskbar(conf, (), (5, 6))
     assert conf.read_text() == mine  # placed by the user: theirs to keep
+
+
+def test_tilewin_power_defaults_keep_existing_settings(tmp_path: Path) -> None:
+    home, packaged = tmp_path / "home", tmp_path / "packaged"
+    packaged.mkdir()
+    for mode in ("windowmode", "tilemode"):
+        (packaged / f"{mode}.conf").write_text("include common.conf\n")
+    (packaged / "common.conf").write_text("# tileWin defaults\n")
+    desktop.seed_power(home, packaged)
+    location = home / ".config/tileWin"
+    conf = location / "common.conf"
+    assert conf.read_text().splitlines() == [
+        "# tileWin defaults",
+        "",
+        "lid_action closed screen_off",
+        "lid_action docked screen_off",
+    ]
+    assert (location / "windowmode.conf").read_text() == "include common.conf\n"
+    assert (location / "tilemode.conf").read_text() == "include common.conf\n"
+    conf.write_text("lid_action closed lock\nlid_action docked nothing\n")
+    desktop.seed_power(home, packaged)
+    assert conf.read_text() == "lid_action closed lock\nlid_action docked nothing\n"
 
 
 def test_the_helper_installs_the_widget_and_feeds_it(

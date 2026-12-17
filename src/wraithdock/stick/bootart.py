@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 import shutil
 import struct
+import subprocess
 import zlib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -365,6 +367,31 @@ class Entry:
     kernel: str  # file name on the ESP
     initrd: str
     icon: str
+    resume: bool = True
+
+
+def swap_offset(root: Path) -> int:
+    """The resume offset in pages, read by Btrfs after the encrypted swapfile exists (IMG-36)."""
+    result = subprocess.run(
+        ["btrfs", "inspect-internal", "map-swapfile", "-r", str(root / "swap/swapfile")],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return int(result.stdout)
+
+
+def resume_options(options: str, offset: int | None) -> str:
+    """Resume only from the encrypted root mapper of this entry, or explicitly skip resume."""
+    base = re.sub(r"(?<!\S)(?:noresume|resume=\S+|resume_offset=\S+)(?=\s|$)\s*", "", options)
+    if offset is None:
+        return f"{base.rstrip()} noresume"
+    root = re.search(r"(?<!\S)root=(/dev/mapper/[a-z0-9-]+)(?=\s|$)", base)
+    if root is None or offset <= 0:
+        raise ValueError(
+            "hibernation needs the stick's encrypted root mapper and Btrfs swap offset"
+        )
+    return f"{base.rstrip()} resume={root[1]} resume_offset={offset}"
 
 
 # rEFInd 0.14 overwrites its default tool list only as far as `showtools` reaches and keeps the
@@ -393,12 +420,15 @@ def refind_conf(entries: Iterable[Entry], options: str, timeout: int = 3) -> str
         "",
     ]
     for e in entries:
+        entry_options = (
+            options if e.resume or "noresume" in options.split() else resume_options(options, None)
+        )
         lines += [
             f'menuentry "{e.title}" {{',
             f"    icon /{ART_DIR}/{e.icon}",
             f"    loader /{e.kernel}",
             f"    initrd /{e.initrd}",
-            f'    options "{options}"',
+            f'    options "{entry_options}"',
             "}",
             "",
         ]

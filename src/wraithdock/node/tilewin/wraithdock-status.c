@@ -10,7 +10,7 @@
  *   head <1 online | 0 offline>
  *   title <text>
  *   line <text>                                   (a few: what to do or how to find it, what it is)
- *   row <title> <percent|rate> <r g b> <big> <style> <line> <line> <line>
+ *   row <title> <percent|rate> <r g b> <big> <style> <line> <line> <line> [<inline> ...]
  *   tier <average,peak[,second]> ...              (three after each row: 24 h, 1 h, 2 min)
  *   bars <percent> ...                            (optional, after the tiers: one bar a core)
  *
@@ -79,6 +79,7 @@ struct row {
 	char title[TEXT];
 	char big[TEXT];
 	char line[3][TEXT];
+	char inline_fact[3][TEXT];
 	int rate;
 	enum style style;
 	double r, g, b;
@@ -116,6 +117,35 @@ static char *field(char **cursor) {
 		*cursor = NULL;
 	}
 	return start;
+}
+
+static void split_inline(char facts[3][TEXT], const char *terms) {
+	copy(facts[1], terms);
+	char *separator = strstr(facts[1], " · ");
+	if (separator) {
+		copy(facts[2], separator + strlen(" · "));
+		*separator = '\0';
+	}
+}
+
+/* A v2 feed from an older node still has the original detail lines. */
+static void legacy_inline(struct row *row) {
+	if (row->style == SPLIT) {
+		split_inline(row->inline_fact, row->line[1]);
+	} else if (row->style == STACK) {
+		const char *total = strstr(row->line[0], " of ");
+		copy(row->inline_fact[0], total ? total + 4 : "");
+		split_inline(row->inline_fact, row->line[2]);
+	} else if (row->style == PAIR) {
+		const char *link = row->line[2];
+		copy(row->inline_fact[0], strncmp(link, "Wi-Fi ", 6) == 0 ? link + 6 : link);
+		char *unit_end = strstr(row->inline_fact[0], "bit/s ");
+		if (unit_end) {
+			unit_end[5] = '\0';
+		}
+	} else if (strncmp(row->title, "GPU", 3) == 0 && !strstr(row->title, " memory")) {
+		memcpy(row->inline_fact[0], row->line[0], TEXT);
+	}
 }
 
 static void parse_tier(struct tier *t, char *values) {
@@ -258,6 +288,13 @@ static void read_status(struct status *s, const char *path) {
 			for (int i = 0; i < 3; i++) {
 				copy(row->line[i], field(&cursor));
 			}
+			if (cursor) {
+				for (int i = 0; i < 3; i++) {
+					copy(row->inline_fact[i], field(&cursor));
+				}
+			} else {
+				legacy_inline(row);
+			}
 			tier = 0;
 		} else if (strcmp(buffer, "tier") == 0 && s->rows > 0 && tier < 3) {
 			parse_tier(&s->row[s->rows - 1].tiers[tier++], rest ? rest : (char[]){""});
@@ -379,6 +416,64 @@ static void white(cairo_t *cr, double x, double y, const char *s, double size, i
 	text(cr, x, y, s, size, bold, 1, 1, 1, alpha, fit);
 }
 
+static double text_width(cairo_t *cr, const char *s, double size, int bold) {
+	cairo_select_font_face(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL,
+		bold ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
+	cairo_set_font_size(cr, size);
+	cairo_text_extents_t e;
+	cairo_text_extents(cr, s, &e);
+	return e.x_advance;
+}
+
+/* Draw one part of a long label and leave its remaining words for the next free line. */
+static const char *inline_words(cairo_t *cr, const char *s, double x, double y, double room) {
+	if (!*s || room <= 0) {
+		return s;
+	}
+	char part[TEXT];
+	copy(part, s);
+	if (text_width(cr, part, 10, 0) > room) {
+		for (char *space = strrchr(part, ' '); space; space = strrchr(part, ' ')) {
+			*space = '\0';
+			if (text_width(cr, part, 10, 0) <= room) {
+				white(cr, x, y, part, 10, 0, 0.75, room);
+				return s + (space - part) + 1;
+			}
+		}
+	}
+	white(cr, x, y, s, 10, 0, 0.75, room);
+	return "";
+}
+
+static void inline_text(cairo_t *cr, const char *s, double x, double y, double end) {
+	if (*s && x < end) {
+		double room = end - x;
+		double width = text_width(cr, s, 10, 0);
+		double size = width > room ? fmax(8.5, 10 * room / width) : 10;
+		white(cr, x, y, s, size, 0, 0.75, room);
+	}
+}
+
+static void draw_inline(cairo_t *cr, const struct row *row, double left, double top) {
+	double end = left + LABEL - 5;
+	double title_x = left + text_width(cr, row->title, 14, 1) + 6;
+	double value_x = left + text_width(cr, row->big, 21, 1) + 6;
+	const char (*facts)[TEXT] = row->inline_fact;
+	if (*facts[1] || *facts[2]) {
+		inline_text(cr, facts[0], title_x, top + 18, end);
+		if (*facts[2]) {
+			inline_text(cr, facts[1], value_x, top + 31, end);
+		}
+		inline_text(cr, *facts[2] ? facts[2] : facts[1], value_x, top + 42, end);
+		return;
+	}
+	const char *rest = inline_words(cr, facts[0], title_x, top + 18, end - title_x);
+	rest = inline_words(cr, rest, value_x, top + 31, end - value_x);
+	if (*rest && value_x < end) {
+		white(cr, value_x, top + 42, rest, 10, 0, 0.75, end - value_x);
+	}
+}
+
 static double scale_of(const struct row *row, const struct tier *t) {
 	if (!row->rate) {
 		return 100.0;
@@ -459,7 +554,12 @@ static void draw_row(cairo_t *cr, double top, const struct row *row, double widt
 	double r = row->r, g = row->g, b = row->b;
 	white(cr, left, top + 18, row->title, 14, 1, 1, 0);
 	text(cr, left, top + 42, row->big, 21, 1, r * 0.6 + 0.4, g * 0.6 + 0.4, b * 0.6 + 0.4, 1, 0);
+	draw_inline(cr, row, left, top);
 	for (int i = 0; i < 3 && 62 + 14 * i <= height; i++) {
+		if ((row->style == SPLIT && i == 1) || (row->style == STACK && i == 2)
+				|| strcmp(row->line[i], row->inline_fact[0]) == 0) {
+			continue; /* these facts are already beside the title or value */
+		}
 		if (row->style == PAIR && i < 2) { /* in and out, each in the colour of its line */
 			double lr = i == 0 ? r * 0.5 + 0.5 : OUT[0], lg = i == 0 ? g * 0.5 + 0.5 : OUT[1],
 				lb = i == 0 ? b * 0.5 + 0.5 : OUT[2];
@@ -589,12 +689,7 @@ static double compact_height(const struct status *list, int n, double crow) {
 
 static void text_right(cairo_t *cr, double right, double y, const char *s, double size, int bold,
 		double r, double g, double b, double alpha) {
-	cairo_select_font_face(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL,
-		bold ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
-	cairo_set_font_size(cr, size);
-	cairo_text_extents_t e;
-	cairo_text_extents(cr, s, &e);
-	text(cr, right - e.x_advance, y, s, size, bold, r, g, b, alpha, 0);
+	text(cr, right - text_width(cr, s, size, bold), y, s, size, bold, r, g, b, alpha, 0);
 }
 
 /* The last two minutes of a resource, as small as a line. */

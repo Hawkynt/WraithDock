@@ -13,6 +13,7 @@ The wallpaper stays the theme's or the user's. The helper:
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import os
@@ -24,7 +25,7 @@ import sys
 import time
 import zlib
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import BinaryIO
 
@@ -41,7 +42,8 @@ MARK = "# >>> wraithdock hardware widgets (rewritten at every login)"
 END = "# <<< wraithdock hardware widgets"
 BASE = ("cpu", "memory", "storage")
 NOISE = re.compile(r"\((?:R|TM|C)\)|®|™")
-DEFAULT_TASKBAR = Path("/usr/share/tileWin/config/taskbar.conf")
+TILEWIN_DEFAULTS = Path("/usr/share/tileWin/config")
+DEFAULT_TASKBAR = TILEWIN_DEFAULTS / "taskbar.conf"
 FULL_EVERY = 300.0  # seconds between fastfetch runs: what it says hardly changes
 HISTORY = Path("~/.local/state/wraithdock/history.json")
 DESK_MARK = "# >>> wraithdock status widget"
@@ -127,6 +129,134 @@ def value(lines: Sequence[str], key: str) -> str:
         if name.strip() == key:
             return " ".join(NOISE.sub("", rest).split())
     return ""
+
+
+@dataclass(frozen=True)
+class GpuInfo:
+    vendor: str
+    model: str
+    discrete: bool
+    vram: int
+    memory_type: str = ""
+
+    def labels(self) -> tuple[str, str, str]:
+        if self.vram:
+            memory = f"{self.vram / 2**30:.3g} GB {self.memory_type}".rstrip()
+        else:
+            memory = "VRAM —" if self.discrete else "Shared memory"
+        return self.vendor, self.model, memory
+
+
+def hardware_details(text: str) -> tuple[int, dict[str, GpuInfo]]:
+    """Fastfetch's installed RAM bytes and GPU names keyed by their DRM card."""
+    try:
+        modules = json.loads(text)
+    except ValueError:
+        return 0, {}
+    installed = 0
+    models: dict[str, GpuInfo] = {}
+    for module in modules if isinstance(modules, list) else []:
+        if not isinstance(module, dict) or not isinstance(module.get("result"), list):
+            continue
+        for item in module["result"]:
+            if not isinstance(item, dict):
+                continue
+            if module.get("type") == "PhysicalMemory":
+                size = item.get("size")
+                if item.get("installed") is True and type(size) is int and size > 0:
+                    installed += size
+            elif module.get("type") == "GPU":
+                card = re.fullmatch(r"DRM \((card\d+)\)", str(item.get("platformApi")))
+                name, vendor = item.get("name"), item.get("vendor")
+                if card and isinstance(name, str) and name:
+                    vendor = vendor if isinstance(vendor, str) else ""
+                    if vendor and name.lower().startswith(vendor.lower() + " "):
+                        name = name[len(vendor) :].lstrip()
+                    memory = item.get("memory")
+                    memory = memory if isinstance(memory, dict) else {}
+                    dedicated = memory.get("dedicated")
+                    total = dedicated.get("total") if isinstance(dedicated, dict) else None
+                    models[card[1]] = GpuInfo(
+                        vendor, name, item.get("type") == "Discrete",
+                        total if type(total) is int and total > 0 else 0,
+                        str(memory.get("type") or ""),
+                    )  # fmt: skip
+    return installed, models
+
+
+def nouveau_memory(messages: str) -> dict[str, tuple[int, str]]:
+    """The framebuffer size and memory type Nouveau detects and logs at boot, by PCI slot."""
+    found = re.findall(r"nouveau ([\da-f:.]+): fb: (\d+) MiB(?: ([A-Z0-9]+))?", messages)
+    return {pci: (int(mib) * 2**20, kind) for pci, mib, kind in found}
+
+
+def widget_gpu(
+    measured: Sequence[panel.GpuSource],
+    inventory: dict[str, GpuInfo],
+    nvidia: str,
+    root: Path = Path("/"),
+    boot_memory: dict[str, tuple[int, str]] | None = None,
+) -> list[tuple[panel.GpuSource, GpuInfo]]:
+    """Select the discrete GPU with most VRAM, or one integrated GPU if there is no discrete one."""
+    devices = root / "sys/class/drm"
+    inventory = inventory.copy()
+    cards = {card: (devices / card / "device").resolve().name for card in inventory}
+    boot_memory = boot_memory or {}
+    for card, slot in cards.items():
+        size, kind = boot_memory.get(slot, (0, ""))
+        info = inventory[card]
+        inventory[card] = replace(
+            info, vram=info.vram or size, memory_type=info.memory_type or kind
+        )
+    info_by_slot = {pci: inventory[card] for card, pci in cards.items() if pci != "device"}
+    nvidia_cards = {}
+    for line in nvidia.splitlines():
+        fields = [field.strip() for field in line.split(",")]
+        if len(fields) == 4 and fields[0].isdigit():
+            index, name, mib, slot = fields
+            size = int(mib) * 2**20 if mib.isdigit() else 0
+            nvidia_cards[index] = (name, size, slot[-12:].lower())
+    candidates = []
+    used_slots = {slot for _, _, slot in nvidia_cards.values()}
+    for source in measured:
+        card = source.key.removeprefix("gpu-")
+        if source.kind == "nvidia" and source.index in nvidia_cards:
+            name, size, slot = nvidia_cards[source.index]
+            info = info_by_slot.get(slot, GpuInfo("NVIDIA", name.removeprefix("NVIDIA "), True, 0))
+            info = replace(info, discrete=True, vram=size or info.vram)
+        else:
+            info = inventory.get(card, GpuInfo("", "", source.kind == "nvidia", 0))
+            if source.vram and source.path and not info.vram:
+                with contextlib.suppress(OSError, ValueError):
+                    size = int((root / source.path / "mem_info_vram_total").read_text())
+                    info = replace(info, vram=size)
+        candidates.append((source, info))
+    present = {source.key for source, _ in candidates}
+    for card, info in inventory.items():
+        key = f"gpu-{card}"
+        if key not in present and cards[card] not in used_slots:
+            candidates.append((panel.GpuSource(key, "inventory", ""), info))
+    if not candidates:
+        return []
+    best = max(candidates, key=lambda pair: (pair[1].discrete,
+                                           pair[1].vram if pair[1].discrete else 0,
+                                           pair[0].kind != "inventory"))  # fmt: skip
+    return [best]
+
+
+def disk_capacity(disk: str) -> str:
+    """The physical parent drive's advertised capacity, in decimal units."""
+    if not disk:
+        return ""
+    devices = _out(["lsblk", "--bytes", "--inverse", "--list", "--noheadings", "--output",
+                    "TYPE,SIZE,KNAME", f"/dev/{disk}"])  # fmt: skip
+    sizes = {name: int(size) for kind, size, name in
+             (line.split() for line in devices.splitlines() if len(line.split()) == 3)
+             if kind == "disk" and size.isdigit()}  # fmt: skip
+    if len(sizes) != 1:
+        return ""
+    size = next(iter(sizes.values()))
+    return f"{size / 10**12:.3g} TB" if size >= 10**12 else f"{size / 10**9:.3g} GB"
 
 
 def gpus(root: Path = Path("/"), nvidia: str = "") -> tuple[Gpu, ...]:
@@ -274,6 +404,25 @@ def install_widget(home: Path) -> Path:
     return path
 
 
+def seed_power(home: Path, packaged: Path = TILEWIN_DEFAULTS) -> None:
+    """Keep the hardware lid event in tileWin so it can turn off the appropriate display."""
+    config = home / ".config/tileWin"
+    config.mkdir(parents=True, exist_ok=True)
+    for name in ("tilemode.conf", "windowmode.conf", "common.conf"):
+        path = config / name
+        if not path.exists():
+            shutil.copyfile(packaged / name, path)
+    common = config / "common.conf"
+    text = common.read_text(encoding="utf-8")
+    missing = [
+        f"lid_action {mode} screen_off\n"
+        for mode in ("closed", "docked")
+        if not re.search(rf"^[ \t]*lid_action[ \t]+{mode}\b", text, re.M)
+    ]
+    if missing:
+        common.write_text(text.rstrip("\n") + "\n\n" + "".join(missing), encoding="utf-8")
+
+
 def status_path() -> Path:
     runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     return Path(runtime) / "wraithdock" / "status"
@@ -285,18 +434,35 @@ class Feeder:
     owns it saves it). `node`: the head speaks of a node and its stick, else of this computer."""
 
     def __init__(self, home: Path, node: bool = True, keep: bool = True) -> None:
-        smi = ["nvidia-smi", "--query-gpu=index,name,memory.total", "--format=csv,noheader"]
+        smi = ["nvidia-smi", "--query-gpu=index,name,memory.total,pci.bus_id",
+               "--format=csv,noheader"]  # fmt: skip
         self.nvidia = _out(smi) if shutil.which("nvidia-smi") else ""
         sources = panel.find_gpus(Path("/"), self.nvidia)
-        self.sampler = panel.Sampler(gpus=sources, nvidia=_nvidia_all, iw=_iw_link)
+        installed, models = hardware_details(
+            _out(["fastfetch", "--format", "json", "-s", "GPU:PhysicalMemory"])
+        )
+        boot_memory = {}
+        if any(info.discrete and not (info.vram and info.memory_type) for info in models.values()):
+            boot_memory = nouveau_memory(_out(["journalctl", "-k", "-b", "-o", "cat", "--no-pager",
+                                               "--grep", "nouveau .*: fb:"]))  # fmt: skip
+        chosen = widget_gpu(sources, models, self.nvidia, boot_memory=boot_memory)
+        self.sampler = panel.Sampler(
+            gpus=[source for source, _ in chosen], nvidia=_nvidia_all, wifi_rate=_link_bitrate,
+            installed_ram=installed,
+        )  # fmt: skip
+        self.sampler.row("disk").inline = (disk_capacity(self.sampler.disk),)
+        for source, info in chosen:
+            row = self.sampler.row(source.key)
+            row.subtitle = f"{info.vendor} {info.model}".strip()
+            row.inline = info.labels()
         self.node, self.keep = node, keep
         self.hostname = socket.gethostname()
         self.lines = summary(_out(["fastfetch", "--pipe", "--logo", "none"]))
         self.stamp = time.monotonic()
-        self.sampler.row("cpu").subtitle = value(self.lines, "CPU")
-        names = [v for line in self.lines if (v := value([line], "GPU"))]
-        for source, name in zip(sources, names, strict=False):
-            self.sampler.row(source.key).subtitle = name
+        cpu = value(self.lines, "CPU").split(" @ ", 1)[0]
+        self.sampler.row("cpu").subtitle = re.sub(
+            r"^\d+(?:st|nd|rd|th) Gen |\s+\(\d+(?:\+\d+)*\)$", "", cpu
+        )
         self.history = Path(str(HISTORY).replace("~", str(home), 1))
         self.sampler.restore(self.history)
         self.head = self._head()
@@ -403,9 +569,16 @@ def follow(
     return 0
 
 
-def _iw_link(interface: str) -> str:
-    """`iw dev <if> link` for the Wi-Fi bitrate; nothing without iw."""
-    return _out(["iw", "dev", interface, "link"]) if shutil.which("iw") else ""
+def _link_bitrate(interface: str) -> int:
+    """Current Wi-Fi transmit bitrate in Mbit/s, from iw or NetworkManager."""
+    if speed := panel.wifi_bitrate(_out(["iw", "dev", interface, "link"])):
+        return speed
+    path = _out(["nmcli", "-g", "GENERAL.DBUS-PATH", "device", "show", interface]).strip()
+    if not re.fullmatch(r"/org/freedesktop/NetworkManager/Devices/\d+", path):
+        return 0
+    rate = _out(["busctl", "--system", "get-property", "org.freedesktop.NetworkManager", path,
+                 "org.freedesktop.NetworkManager.Device.Wireless", "Bitrate"]).split()  # fmt: skip
+    return round(int(rate[1]) / 1000) if len(rate) == 2 and rate[1].isdigit() else 0
 
 
 def _nvidia_all() -> str:

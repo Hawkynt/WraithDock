@@ -114,11 +114,14 @@ def test_tuning_rewrites_its_files_and_fstab_keeps_the_uuids() -> None:
     assert "UUID=abc /swap btrfs noatime,compress=zstd:3,subvol=@swap 0 0" in fstab
     assert "/swap/swapfile none swap defaults,pri=10 0 0" in fstab
     assert "UUID=E2BC-0893 /boot" in fstab and "tmpfs /tmp" in fstab
-    assert any("mkswapfile" in s.argv for s in p.steps)
+    create_swap = next(i for i, step in enumerate(p.steps) if "mkswapfile" in step.argv)
+    boot_menu = next(i for i, step in enumerate(p.steps) if "boot-theme" in step.argv)
+    assert create_swap < boot_menu and "--hibernate" in p.steps[boot_menu].argv
     assert "zram-size = min(ram * 0.5, 16384)" in files(p)["etc/systemd/zram-generator.conf"]
     assert any("swap zram+swapfile" in n for n in p.notes)
     back = reconfigure.plan(new, BASE, Given(), fstab)
     assert "/swap/swapfile" not in files(back)["etc/fstab"]
+    assert "--hibernate" not in next(s.argv for s in back.steps if "boot-theme" in s.argv)
     disk = replace(BASE, tuning=replace(BASE.tuning, tmp="disk"))
     p = reconfigure.plan(BASE, disk, Given(), FSTAB)
     assert "tmpfs /tmp" not in files(p)["etc/fstab"]
