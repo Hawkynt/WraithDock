@@ -1673,3 +1673,12 @@ def test_the_3d_workload_starts_blender_with_opengl_on_the_remote_display() -> N
     with pytest.raises(ValueError, match="remote_args"):
         workloads.parse("x", 'schema = 1\nname = "x"\ndescription = "x"\n'
                         '[remote_args]\n"blender.desktop" = "--gpu-backend opengl"\n')  # fmt: skip
+
+
+def test_a_stick_does_not_listen_for_llmnr() -> None:
+    """NODE-04, PROF-19: Avahi does the discovery; systemd-resolved's default would open port
+    5355 on every network the stick visits."""
+    target = build.Target("x.img", 2**35, image=True)
+    steps = build.plan(DEV, workloads.resolve(DEV, workloads.catalog()), target, build.Ids())
+    files = {s.file: s.content for s in steps if s.file}
+    assert files["etc/systemd/resolved.conf.d/50-wraithdock.conf"] == "[Resolve]\nLLMNR=no\n"
