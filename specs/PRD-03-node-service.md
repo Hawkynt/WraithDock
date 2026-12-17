@@ -40,12 +40,14 @@ All queries arrive over SSH as `wraithdock-node rpc <verb>` with bounded JSON on
 | ID | Requirement |
 | --- | --- |
 | NODE-08 | **MUST** provide `inventory`: `/etc/os-release`, `lscpu -J`, `/proc/meminfo`, `lsblk -J`, `lspci -mm`, GPU driver/renderer probe, generation, WraithDock version. |
-| NODE-09 | **MUST** provide `sessions`: tmux sessions (name, created, attached, last activity), Xpra displays (index, instance ID, state), jobs (unit, state, exit code, start/stop times). |
+| NODE-09 | **MUST** provide `sessions`: tmux sessions (name, created, attached, last activity, running command), Xpra displays (index, instance ID, state), the apps on each live display (session ID, process, command, window titles; also an app without a window), jobs (unit, state, exit code, start/stop times). |
 | NODE-10 | **MUST** provide `apps`: parsed `.desktop` entries from the XDG data dirs (Name, Icon as PNG ≤ 64 px base64, Categories, id). Never the raw Exec line. |
 | NODE-11 | **MUST** provide `launch {kind: gui|tui|job, app-id | argv}`: GUI through Xpra's start mechanism (`xpra control :N start …` or equivalent), TUI as a new tmux window, job as a `systemd-run --user` transient unit. Argv only. Desktop `Exec` field codes are expanded with the spec rules. |
-| NODE-12 | **MUST** provide `stop {session-id}`, which terminates exactly that workload. |
+| NODE-12 | **MUST** provide `stop {session-id}`, which terminates exactly that workload. An app is asked to end (SIGTERM) and, when it still runs after 5 s, ended with everything it started (SIGKILL): an app that hangs does not react to the request. Its session ID carries the process start time, so a pid used again never ends another program. |
 | NODE-13 | **MUST** ensure the display and tmux units exist and start on demand, and that they are never restarted automatically after a user-initiated exit. |
 | NODE-14 | **SHOULD** offer opt-in autostart of designated apps after node reboot, recorded as a policy separate from session state. |
+| NODE-19 | **MUST** keep apps on a remote display away from the node's own desktop session: they get the display's own session bus and none of the desktop's socket variables, so a file dialog (the XDG desktop portal) opens on the remote display and not on the node's screen, where it blocks the app. |
+| NODE-20 | **MUST** answer every request even when a tool hangs in the kernel: a tool that takes more than 10 s (15 s for `xpra list`, which asks the sockets of dead displays twice) is left behind and its part of the answer stays empty. A request that waits for good keeps its SSH session, and sshd refuses new ones after ten. |
 
 ## Requirements — console
 

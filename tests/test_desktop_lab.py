@@ -68,3 +68,37 @@ def test_a_root_window_program_shows_only_in_a_desktop_session(lab: Lab) -> None
     # the same program on the seamless display paints nothing a client would see
     lab.user(lab.node, "sh", "-c", "DISPLAY=:100 xsetroot -solid '#ff0000'")
     assert red_share(lab, "100") < 0.05
+
+
+def test_an_app_on_the_remote_display_has_its_own_session_bus_and_can_be_ended(lab: Lab) -> None:
+    """NODE-19: the portal of the display's own bus opens file dialogs there; on the node's bus
+    they open on the node's screen. NODE-09/12: the app is listed and ended, window or not."""
+    show = 'echo "$DBUS_SESSION_BUS_ADDRESS" > /home/dev/wd-bus; exec sleep 600'
+
+    def rpc(op: str, **body: object) -> dict[str, object]:
+        request = json.dumps({"op": op, **body})
+        out = lab.user(lab.node, "wraithdock-node", "rpc", stdin=request)
+        return dict(json.loads(out))
+
+    # the product's own unit on the display number the lab's fixture uses
+    lab.user(lab.node, "systemctl", "--user", "stop", "wd-xpra")
+    try:
+        rpc("launch", kind="gui", argv=["sh", "-c", show])
+
+        def bus() -> str:
+            return lab.user(lab.node, "cat", "/home/dev/wd-bus", check=False).strip()
+
+        wait("the app's session bus", lambda: bool(bus()), 60)
+        assert bus() != "unix:path=/run/user/1000/bus"
+
+        def apps() -> list[str]:
+            found = rpc("sessions")["apps"]
+            assert isinstance(found, list)
+            return [a["id"] for a in found if a["command"] == "sleep"]
+
+        wait("the app in the list", lambda: len(apps()) == 1, 30)
+        rpc("stop", session=apps()[0])
+        wait("the app to be gone", lambda: not apps(), 30)
+    finally:
+        lab.user(lab.node, "systemctl", "--user", "stop", "wraithdock-display@100", check=False)
+        lab.user(lab.node, "systemctl", "--user", "start", "wd-xpra")

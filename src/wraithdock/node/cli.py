@@ -368,7 +368,10 @@ def rpc(op: str, body: dict[str, object]) -> object:
             )
             return {"v": 1, "session": session, "window": shown, "returncode": code}
         case "stop":
-            sessions.stop(str(body.get("session", "")))
+            try:
+                sessions.stop(str(body.get("session", "")))
+            except subprocess.CalledProcessError as e:  # tmux or systemd said so on stderr
+                raise LookupError("it is not running any more") from e
             return {"v": 1, "stopped": body.get("session")}
     raise ValueError(f"unknown operation {op!r}")
 
