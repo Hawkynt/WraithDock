@@ -29,7 +29,9 @@ DISPLAY = 100
 TITLE_MAX = 200
 SIZE_MAX = 32767  # X11 geometry is 16-bit
 WINDOWS_MAX = 256
+TERMINALS_MAX = 64
 SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+SAFE_SESSION = re.compile(r"[^A-Za-z0-9_.-]+")
 MODULE = "wraithdock.relay.xpra_6"
 
 
@@ -63,9 +65,21 @@ def windows_path(node_id: str) -> Path:
     return _base() / f"{_checked(node_id)}.windows.json"
 
 
+def terminals_path(node_id: str) -> Path:
+    return _base() / f"{_checked(node_id)}.terminals.json"
+
+
+def _session(session: str) -> str:
+    return SAFE_SESSION.sub("", session)[:64] or "main"
+
+
 def pidfile(node_id: str) -> Path:
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
     return runtime / "wraithdock" / f"relay-{_checked(node_id)}.pid"
+
+
+def terminal_pidfile(node_id: str, session: str) -> Path:
+    return pidfile(node_id).with_name(f"term-{_checked(node_id)}-{_session(session)}.pid")
 
 
 def _write(file: Path, data: dict[str, object]) -> None:
@@ -100,16 +114,63 @@ def want(node_id: str) -> None:
 def suspend(node_id: str) -> None:
     """Manual detach (RLY-12): no automatic reattach until `resume`."""
     _record(node_id, bool(_read(path(node_id)).get("wanted")), True)
+    sessions, _ = _read_terminals(node_id)
+    if sessions:
+        _write(terminals_path(node_id), {"v": VERSION, "sessions": sessions, "suspended": True})
 
 
 def resume(node_id: str) -> None:
     if _read(path(node_id)).get("wanted"):
         _record(node_id, True, False)
+    sessions, _ = _read_terminals(node_id)
+    if sessions:
+        _write(terminals_path(node_id), {"v": VERSION, "sessions": sessions, "suspended": False})
 
 
 def forget(node_id: str) -> None:
-    for file in (path(node_id), windows_path(node_id)):
+    for file in (path(node_id), windows_path(node_id), terminals_path(node_id)):
         file.unlink(missing_ok=True)
+
+
+def _read_terminals(node_id: str) -> tuple[list[str], bool]:
+    data = _read(terminals_path(node_id))
+    raw = data.get("sessions")
+    out: list[str] = []
+    for item in raw if isinstance(raw, list) else []:
+        if isinstance(item, str):
+            name = _session(item)
+            if name not in out:
+                out.append(name)
+    return out[:TERMINALS_MAX], bool(data.get("suspended"))
+
+
+def want_terminal(node_id: str, session: str) -> None:
+    """A terminal window was opened on this session: reopen it after reboot while still alive."""
+    name = _session(session)
+    sessions, _ = _read_terminals(node_id)
+    if name not in sessions:
+        sessions.append(name)
+    _write(
+        terminals_path(node_id),
+        {"v": VERSION, "sessions": sessions[:TERMINALS_MAX], "suspended": False},
+    )
+
+
+def drop_terminal(node_id: str, session: str) -> None:
+    """The user ended or detached this terminal, or it is gone on the node."""
+    name = _session(session)
+    sessions, suspended = _read_terminals(node_id)
+    kept = [s for s in sessions if s != name]
+    if not kept:
+        terminals_path(node_id).unlink(missing_ok=True)
+    elif len(kept) != len(sessions):
+        _write(terminals_path(node_id), {"v": VERSION, "sessions": kept, "suspended": suspended})
+
+
+def restorable_terminals(node_id: str) -> list[str]:
+    """The tmux sessions of this node the client service restores when the node is online."""
+    sessions, suspended = _read_terminals(node_id)
+    return [] if suspended else sessions
 
 
 def restorable(node_ids: list[str]) -> list[str]:
@@ -321,3 +382,50 @@ def stop(node_id: str) -> bool:
     os.kill(pid, signal.SIGTERM)
     pidfile(node_id).unlink(missing_ok=True)
     return True
+
+
+def record_terminal_pid(node_id: str, session: str, pid: int) -> None:
+    file = terminal_pidfile(node_id, session)
+    file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    partial = file.with_name(file.name + ".partial")
+    partial.write_text(f"{pid} {_started(pid) or 0}\n")
+    partial.replace(file)
+
+
+def clear_terminal_pid(node_id: str, session: str, pid: int) -> None:
+    file = terminal_pidfile(node_id, session)
+    try:
+        recorded = int(file.read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return
+    if recorded == pid:
+        file.unlink(missing_ok=True)
+
+
+def _running_pid(file: Path) -> int | None:
+    try:
+        pid, *start = (int(x) for x in file.read_text().split())
+    except (OSError, ValueError):
+        return None
+    return pid if start and start[0] and _started(pid) == start[0] else None
+
+
+def terminal_running(node_id: str, session: str) -> int | None:
+    """The pid of this client's bridge for `(node_id, session)`, if still alive."""
+    return _running_pid(terminal_pidfile(node_id, session))
+
+
+def stop_terminals(node_id: str) -> int:
+    """Stops every terminal bridge this client holds open for `node_id`."""
+    stopped = 0
+    prefix = f"term-{_checked(node_id)}-"
+    for file in pidfile(node_id).parent.glob(f"{prefix}*.pid"):
+        pid = _running_pid(file)
+        if pid is not None:
+            try:
+                os.kill(pid, signal.SIGTERM)
+                stopped += 1
+            except ProcessLookupError:
+                pass
+        file.unlink(missing_ok=True)
+    return stopped

@@ -136,6 +136,39 @@ def restore(reg: registry.Registry, nodes: list[registry.Node]) -> list[str]:
     return started
 
 
+def restore_terminals(reg: registry.Registry, nodes: list[registry.Node]) -> list[tuple[str, str]]:
+    """Reopens wanted, unsuspended tmux terminals that are still alive on an online node
+    and not already open here; drops sessions that ended remotely instead of relaunching."""
+    from wraithdock.client import attachments
+    from wraithdock.client.cli import open_terminal
+
+    opened: list[tuple[str, str]] = []
+    for node in nodes:
+        if not node.bound or node.state != "online":
+            continue
+        wanted = attachments.restorable_terminals(node.id)
+        if not wanted:
+            continue
+        try:
+            reply = ssh.rpc(node, "sessions")
+        except (ConnectionError, OSError, RuntimeError):
+            continue
+        raw = reply.get("tmux")
+        live = {
+            str(t["name"])
+            for t in (raw if isinstance(raw, list) else [])
+            if isinstance(t, dict) and t.get("name")
+        }
+        for session in wanted:
+            if session not in live:
+                attachments.drop_terminal(node.id, session)
+                continue
+            if attachments.terminal_running(node.id, session) is None:
+                open_terminal(node, session)
+                opened.append((node.id, session))
+    return opened
+
+
 class _Outputs(io.TextIOBase):
     """The service's stdout: what a request thread prints goes to that request's own buffer.
     contextlib.redirect_stdout swaps it for the whole process, so concurrent requests took
@@ -190,6 +223,7 @@ class Service:
         self.attempts: dict[str, int] = {}
         self.due: dict[str, float] = {}
         self.unlocking: set[str] = set()
+        self.restored_terminals: set[str] = set()
         self.feeds: status.Feeds | None = None
 
     def broadcast(self, event: dict[str, object]) -> None:
@@ -248,6 +282,8 @@ class Service:
         reg = registry.Registry()
         self.revoke_pending(reg, now)
         for node in reg.nodes():
+            if node.state == "disconnected":
+                self.restored_terminals.discard(node.id)
             if (
                 not node.bound
                 or now < self.due.get(node.id, 0)
@@ -266,6 +302,9 @@ class Service:
                 self.auto_unlock(reg, node)
             if node.state == "online":
                 restore(reg, [node])  # a relay that gave up before its first session
+                if node.id not in self.restored_terminals:
+                    restore_terminals(reg, [node])  # CLI-02: once per login/reconnect
+                    self.restored_terminals.add(node.id)
             write_launchers(node, node.favourites)  # icons follow the state (DESK-09)
             if node.state != before:
                 self.broadcast(
@@ -357,24 +396,39 @@ def terminal(
 ) -> int:
     """`ssh -t … tmux new-session -A -s <session>`, supervised (DESK-13, 14). The window stays
     open on loss: grey, with one still box; keys typed meanwhile are discarded, never replayed."""
+    from wraithdock.client import attachments
     from wraithdock.client.cli import ssh_argv_tty
 
     session = SAFE.sub("", session) or "main"
+    track = isinstance(reg, registry.Registry)
+    pid = os.getpid()
+    if track:
+        with contextlib.suppress(OSError, ValueError):
+            attachments.want_terminal(node.id, session)
+            attachments.record_terminal_pid(node.id, session, pid)
     rng = random.SystemRandom()
     attempt = 0
     screen = outage.Screen(SAFE.sub("", node.name), session, stdin, stdout)
     screen.title()  # the window title; tmux may refine it
-    with screen.raw():
-        while True:
-            # nobody would see a question ssh asks during an outage: it fails instead
-            argv = ssh_argv_tty(node, tmux_argv(session), True, batch=screen.waiting)
-            code = clipboard.relay(argv, clipboard.copy, stdin, stdout, screen)
-            # 255 is ssh's own code; any other: tmux detached or exited, so the user ended it
-            if code == 255 and not screen.cancelled:
-                attempt = 1 if screen.live else attempt + 1  # it was up: a fresh outage
-                screen.lost()
-                if screen.wait(machine.backoff(attempt, rng)):
-                    node = reg.get(node.id)
-                    continue
-            screen.close()
-            return ssh.EXIT_OFFLINE if screen.cancelled else 0
+    try:
+        with screen.raw():
+            while True:
+                # nobody would see a question ssh asks during an outage: it fails instead
+                argv = ssh_argv_tty(node, tmux_argv(session), True, batch=screen.waiting)
+                code = clipboard.relay(argv, clipboard.copy, stdin, stdout, screen)
+                # 255 is ssh's own code; any other: tmux detached or exited, so the user ended it
+                if code == 255 and not screen.cancelled:
+                    attempt = 1 if screen.live else attempt + 1  # it was up: a fresh outage
+                    screen.lost()
+                    if screen.wait(machine.backoff(attempt, rng)):
+                        node = reg.get(node.id)
+                        continue
+                screen.close()
+                if track and not screen.cancelled:
+                    with contextlib.suppress(OSError, ValueError):
+                        attachments.drop_terminal(node.id, session)
+                return ssh.EXIT_OFFLINE if screen.cancelled else 0
+    finally:
+        if track:
+            with contextlib.suppress(OSError, ValueError):
+                attachments.clear_terminal_pid(node.id, session, pid)

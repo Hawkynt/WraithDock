@@ -273,3 +273,133 @@ def test_previews_clear_on_demand() -> None:
     attachments.save_preview("n1", 1, b"x")
     assert cli.main(["previews", "--clear"]) == 0
     assert attachments.preview("n1", 1) is None
+
+
+def test_terminal_attachments_follow_want_drop_suspend_resume_and_forget() -> None:
+    """CLI-02, RLY-12: desired terminal sessions survive reboot until detached or forgotten."""
+    attachments.want_terminal("n1", "main")
+    attachments.want_terminal("n1", "build")
+    attachments.want_terminal("n1", "main")  # idempotent, no duplicates
+    assert attachments.restorable_terminals("n1") == ["main", "build"]
+    assert attachments.terminals_path("n1").stat().st_mode & 0o077 == 0
+    attachments.suspend("n1")
+    assert attachments.restorable_terminals("n1") == []
+    attachments.resume("n1")
+    assert attachments.restorable_terminals("n1") == ["main", "build"]
+    attachments.drop_terminal("n1", "build")
+    assert attachments.restorable_terminals("n1") == ["main"]
+    attachments.forget("n1")
+    assert attachments.restorable_terminals("n1") == []
+
+
+def test_terminal_pid_tracking_stops_only_that_nodes_terminals() -> None:
+    p1 = subprocess.Popen(["sleep", "30"])
+    p2 = subprocess.Popen(["sleep", "30"])
+    try:
+        attachments.record_terminal_pid("n1", "main", p1.pid)
+        attachments.record_terminal_pid("n2", "main", p2.pid)
+        assert attachments.terminal_running("n1", "main") == p1.pid
+        assert attachments.stop_terminals("n1") == 1
+        assert p1.wait(5) is not None
+        assert p2.poll() is None
+        assert attachments.terminal_running("n1", "main") is None
+        assert attachments.terminal_running("n2", "main") == p2.pid
+    finally:
+        for p in (p1, p2):
+            p.kill()
+            p.wait()
+
+
+def test_restore_terminals_opens_only_live_unattached_sessions_and_drops_ended(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PRD-05 CLI-02/CLI-11: after reboot, reopen wanted tmux sessions still live on the node,
+    skip any already open here, and drop sessions that ended remotely instead of relaunching."""
+    from wraithdock.client import cli, service, ssh
+
+    reg = registry.Registry()
+    n1 = node("alpha", "n1")
+    n1.state = "online"
+    attachments.want_terminal("n1", "main")
+    attachments.want_terminal("n1", "build")
+    attachments.want_terminal("n1", "gone")
+    monkeypatch.setattr(
+        ssh,
+        "rpc",
+        lambda n, op, *a, **k: {"v": 1, "tmux": [{"name": "main"}, {"name": "build"}]},
+    )
+    monkeypatch.setattr(
+        attachments,
+        "terminal_running",
+        lambda nid, sess: 999 if (nid, sess) == ("n1", "build") else None,
+    )
+    opened: list[tuple[str, str]] = []
+    monkeypatch.setattr(cli, "open_terminal", lambda n, s: opened.append((n.id, s)))
+    assert service.restore_terminals(reg, [n1]) == [("n1", "main")]
+    assert opened == [("n1", "main")]
+    assert attachments.restorable_terminals("n1") == ["main", "build"]
+
+    attachments.suspend("n1")
+    opened.clear()
+    assert service.restore_terminals(reg, [n1]) == []
+    assert opened == []
+
+
+def test_open_terminal_records_and_disconnect_stops_terminals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from wraithdock.client import cli
+
+    reg = registry.Registry()
+    n1 = node()
+    reg.save(n1)
+    monkeypatch.setattr(cli, "terminal_emulator", lambda: ["xterm", "-e"])
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: None)
+    cli.open_terminal(n1, "main")
+    assert attachments.restorable_terminals("n1") == ["main"]
+
+    stopped: list[str] = []
+
+    def stop_terms(nid: str) -> int:
+        stopped.append(nid)
+        return 1
+
+    monkeypatch.setattr(attachments, "stop_terminals", stop_terms)
+    monkeypatch.setattr(attachments, "stop", lambda nid: False)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0))
+    assert cli.main(["disconnect", "alpha"]) == 0
+    assert stopped == ["n1"] and attachments.restorable_terminals("n1") == []
+    assert cli.main(["reconnect", "alpha"]) == 0
+    assert attachments.restorable_terminals("n1") == ["main"]
+
+
+def test_service_restores_terminals_once_when_online_not_every_probe_tick(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Closing a terminal window mid-session must not make the next 30s probe reopen it."""
+    from wraithdock.client import cli, files, service
+
+    reg = registry.Registry()
+    n1 = node()
+    reg.save(n1)
+    monkeypatch.setattr(service, "restore", lambda r, ns: [])
+    monkeypatch.setattr(service, "write_launchers", lambda n, f: 0)
+    monkeypatch.setattr(files, "sync", lambda ns: None)
+
+    def fake_probe(r: registry.Registry, n: registry.Node) -> int:
+        n.state = "online"
+        r.save(n)
+        return 0
+
+    monkeypatch.setattr(cli, "probe", fake_probe)
+    restored: list[str] = []
+
+    def fake_restore(r: registry.Registry, ns: list[registry.Node]) -> list[tuple[str, str]]:
+        restored.extend(n.id for n in ns)
+        return []
+
+    monkeypatch.setattr(service, "restore_terminals", fake_restore)
+    svc = service.Service()
+    svc.tick(100.0)
+    svc.tick(200.0)  # second online probe 100s later: must not pop closed terminals back up
+    assert restored == ["n1"]
