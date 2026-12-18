@@ -35,6 +35,7 @@ The following are **target capabilities**, not claims about an existing release.
 - Local-looking remote GUI windows, native terminal windows and persistent TUI sessions.
 - Offline launchers and frozen, visibly disconnected windows; automatic reconnection and state reconciliation.
 - Parallel remote applications, shells, builds, containers and independent nodes.
+- Files on a node like local ones: **Files** opens its home folder in your file manager to drag, copy and move between this computer and the node, and every bound node sits in the sidebar of file dialogs (SFTP through GVFS, no extra service).
 - Persistent Git workspaces, packages, language SDKs, media and filesystem tooling, AI coding tools and container volumes.
 - Explicit package and tool updates with diagnostics and recovery paths.
 - Local-only control plane, revocable trust and no mandatory public-facing service.
@@ -133,6 +134,7 @@ wraithdock bind forge.local
 wraithdock add 192.168.0.131 --node forge   # mDNS does not reach it (another subnet)
 wraithdock nodes
 wraithdock terminal forge
+wraithdock files forge
 wraithdock run forge --gui -- firefox
 wraithdock run forge --tui -- htop
 wraithdock run forge --job -- dotnet build -c Release

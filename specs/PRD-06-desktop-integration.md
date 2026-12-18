@@ -27,6 +27,7 @@ Make bound nodes feel like part of the local desktop. That means a node manager 
 | DESK-10 | **MUST** keep offline launchers clickable. Clicking one opens a diagnostic with the last error, last seen and a Retry button, and starts no remote workload. |
 | DESK-11 | **MUST** delete exactly the files it manages on unbind, identified by name prefix **and** an `X-WraithDock-Managed=true` key, and leave any other file alone. |
 | DESK-12 | **SHOULD** offer per-app launchers for favourited remote apps: `wraithdock run --node-id <uuid> --app <desktop-id>`. |
+| DESK-21 | **SHOULD** let the user copy and move files between this computer and a node without a terminal: **Files** on a node (manager and `wraithdock files <node>`) opens the node's home folder in the local file manager over SFTP (GVFS, the login certificate), where files are dragged, copied, pasted and moved like local ones; every bound node is listed in the sidebar of file dialogs and file managers (GTK bookmarks, label `<name> (WraithDock)`), so an app saves to or opens from a node directly. The entries follow the bound nodes and go on unbind; other bookmarks stay byte-identical. A setting turns the entries off. |
 
 ## Requirements — terminal bridge
 
@@ -54,6 +55,7 @@ Make bound nodes feel like part of the local desktop. That means a node manager 
 - **AC-4** The terminal bridge survives a 5-minute link loss. Keys typed during the outage are not delivered, and the tmux session shows the same scrollback.
 - **AC-5** Two nodes' terminals and catalogs are in use at the same time.
 - **AC-6** The screenshot demos run headless (Xvfb or a headless Wayland compositor) in CI and produce stable images.
+- **AC-7** **Files** on an online node opens its home folder here; a file copied there arrives unchanged, one moved back is gone from the node; unbind removes the node's sidebar entry and nothing else.
 
 ## Open questions
 

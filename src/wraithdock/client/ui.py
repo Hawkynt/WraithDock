@@ -716,6 +716,7 @@ SETTING_LABELS = {
     "retry_cap": "Longest wait between reconnect attempts (seconds)",
     "menu_entries": "Launchers in the application menu",
     "desktop_icons": "Launchers on the desktop as well",
+    "file_bookmarks": "Nodes in the sidebar of file managers and file dialogs",
     "show_cert_validity": "Show certificate validity",
     "preview_cache": "Keep window previews on disk (protected cache)",
     "frame_cap_node": "Frozen window pictures per node (MiB)",
@@ -870,6 +871,7 @@ class Manager:
             err = f"\n{n['last_error']}" if n.get("last_error") else ""
             actions = [
                 ("Terminal", later(self.act, "terminal", "--node-id", nid)),
+                ("Files", later(self.act, "files", "--node-id", nid)),
                 ("Apps", later(self.show, "apps", nid)),
                 ("Sessions", later(self.show, "sessions", nid)),
                 ("Configure…", later(configure_node, nid)),
