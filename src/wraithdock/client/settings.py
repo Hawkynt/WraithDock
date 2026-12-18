@@ -17,6 +17,7 @@ class Settings:
     discovery: bool = True  # browse mDNS for unbound nodes
     retry_cap: int = 60  # seconds, the backoff ceiling (CLI-07)
     menu_entries: bool = True  # launchers in ~/.local/share/applications (DESK-08)
+    file_bookmarks: bool = True  # bound nodes in the sidebar of file dialogs (DESK-21)
     # a copy on the desktop as well; off on GNOME, which shows none without an extension
     desktop_icons: bool = field(default_factory=lambda: _shows_desktop_icons())
     show_cert_validity: bool = True

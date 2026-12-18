@@ -25,7 +25,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from wraithdock.client import clipboard, machine, outage, registry, ssh, status
+from wraithdock.client import clipboard, files, machine, outage, registry, ssh, status
 
 APPS = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "applications"
 SAFE = re.compile(r"[^A-Za-z0-9._-]")
@@ -276,6 +276,8 @@ class Service:
                         "error": node.last_error,
                     }
                 )
+        with contextlib.suppress(OSError):  # the sidebar of file dialogs follows (DESK-21)
+            files.sync(reg.nodes())
         if self.feeds is not None:
             with contextlib.suppress(OSError):  # the status widget (DESK-20)
                 self.feeds.sync(list(reg.nodes()), time.time())

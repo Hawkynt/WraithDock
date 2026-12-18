@@ -62,6 +62,7 @@ def parser() -> argparse.ArgumentParser:
         "diagnose",
     ):
         node_arg(sub.add_parser(verb))
+    node_arg(sub.add_parser("files", help="the node's home folder in the file manager (DESK-21)"))
     t = node_arg(sub.add_parser("terminal", help="a terminal window on the node (DESK-13)"))
     t.add_argument("--session", default="main")
     at = node_arg(
@@ -518,6 +519,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             from wraithdock.client import status
 
             print(status.install(Path.home()))
+        elif cmd == "files":
+            from wraithdock.client import files
+
+            node = reg.get(args.node)
+            if probe(reg, node) != ssh.EXIT_OK:  # DESK-10: a diagnostic instead
+                return diagnose(reg, node)
+            if error := files.open_files(node):
+                print(f"{node.alias}: {error}", file=sys.stderr)
+                return 1
         elif cmd == "terminal":
             node = reg.get(args.node)
             if probe(reg, node) != ssh.EXIT_OK:  # DESK-10: a diagnostic, no remote workload
@@ -667,6 +677,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 node.pending_revocation, node.state = 1, "disconnected"
                 reg.save(node)
             registry.write_config(reg, ssh.runtime_dir())
+            from wraithdock.client import files
+
+            files.sync(reg.nodes())  # DESK-21: its sidebar entry goes with it
             emit(
                 args,
                 {"revoked": revoked},
