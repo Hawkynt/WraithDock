@@ -639,6 +639,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if cmd == "disconnect":  # RLY-12: the windows go and stay gone until reconnect
                 attachments.suspend(node.id)
                 attachments.stop(node.id)
+                attachments.stop_terminals(node.id)
                 subprocess.run(
                     [
                         "ssh",
@@ -660,6 +661,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             node = reg.get(args.node)
             revoked = ssh.revoke_self(reg, node)
             attachments.stop(node.id)
+            attachments.stop_terminals(node.id)
             attachments.forget(node.id)
             attachments.clear_previews(node.id)  # RLY-10
             from wraithdock.client import service
@@ -860,6 +862,7 @@ def add(reg: registry.Registry, target: str) -> tuple[registry.Node, bool]:
 
 def open_terminal(node: registry.Node, session: str) -> None:
     """A terminal window here on one tmux session of the node (DESK-13, 15)."""
+    attachments.want_terminal(node.id, session)
     bridge = ["wraithdock", "attach", "--node-id", node.id, "--session", session]
     if terminal_emulator() == ["vte"]:  # DESK-15: the embedded terminal
         bridge = [sys.executable, "-m", "wraithdock.client.vte", node.id, session]
