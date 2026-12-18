@@ -125,3 +125,34 @@ def test_unbind_takes_the_node_out_of_the_sidebar(
         path.read_text() == "file:///tmp tmp\nsftp://wd-anvil/home/claudette anvil (WraithDock)\n"
     )
     assert replace(forge, client_id="").bound is False
+
+
+def test_the_client_service_puts_every_bound_node_in_the_sidebar_as_it_comes_and_goes() -> None:
+    """DESK-21: no step of bind or of the user's: the service's tick keeps the entries."""
+    from wraithdock.client import service
+
+    reg = registry.Registry()
+    path = files.bookmarks_path()
+    path.parent.mkdir(parents=True)
+    path.write_text("file:///tmp tmp\n")
+    svc = service.Service()
+    forge, anvil = node(), node("anvil", "claudette")
+
+    def tick() -> str:
+        for n in reg.nodes():
+            svc.due[n.id] = float("inf")  # no probe: nothing here reaches a network
+        svc.tick(0.0)
+        return path.read_text()
+
+    reg.save(forge)
+    assert tick() == "file:///tmp tmp\nsftp://wd-forge/home/dev forge (WraithDock)\n"
+    reg.save(anvil)  # bound later, by the CLI, the manager or a pre-bound stick
+    assert tick() == (
+        "file:///tmp tmp\n"
+        "sftp://wd-anvil/home/claudette anvil (WraithDock)\n"
+        "sftp://wd-forge/home/dev forge (WraithDock)\n"
+    )
+    reg.delete(forge)
+    assert tick() == "file:///tmp tmp\nsftp://wd-anvil/home/claudette anvil (WraithDock)\n"
+    settings.save(settings.Settings(file_bookmarks=False))
+    assert tick() == "file:///tmp tmp\n"
