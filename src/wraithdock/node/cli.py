@@ -387,6 +387,24 @@ def rpc(op: str, body: dict[str, object]) -> object:
     raise ValueError(f"unknown operation {op!r}")
 
 
+def mirror(argv: Sequence[str] | None = None) -> int:
+    """`wraithdock-mirror`: the remote apps and terminals on the node's own screen too (NODE-20).
+    A program name of its own, as `wraithdock-desktop`: every manager keeps a `wraithdock-node`
+    running on the node, and tileWin skips an autostart entry whose program already runs."""
+    from wraithdock.common import terminal
+    from wraithdock.node import mirror as view
+
+    p = argparse.ArgumentParser(prog="wraithdock-mirror", description=view.__doc__)
+    p.add_argument("--version", action="version", version=f"wraithdock-mirror {__version__}")
+    p.parse_args(argv)
+    try:
+        term = terminal.emulator(os.environ.get("WRAITHDOCK_TERMINAL", ""))
+    except LookupError as error:
+        print(f"wraithdock-mirror: {error}", file=sys.stderr)
+        return 1
+    return view.run(term)
+
+
 def desktop(argv: Sequence[str] | None = None) -> int:
     """`wraithdock-desktop`: `wraithdock-node desktop` under a program name of its own. tileWin
     skips an autostart entry whose program already runs, and `wraithdock-node first-boot` runs
