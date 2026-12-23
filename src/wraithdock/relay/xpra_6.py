@@ -18,6 +18,7 @@ process per node display that never quits on a lost connection and swaps its tra
   the server no longer has are closed; each window stays greyed until its first new frame.
 - RLY-06: windows are keyed by the server's session uuid (the display instance) plus the window
   ID: a different uuid marks every old window Ended; they are never mapped onto new ones.
+- RLY-13: a frame's region is redrawn once its pixels are there, whatever frame came before it.
 
 This module extends Xpra, which is GPL-2.0-or-later, and is distributed under the GPL with it;
 see THIRD-PARTY-NOTICE.Xpra.txt beside it.
@@ -160,6 +161,26 @@ def snapshot(
     return [attachments.Window(wid, title, x, y, w, h) for wid, title, (x, y), (w, h) in windows]
 
 
+def redrawn_once_painted(draw_region: Callable[..., None]) -> Callable[..., None]:
+    """RLY-13: Xpra's draw thread notes a frame's region for redrawing before it decodes the
+    pixels, and the refresh of the frame before, on the UI thread, takes every note there is. A
+    frame that arrives in between was redrawn too early, with the old pixels, and never again: the
+    output stood still until a key press brought another frame (#178). So the region is noted once
+    more when it is painted, ahead of the frame's own refresh."""
+
+    def draw(
+        window: Any, x: int, y: int, width: int, height: int, coding: str, img_data: Any,
+        rowstride: int, options: Any, callbacks: Any,
+    ) -> None:  # fmt: skip
+        def painted(*_: object) -> None:
+            window.pending_refresh.append((x, y, width, height))
+
+        callbacks.insert(0, painted)
+        draw_region(window, x, y, width, height, coding, img_data, rowstride, options, callbacks)
+
+    return draw
+
+
 # -- the hooks -----------------------------------------------------------------------------------
 
 
@@ -188,6 +209,7 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
     import cairo
     from gi.repository import GLib, Gtk
     from xpra.client.gtk3 import cairo_backing_base
+    from xpra.client.gui.window_base import ClientWindowBase
 
     from wraithdock.client import settings
 
@@ -455,6 +477,7 @@ def patch(state: State, app: Any, connect: Callable[..., None]) -> None:  # prag
         ("window_close_event", window_close_event), ("disconnect_and_quit", disconnect_and_quit),
     ):  # fmt: skip
         setattr(cls, name, fn)
+    ClientWindowBase.draw_region = redrawn_once_painted(ClientWindowBase.draw_region)
 
     backing_cls: Any = cairo_backing_base.CairoBackingBase
     draw_backing = backing_cls.cairo_draw_backing

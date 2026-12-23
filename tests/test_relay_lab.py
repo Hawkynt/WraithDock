@@ -109,3 +109,13 @@ def test_a_restarted_display_ends_the_old_windows(attached: Lab) -> None:
     lab.link_up(lab.client)
     wait("new window shown", lambda: len(set(lab.client_windows()) - old) == 1, 90)
     assert old <= set(lab.client_windows()), "the old window must stay, marked Ended"
+
+
+@pytest.mark.parametrize("client", [
+    pytest.param("stock", marks=pytest.mark.xfail(strict=True)), "relay",
+])  # fmt: skip
+def test_every_frame_is_shown_when_two_follow_each_other_closely(lab: Lab, client: str) -> None:
+    """RLY-13 (#178): with Xpra's own window class, a frame that arrives while the one before it
+    is being painted gets onto the window without a further one."""
+    shown = lab.user(lab.client, "python3", "/opt/wd/fixtures/repaint.py", client)
+    assert shown.split() == ["first", "second"]
