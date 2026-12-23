@@ -28,6 +28,7 @@ When the transport to a node drops, the node's GUI windows stay on screen as fro
 | RLY-10 | **MUST** keep on-disk preview caching off by default. When enabled: 0600 files, size-bounded, cleared on unbind and on demand. |
 | RLY-11 | **MUST** handle closing an online window with the normal close request, and offer **Stop remotely** separately. An offline stop is refused with an explanation, never queued. |
 | RLY-12 | **MUST** make manual detach suspend auto-reattach for that display (CLI-12). |
+| RLY-13 | **MUST** show every frame received: a region is drawn on the window after its pixels are painted, also when updates follow each other closely. No output waits for the next key press or update. |
 
 ## Acceptance criteria
 
