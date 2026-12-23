@@ -1,7 +1,8 @@
 /* Stands in for tileWin's taskbar: loads the widget class, updates it once and draws it on a
  * desktop card of the given size into a PNG; prints the colour of one pixel. The card's options
  * come from HARNESS_OPTIONS ("mode=compact;source=all"); HARNESS_CLICKS left clicks follow the
- * update, as on the card. */
+ * draw, at HARNESS_CLICK_AT ("x y" on the card, default 10 10), as on the card; the commands the
+ * widget gives tileWin go to the file HARNESS_COMMANDS, a line each. */
 #include <cairo.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,7 +55,15 @@ const char *tw_widget_option(struct tw_widget *w, const char *key, const char *f
 	}
 	return fallback;
 }
-void tw_widget_command(struct tw_widget *w, const char *command) { (void)w; (void)command; }
+void tw_widget_command(struct tw_widget *w, const char *command) {
+	(void)w;
+	const char *path = getenv("HARNESS_COMMANDS");
+	FILE *out = path ? fopen(path, "a") : NULL;
+	if (out) {
+		fprintf(out, "%s\n", command);
+		fclose(out);
+	}
+}
 
 int main(int argc, char **argv) {
 	if (argc != 6) {
@@ -66,15 +75,25 @@ int main(int argc, char **argv) {
 	if (tw_widget_class.update) {
 		tw_widget_class.update(NULL, state);
 	}
-	const char *clicks = getenv("HARNESS_CLICKS");
-	for (int i = clicks ? atoi(clicks) : 0; i > 0 && tw_widget_class.click; i--) {
-		tw_widget_class.click(NULL, state, 1, 10, 10);
-	}
 	cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height);
 	cairo_t *cr = cairo_create(surface);
 	cairo_set_source_rgb(cr, 0.2, 0.45, 0.8); /* a wallpaper behind the card */
 	cairo_paint(cr);
 	tw_widget_class.draw(NULL, state, cr, width, height);
+	const char *clicks = getenv("HARNESS_CLICKS"), *at = getenv("HARNESS_CLICK_AT");
+	double cx = 10, cy = 10;
+	if (at) {
+		sscanf(at, "%lf %lf", &cx, &cy);
+	}
+	for (int i = clicks ? atoi(clicks) : 0; i > 0 && tw_widget_class.click; i--) {
+		tw_widget_class.click(NULL, state, 1, cx, cy);
+		if (tw_widget_class.update) {
+			tw_widget_class.update(NULL, state);
+		}
+		cairo_set_source_rgb(cr, 0.2, 0.45, 0.8);
+		cairo_paint(cr);
+		tw_widget_class.draw(NULL, state, cr, width, height);
+	}
 	cairo_surface_flush(surface);
 	unsigned char *data = cairo_image_surface_get_data(surface);
 	uint32_t pixel = *(uint32_t *)(data + y * cairo_image_surface_get_stride(surface) + x * 4);
