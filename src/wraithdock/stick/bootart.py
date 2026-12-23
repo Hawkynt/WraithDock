@@ -663,9 +663,9 @@ def install_pc(esp: Path, root: Path = Path("/"), run: Run = subprocess.run) -> 
         kept.write_text(conf.read_text() if conf.exists() else "")
     conf.write_text(PLYMOUTHD_CONF)
     options = esp / KERNEL_OPTIONS
-    if any(esp.glob("vmlinuz-*")) and (root / "proc/cmdline").exists():
-        if not options.exists() or options.read_text().startswith(OURS):
-            options.write_text(kernel_options(root))
+    plain = any(esp.glob("vmlinuz-*")) and (root / "proc/cmdline").exists()
+    if plain and (not options.exists() or options.read_text().startswith(OURS)):
+        options.write_text(kernel_options(root))
     if not _ours(run):
         source = run(
             ["findmnt", "-no", "SOURCE", str(esp)], capture_output=True, text=True, check=True
