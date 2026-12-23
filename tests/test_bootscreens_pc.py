@@ -135,3 +135,38 @@ def test_boot_screens_is_a_verb_that_wants_root(monkeypatch: pytest.MonkeyPatch)
     )
     monkeypatch.setattr(os, "geteuid", lambda: 1000)
     assert cli.main(["boot-screens"]) != 0
+
+
+def test_plain_kernels_in_the_menu_start_with_this_pcs_own_options(tmp_path: Path) -> None:
+    """rEFInd lists /boot's vmlinuz too: without refind_linux.conf it would guess the options and
+    miss the encryption. The ones this boot used go there, and only ours is taken back."""
+    root, esp = pc(tmp_path)
+    (esp / "vmlinuz-linux").write_bytes(b"MZ kernel")
+    (root / "proc").mkdir()
+    (root / "proc/cmdline").write_text(
+        "BOOT_IMAGE=/vmlinuz-linux cryptdevice=UUID=d2:cryptlvm root=/dev/vg/root rw quiet\n"
+    )
+    bootart.install_pc(esp, root, Firmware())
+    conf = (esp / "refind_linux.conf").read_text()
+    assert (
+        '"Boot with standard options" "cryptdevice=UUID=d2:cryptlvm root=/dev/vg/root rw quiet"'
+        in conf
+    )
+    assert "BOOT_IMAGE" not in conf
+    bootart.remove_pc(esp, root, Firmware())
+    assert not (esp / "refind_linux.conf").exists()
+    (esp / "refind_linux.conf").write_text('"Mine" "root=/dev/sda2"\n')
+    bootart.install_pc(esp, root, Firmware())
+    bootart.remove_pc(esp, root, Firmware())
+    assert (esp / "refind_linux.conf").read_text() == '"Mine" "root=/dev/sda2"\n'  # the owner's
+
+
+def test_a_pc_without_plymouth_settings_gets_them(tmp_path: Path) -> None:
+    root, esp = pc(tmp_path)
+    conf = root / "etc/plymouth/plymouthd.conf"
+    conf.unlink()
+    conf.parent.rmdir()
+    bootart.install_pc(esp, root, Firmware())
+    assert "Theme=wraithdock" in conf.read_text()
+    bootart.remove_pc(esp, root, Firmware())
+    assert conf.read_text() == ""
