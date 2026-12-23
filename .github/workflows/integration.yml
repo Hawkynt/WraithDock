@@ -75,7 +75,11 @@ jobs:
           sudo cat /sys/kernel/security/apparmor/profiles
       - name: wpa_supplicant, the oracle for the initramfs's Wi-Fi networks (IMG-50)
         if: ${{ matrix.part == 'lab' }}
-        run: sudo apt-get install -y --no-install-recommends wpasupplicant
+        # The test gives it a network namespace of its own; Ubuntu refuses those to plain users.
+        run: |
+          sudo apt-get install -y --no-install-recommends wpasupplicant
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          unshare -rn true
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
