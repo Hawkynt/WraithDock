@@ -101,6 +101,7 @@ Each step has a GitHub issue (linked after its number) and is one or a few PRs t
 - [x] **4.11** [#254](https://github.com/Hawkynt/WraithDock/issues/254) Terminals: grey picture and one still box while the node is out of reach, in any emulator; invisible reconnects, no replayed keys. [DESK-14]
 - [x] **4.12** [#262](https://github.com/Hawkynt/WraithDock/issues/262) Files: a node's home folder in the local file manager and in the sidebar of file dialogs, copy and move by drag and drop. [DESK-21, AC-7]
 - [x] **4.13** [#267](https://github.com/Hawkynt/WraithDock/issues/267) The client service runs on desktops without `graphical-session.target`: the manager, tray and app picker start it. [CLI-18]
+- [x] **4.14** [#266](https://github.com/Hawkynt/WraithDock/issues/266) Login certificates last 90 days, renewed after 45. [TRUST-11, TRUST-14]
 - [x] **4.15** [#270](https://github.com/Hawkynt/WraithDock/issues/270) Remote unlock over Wi-Fi: the initramfs joins the networks NetworkManager knows. [IMG-50, AC-9b]
 
 **Gate 4 (M3):** online/offline icons, meaningful click errors, tmux reattach, two nodes at once, client restart with nothing lost.
