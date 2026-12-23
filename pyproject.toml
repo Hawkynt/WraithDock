@@ -33,6 +33,7 @@ test = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
 wraithdock = "wraithdock.client.cli:main"
 wraithdock-node = "wraithdock.node.cli:main"
 wraithdock-desktop = "wraithdock.node.cli:desktop"
+wraithdock-mirror = "wraithdock.node.cli:mirror"
 wraithdock-stick = "wraithdock.stick.cli:main"
 wraithdock-ui = "wraithdock.client.ui:main"
 
