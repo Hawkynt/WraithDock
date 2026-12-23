@@ -115,6 +115,7 @@ def _until(test: Callable[[], bool]) -> bool:
 def _in_a_terminal(env: dict[str, str], name: str) -> tuple[int, int]:
     """The local terminal's command on a pty of its own, as the emulator runs it."""
     argv = mirror.local_terminal([], name)
+    env = {**env, "TERM": "xterm-256color"}  # what a terminal window sets; tmux needs one
     pid, master = pty.fork()
     if pid == 0:  # the child: the pty is its controlling terminal, as in the emulator
         os.execvpe(argv[0], argv, env)  # noqa: S606 -- the argv is the mirror's own
