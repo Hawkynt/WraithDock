@@ -191,10 +191,19 @@ def test_ssh_errors_map_to_states() -> None:
 def test_renewal_after_half_the_validity() -> None:
     import time
 
-    expiry = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() + 20 * 3600))
-    assert not ssh.renewal_due(expiry)
-    soon = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() + 3 * 3600))
-    assert ssh.renewal_due(soon) and ssh.renewal_due("")
+    def expiring_in(days: float) -> str:
+        return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() + days * 86400))
+
+    assert not ssh.renewal_due(expiring_in(50))  # TRUST-11: 90 days, renewed after 45
+    assert ssh.renewal_due(expiring_in(40)) and ssh.renewal_due("")
+    assert ssh.renewal_due(expiring_in(0.8))  # a 24-hour certificate of before: renewed at once
+
+
+def test_client_and_node_agree_on_the_validity() -> None:
+    from wraithdock.node import trust
+
+    assert ssh.VALIDITY_DAYS == 90
+    assert trust.VALIDITY.endswith(f"+{ssh.VALIDITY_DAYS}d")
 
 
 def test_launchers_carry_only_the_uuid_and_follow_state(tmp_path: Path) -> None:

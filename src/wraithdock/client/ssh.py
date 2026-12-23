@@ -394,7 +394,12 @@ def revoke_self(reg: registry.Registry, node: registry.Node) -> bool:
     return subprocess.run(argv, capture_output=True, timeout=30, check=False).returncode == 0
 
 
-def renewal_due(cert_expiry: str, issued_hours: float = 24.0, now: float | None = None) -> bool:
+VALIDITY_DAYS = 90  # what a node signs for (TRUST-11, node/trust.py VALIDITY)
+
+
+def renewal_due(
+    cert_expiry: str, issued_hours: float = VALIDITY_DAYS * 24.0, now: float | None = None
+) -> bool:
     """Renew once half the validity has passed (TRUST-14)."""
     if not cert_expiry:
         return True
