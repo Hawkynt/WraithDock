@@ -1435,6 +1435,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--tray", action="store_true", help="a tray icon with node states (DESK-06)")
     p.add_argument("--apps", metavar="NODE_ID", help="pick an app on this node (DESK-08)")
     args = p.parse_args(argv)
+    if not args.screenshot_demo:
+        service.ensure_running()  # CLI-18: tileWin starts nothing graphical-session.target wants
     if args.tray:
         return tray(Backend())
     if args.apps:
