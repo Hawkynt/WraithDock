@@ -731,6 +731,21 @@ def plan(
                 (sys.executable, "-m", "wraithdock.node.cli", "unlock-setup", "--root", MNT),
             )
         )
+        steps.append(
+            Step(
+                "Wi-Fi for boot unlock (IMG-50)",
+                (
+                    sys.executable,
+                    "-m",
+                    "wraithdock.node.cli",
+                    "unlock-wifi",
+                    "--root",
+                    MNT,
+                    "--allow-hex",
+                    *(s.encode().hex() for s in config.unlock_wifi),
+                ),
+            )  # fmt: skip
+        )
     if prebind_reply:  # TRUST-20: the request arrives on stdin, the reply goes to the client
         steps.append(
             Step(
