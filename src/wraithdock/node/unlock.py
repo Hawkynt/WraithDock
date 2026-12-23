@@ -10,6 +10,9 @@ password hash (root's is replaced by `*`, which dropbear accepts for key logins 
 
 from __future__ import annotations
 
+import configparser
+import hashlib
+import re
 import subprocess
 from pathlib import Path
 
@@ -61,6 +64,7 @@ Description=WraithDock remote unlock keys changed
 
 [Path]
 PathChanged=/{BASE}/authorized_keys
+PathChanged=/etc/NetworkManager/system-connections
 
 [Install]
 WantedBy=paths.target
@@ -70,6 +74,7 @@ Description=Rebuild the initramfs with the current remote unlock keys (TRUST-21)
 
 [Service]
 Type=oneshot
+ExecStartPre=/usr/bin/wraithdock-node unlock-wifi
 ExecStart=/usr/bin/mkinitcpio -P
 """
 
@@ -80,6 +85,131 @@ NETWORK = (
     "[Match]\nType=ether\n\n[Network]\nDHCP=yes\n\n"
     "[DHCPv4]\nSendHostname=yes\nClientIdentifier=mac\n"
 )
+
+
+# -- Wi-Fi (IMG-50) --------------------------------------------------------------------------
+# NetworkManager knows the networks; the initramfs has no NetworkManager, so wpa_supplicant joins
+# them there and networkd asks for an address by MAC, as on cable.
+
+WIFI_UNIT = "wraithdock-unlock-wifi.service"
+NM_CONNECTIONS = Path("etc/NetworkManager/system-connections")
+WIFI_SCRIPT = """#!/bin/sh
+# The initramfs names interfaces its own way: join with the first radio that shows up.
+grep -q 'network={' /etc/wpa_supplicant/unlock.conf || exit 0
+while :; do
+    for radio in /sys/class/net/*/wireless; do
+        [ -d "$radio" ] || continue
+        name=${radio%/wireless}
+        exec /usr/bin/wpa_supplicant -i "${name##*/}" -c /etc/wpa_supplicant/unlock.conf
+    done
+    sleep 1
+done
+"""
+WIFI_NETWORK = "[Match]\nType=wlan\n\n" + NETWORK.split("\n\n", 1)[1]
+WIFI_SERVICE = f"""[Unit]
+Description=WraithDock remote unlock over Wi-Fi (initramfs, IMG-50)
+ConditionPathExists=/etc/initrd-release
+DefaultDependencies=no
+After=initrd-network.service
+Before=cryptsetup-pre.target
+
+[Service]
+ExecStart=/bin/sh /usr/local/lib/wraithdock/unlock-wifi
+Restart=always
+RestartSec=3s
+
+[Install]
+WantedBy=sysinit.target
+
+[X-SystemdTool]
+InitrdBinary=/usr/bin/wpa_supplicant
+InitrdPath=/usr/local/lib/wraithdock/unlock-wifi source=/{BASE}/wifi.sh mode=755
+InitrdPath=/etc/wpa_supplicant/unlock.conf source=/{BASE}/wifi.conf mode=600
+InitrdPath=/etc/systemd/network/initrd-wifi.network source=/{BASE}/wifi.network
+InitrdPath=/usr/lib/firmware/regulatory.db optional=yes
+InitrdPath=/usr/lib/firmware/regulatory.db.p7s optional=yes
+InitrdCall=add_checked_modules /drivers/net/wireless/
+InitrdCall=add_module ccm?
+InitrdCall=add_module ctr?
+InitrdCall=add_module gcm?
+InitrdCall=add_module cmac?
+"""
+PRINTABLE = re.compile(r"^[\x20-\x7e]{8,63}$")  # a WPA passphrase (IEEE 802.11i H.4)
+SAE_PASSWORD = re.compile(r"^[\x20-\x21\x23-\x5b\x5d-\x7e]{1,128}$")  # no quote, no backslash
+
+
+def _ssid(value: str) -> bytes:
+    """NetworkManager's keyfile: a string with GKeyFile escapes, or a list of bytes `73;10;`."""
+    if re.fullmatch(r"(\d{1,3};)+\d{0,3}", value):
+        return bytes(int(x) for x in value.split(";") if x)
+    escapes = {"s": " ", "n": "\n", "t": "\t", "r": "\r", "\\": "\\"}
+    return re.sub(r"\\(.)", lambda m: escapes.get(m[1], m[1]), value).encode()
+
+
+def wifi_network(keyfile: str) -> str | None:
+    """One NetworkManager connection as a wpa_supplicant network block, or None when it cannot
+    or must not go into the initramfs."""
+    ini = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        ini.read_string(keyfile)
+    except configparser.Error:
+        return None
+    conn = ini["connection"] if ini.has_section("connection") else {}
+    wifi = ini["wifi"] if ini.has_section("wifi") else {}
+    sec = ini["wifi-security"] if ini.has_section("wifi-security") else {}
+    if conn.get("type") not in ("wifi", "802-11-wireless") or not wifi.get("ssid"):
+        return None
+    if conn.get("autoconnect", "true") == "false" or wifi.get("mode", "infrastructure") != (
+        "infrastructure"
+    ):
+        return None
+    ssid = _ssid(wifi["ssid"])
+    if not 1 <= len(ssid) <= 32:
+        return None
+    lines = [f"ssid={ssid.hex()}"]
+    if wifi.get("hidden") == "true":
+        lines.append("scan_ssid=1")
+    mgmt, secret = sec.get("key-mgmt", ""), sec.get("psk", "")
+    if sec.get("psk-flags", "0") != "0" or any(k.startswith("wep-key") for k in sec):
+        return None
+    if mgmt == "wpa-psk":
+        if re.fullmatch(r"[0-9a-fA-F]{64}", secret):
+            key = secret.lower()
+        elif PRINTABLE.match(secret):
+            key = hashlib.pbkdf2_hmac("sha1", secret.encode(), ssid, 4096, 32).hex()
+        else:
+            return None
+        lines += ["key_mgmt=WPA-PSK", f"psk={key}"]
+    elif mgmt == "sae":
+        if not SAE_PASSWORD.match(secret):
+            return None
+        lines += ["key_mgmt=SAE", "ieee80211w=2", f'sae_password="{secret}"']
+    elif mgmt in ("", "none") and not sec:
+        lines.append("key_mgmt=NONE")
+    else:  # enterprise, OWE, WEP: not for an unencrypted initramfs
+        return None
+    priority = conn.get("autoconnect-priority", "0")
+    if re.fullmatch(r"-?\d{1,4}", priority) and int(priority) > 0:
+        lines.append(f"priority={int(priority)}")
+    return "network={\n" + "".join(f"\t{x}\n" for x in lines) + "}\n"
+
+
+def wifi(root: Path) -> int:
+    """The initramfs's wpa_supplicant.conf from every connection NetworkManager may join by
+    itself; the number of networks in it."""
+    found = sorted((root / NM_CONNECTIONS).glob("*.nmconnection"))
+    blocks = [b for b in (wifi_network(p.read_text(errors="replace")) for p in found) if b]
+    base = root / BASE
+    base.mkdir(parents=True, exist_ok=True, mode=0o700)
+    conf = base / "wifi.conf"
+    text = "ctrl_interface=\nupdate_config=0\n\n" + "\n".join(blocks)
+    if not conf.exists() or conf.read_text() != text:
+        tmp = conf.with_suffix(".tmp")
+        tmp.write_text(text)
+        tmp.chmod(0o600)
+        tmp.replace(conf)
+    conf.chmod(0o600)
+    return len(blocks)
 
 
 def accounts(root: Path) -> dict[str, str]:
@@ -131,13 +261,18 @@ def setup(root: Path, chroot: tuple[str, ...] = ("arch-chroot",)) -> None:
     network = root / "etc/mkinitcpio-systemd-tool/network/initrd-network.network"
     network.parent.mkdir(parents=True, exist_ok=True)
     network.write_text(NETWORK)
+    (base / "wifi.network").write_text(WIFI_NETWORK)
+    (base / "wifi.sh").write_text(WIFI_SCRIPT)
+    wifi(root)
     units = root / "etc/systemd/system"
     units.mkdir(parents=True, exist_ok=True)
     (units / UNIT).write_text(SERVICE)
+    (units / WIFI_UNIT).write_text(WIFI_SERVICE)
     (units / f"{REBUILD}.path").write_text(REBUILD_PATH)
     (units / f"{REBUILD}.service").write_text(REBUILD_SERVICE)
     subprocess.run(
-        ["systemctl", "--root", str(root), "enable", UNIT, f"{REBUILD}.path"], check=True
+        ["systemctl", "--root", str(root), "enable", UNIT, WIFI_UNIT, f"{REBUILD}.path"],
+        check=True,
     )
 
 

@@ -232,6 +232,8 @@ def parser() -> argparse.ArgumentParser:
     dp.add_argument("device")
     us = sub.add_parser("unlock-setup", help=argparse.SUPPRESS)  # the stick build's IMG-32 step
     us.add_argument("--root", type=Path, required=True)
+    uw = sub.add_parser("unlock-wifi", help=argparse.SUPPRESS)  # IMG-50, before each rebuild
+    uw.add_argument("--root", type=Path, default=Path("/"))
     up = sub.add_parser("update", help="agents, the system, or both (PRD-08)")
     what = up.add_mutually_exclusive_group()
     what.add_argument("--agents", dest="what", action="store_const", const="agents")
@@ -497,6 +499,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return updates.workloads_change(args.action, args.names)
         case "prebind":
             prebind(args.root, args.user, sys.stdin.buffer.read(LIMIT + 1), args.reply)
+        case "unlock-wifi":
+            print(f"{unlock.wifi(args.root)} Wi-Fi networks for the initramfs")
         case "unlock-setup":
             unlock.setup(args.root)
             if args.root == Path("/"):  # a running node turning it on: its managers' keys now

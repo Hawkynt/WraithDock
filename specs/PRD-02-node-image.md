@@ -81,6 +81,7 @@ Any page already passed, and any later one whose predecessors are complete, open
 | IMG-30 | **SHOULD** offer pre-binding of the creating client (TRUST-20). |
 | IMG-31 | **MAY** offer "remember machines" at first boot: enroll a TPM2-bound LUKS keyslot for the current PC (`systemd-cryptenroll --tpm2-device=auto`, PCR 7), so that PC unlocks without a passphrase. Other PCs still ask. List and remove these slots with `wraithdock-node machines`. |
 | IMG-32 | **SHOULD** support remote unlock: an initramfs SSH server (tinyssh or dropbear) that accepts only bound client keys and runs `systemd-tty-ask-password-agent` as its only command. `wraithdock unlock <node>` sends the passphrase from the client, so headless PCs work; a client holding a disk key (TRUST-23) does so by itself at boot. On by default; every bound client may unlock (TRUST-21). |
+| IMG-50 | **SHOULD** bring up Wi-Fi in the initramfs for remote unlock (IMG-32), on by default with it: `wpa_supplicant` joins the networks NetworkManager knows (autoconnect on, the secret stored in the connection), networkd asks for an address by MAC as on cable. WPA-PSK goes in as the derived key (PBKDF2, IEEE 802.11i), never as the passphrase; SAE and open networks go in as they are; enterprise, WEP and agent-owned secrets stay out. The initramfs lies unencrypted on the ESP, so whoever holds the stick can read that key: the owner's choice. A change to the connections rebuilds the initramfs. |
 | IMG-33 | **MUST** show the node hostname at the local unlock prompt, so the user knows which stick is asking: the themed prompt (IMG-44) on a screen, the plain console prompt on a serial console. |
 
 ## Requirements — tuning for the stick's role
@@ -120,6 +121,7 @@ and says whether a reboot is needed.
 - **AC-7** A saved profile contains no passphrase, password hash, Wi-Fi key or private key (scan). Loading it and creating a second stick yields a different UUID, host key and CA.
 - **AC-8** Two sticks created from the same profile with different hostnames and passphrases both boot. Each passphrase unlocks only its own stick.
 - **AC-9** Remote unlock (if IMG-32 is implemented): a pre-bound client unlocks a headless QEMU node, and any other key is refused.
+- **AC-9b** Over Wi-Fi only (IMG-50), a bound client unlocks a real node; the initramfs holds the derived WPA key and not the passphrase.
 - **AC-10** *Manual:* boots on ≥ 3 physical PCs from different vendors (PRD-10 hardware matrix).
 - **AC-11** In QEMU with 2 GiB and then 16 GiB RAM, the same stick resolves zram and tmpfs sizes from its rules (e.g. 1 GiB vs 8 GiB zram for `min(ram/2, 8 GiB)`). `swapon --show`, `findmnt /tmp` and `zramctl` match the profile.
 - **AC-12** The swapfile is inside the LUKS container (no swap signature readable on the raw device), on `@swap` with no-CoW, and has lower priority than zram.
