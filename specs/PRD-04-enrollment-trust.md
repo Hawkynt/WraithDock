@@ -51,7 +51,7 @@ before the stick ever boots.
 
 | ID | Requirement |
 | --- | --- |
-| TRUST-11 | **MUST** sign login certificates with `ssh-keygen -s ca -I <client_id>:<serial> -n <principal> -V -5m:+24h -O no-agent-forwarding -O no-x11-forwarding -O no-port-forwarding` (port forwarding withheld by default; enable later only if a test proves it is needed). |
+| TRUST-11 | **MUST** sign login certificates with `ssh-keygen -s ca -I <client_id>:<serial> -n <principal> -V -5m:+90d -O no-agent-forwarding -O no-x11-forwarding -O no-port-forwarding` (port forwarding withheld by default; enable later only if a test proves it is needed). |
 | TRUST-12 | **MUST** configure sshd with `TrustedUserCAKeys`, `AuthorizedPrincipalsFile` per binding principal, and `RevokedKeys` pointing to a KRL. |
 | TRUST-13 | **MUST** add renewal through `wd-renew`: `authorized_keys` entries `restrict,command="wraithdock-node renew <client_id>" <enrollment_pubkey>`. Renewal signs a new cert **only for the registered login key**, even when the previous cert has expired. |
 | TRUST-14 | **MUST** renew from the client once 50 % of validity has passed, on resume/network-change events, and on demand (`wraithdock ssh`). Report clock skew > 2 min as its own failure state. |
@@ -81,4 +81,4 @@ before the stick ever boots.
 
 1. PAM verifier vs `AuthorizedKeysCommand`-based token flow. PAM is the README's choice. Confirm that `pam_exec` exposes the keyboard-interactive response on the Arch sshd build.
 2. Sudo rule vs socket-activated helper for the signer. *Recommendation:* socket-activated `wraithdock-signer.socket` reachable only by `wd-enroll`/`wd-renew` (SO_PEERCRED check). This removes the dependency on sudo.
-3. Certificate validity default: 24 h (README). Should it be configurable per binding?
+3. Certificate validity default: 90 days (README), so nodes moved around for weeks stay usable. Should it be configurable per binding?

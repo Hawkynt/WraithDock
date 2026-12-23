@@ -31,7 +31,7 @@ from wraithdock.node.state import State, write
 
 ENROLL_USER, RENEW_USER = "wd-enroll", "wd-renew"
 WINDOW_SECONDS, MAX_WINDOW, MAX_ATTEMPTS = 300, 900, 5
-VALIDITY = "-5m:+24h"
+VALIDITY = "-5m:+90d"  # TRUST-11: a node can be away for weeks
 ED25519 = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]{68}(?:==|=)?(?: [\x20-\x7e]{0,64})?$")
 CLIENT_ID = re.compile(r"^[0-9a-f]{32}$")
 SSHD_ENROLL = "etc/ssh/sshd_config.d/50-wraithdock-enroll.conf"
