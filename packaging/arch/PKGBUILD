@@ -13,8 +13,8 @@ license=(LGPL-3.0-or-later)
 makedepends=(git python-build python-installer python-setuptools python-wheel
              python glib2 gtk3 python-gobject openssh avahi nss-mdns tmux xpra qrencode
              arch-install-scripts cryptsetup btrfs-progs dosfstools util-linux gnupg psmisc devtools sudo)
-source=("wraithdock::git+file://$PWD/../.." wraithdock-ui.desktop wraithdock-tray.desktop wraithdock-stick.desktop)
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
+source=("wraithdock::git+file://$PWD/../.." wraithdock-ui.desktop wraithdock-tray.desktop wraithdock-stick.desktop wraithdock-mirror.desktop)
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 pkgver() {
   tr -d '[:space:]' < "$srcdir/wraithdock/VERSION"
@@ -55,6 +55,9 @@ package_wraithdock-node() {
   _tree
   install -Dm755 "$srcdir/tree/usr/bin/wraithdock-node" "$pkgdir/usr/bin/wraithdock-node"
   install -Dm755 "$srcdir/tree/usr/bin/wraithdock-desktop" "$pkgdir/usr/bin/wraithdock-desktop"
+  install -Dm755 "$srcdir/tree/usr/bin/wraithdock-mirror" "$pkgdir/usr/bin/wraithdock-mirror"
+  install -Dm644 "$srcdir/wraithdock-mirror.desktop" \
+    "$pkgdir/etc/xdg/autostart/wraithdock-mirror.desktop"
   _completion wraithdock-node
   install -Dm644 "$srcdir/wraithdock/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

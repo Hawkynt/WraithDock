@@ -336,6 +336,7 @@ def install_self(root: Path) -> None:
         ("wraithdock-node", "node", "main"),
         ("wraithdock", "client", "main"),
         ("wraithdock-desktop", "node", "desktop"),
+        ("wraithdock-mirror", "node", "mirror"),
     ):
         exe = root / "usr/bin" / name
         exe.write_text(LAUNCHER.format(module=module, entrypoint=entrypoint))

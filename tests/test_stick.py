@@ -1740,3 +1740,23 @@ def test_a_stick_does_not_listen_for_llmnr() -> None:
     steps = build.plan(DEV, workloads.resolve(DEV, workloads.catalog()), target, build.Ids())
     files = {s.file: s.content for s in steps if s.file}
     assert files["etc/systemd/resolved.conf.d/50-wraithdock.conf"] == "[Resolve]\nLLMNR=no\n"
+
+
+def test_a_stick_with_a_desktop_shows_the_remote_apps_and_terminals_there_too() -> None:
+    """NODE-20: on any desktop session; a stick without one has no screen session to show."""
+    from wraithdock.node import mirror
+
+    for session in ("tilewin", "gnome"):
+        steps, _ = make_plan(replace(TILE, desktop_session=session, display_manager="gdm"))
+        files = {s.file: s.content for s in steps if s.file}
+        assert files["etc/xdg/autostart/wraithdock-mirror.desktop"] == mirror.AUTOSTART
+    steps, _ = make_plan(replace(TILE, desktop_session=""))
+    assert not any(s.file == "etc/xdg/autostart/wraithdock-mirror.desktop" for s in steps)
+
+
+def test_stick_installs_the_mirror_launcher(tmp_path: Path) -> None:
+    from wraithdock.stick.cli import install_self
+
+    (tmp_path / "usr/bin").mkdir(parents=True)
+    install_self(tmp_path)
+    assert (tmp_path / "usr/bin/wraithdock-mirror").stat().st_mode & 0o111

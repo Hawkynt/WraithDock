@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=WraithDock on this screen
+Comment=The remote apps and terminals the managers started, on this screen too
+Exec=wraithdock-mirror
+NoDisplay=true
