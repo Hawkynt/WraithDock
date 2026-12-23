@@ -586,3 +586,96 @@ def install(root: Path, hostname: str, entries: Iterable[Entry], options: str) -
     conf = root / "etc/plymouth/plymouthd.conf"
     conf.parent.mkdir(parents=True, exist_ok=True)
     conf.write_text(PLYMOUTHD_CONF)
+
+
+# -- a PC that is no stick (IMG-51) ---------------------------------------------------------------
+# rEFInd beside whatever boots the PC now: its own ESP folder and firmware entry, first in the
+# boot order, finding the PC's kernels and unified kernel images by itself. Nothing of before goes.
+
+PC_DIR = "EFI/wraithdock"
+PC_LABEL = "WraithDock"
+PC_LOADER = "\\EFI\\wraithdock\\refind_x64.efi"
+BEFORE = ".wraithdock-before"  # the Plymouth configuration of before, for --remove
+Run = Callable[..., "subprocess.CompletedProcess[str]"]
+
+
+def pc_refind_conf(timeout: int = 3) -> str:
+    """The stick's look over rEFInd's own scan, starting the entry booted last."""
+    lines = [
+        f"timeout {timeout}",
+        "use_nvram false",  # its variables in its folder, not in the PC's NVRAM
+        "scanfor internal,external",
+        "dont_scan_dirs EFI/wraithdock",
+        "resolution max",
+        "default_selection +",
+        f"banner {THEME}/banner.png",
+        "banner_scale fillscreen",
+        f"selection_big {THEME}/selection-big.png",
+        f"selection_small {THEME}/selection-small.png",
+        f"icons_dir {THEME}",
+        "hideui hints,arrows,badges,editor,singleuser,safemode,hwtest",
+        f"showtools {','.join(TOOLS)}",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _ours(run: Run) -> list[str]:
+    """The numbers of the firmware entries this module made."""
+    listed = run(["efibootmgr"], capture_output=True, text=True, check=False).stdout
+    pattern = rf"^Boot([0-9A-Fa-f]{{4}})\*? {re.escape(PC_LABEL)}\t"
+    return re.findall(pattern, listed, re.M)
+
+
+def install_pc(esp: Path, root: Path = Path("/"), run: Run = subprocess.run) -> None:
+    loader = root / "usr/share/refind/refind_x64.efi"
+    if not loader.exists():
+        raise RuntimeError("the boot menu needs rEFInd: pacman -S refind")
+    own = esp / PC_DIR
+    (own / THEME).mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(loader, own / "refind_x64.efi")
+    art = esp_art(PC_LABEL)
+    for name in ("os_linux.png", "os_arch.png", "os_tilewin.png"):  # rEFInd's names by loader
+        art[name] = art["os_wraithdock.png"]
+    for name, draw in art.items():
+        (own / THEME / name).write_bytes(draw())
+    (own / "refind.conf").write_text(pc_refind_conf())
+    theme = root / PLYMOUTH_DIR
+    theme.mkdir(parents=True, exist_ok=True)
+    for name, draw in plymouth_files().items():
+        (theme / name).write_bytes(draw())
+    conf = root / "etc/plymouth/plymouthd.conf"
+    kept = conf.with_name(conf.name + BEFORE)
+    if not kept.exists():
+        kept.write_text(conf.read_text() if conf.exists() else "")
+    conf.parent.mkdir(parents=True, exist_ok=True)
+    conf.write_text(PLYMOUTHD_CONF)
+    if not _ours(run):
+        source = run(
+            ["findmnt", "-no", "SOURCE", str(esp)], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        disk, part = run(
+            ["lsblk", "-no", "PKNAME,PARTN", source], capture_output=True, text=True, check=True
+        ).stdout.split()
+        run(
+            [
+                "efibootmgr", "--create", "--disk", f"/dev/{disk}", "--part", part,
+                "--label", PC_LABEL, "--loader", PC_LOADER,
+            ],
+            capture_output=True, text=True, check=True,
+        )  # fmt: skip
+    run(["mkinitcpio", "-P"], check=True)
+
+
+def remove_pc(esp: Path, root: Path = Path("/"), run: Run = subprocess.run) -> None:
+    for number in _ours(run):
+        run(
+            ["efibootmgr", "--bootnum", number, "--delete-bootnum"], capture_output=True, check=True
+        )
+    shutil.rmtree(esp / PC_DIR, ignore_errors=True)
+    conf = root / "etc/plymouth/plymouthd.conf"
+    kept = conf.with_name(conf.name + BEFORE)
+    if kept.exists():
+        conf.write_text(kept.read_text())
+        kept.unlink()
+    run(["mkinitcpio", "-P"], check=True)

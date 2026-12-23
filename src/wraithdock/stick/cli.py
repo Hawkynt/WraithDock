@@ -117,6 +117,9 @@ def parser() -> argparse.ArgumentParser:
     bt.add_argument("--kernel", required=True)
     bt.add_argument("--options", required=True)
     bt.add_argument("--hibernate", action="store_true")
+    pcb = sub.add_parser("boot-screens", help="the stick's boot menu and prompt on this PC")
+    pcb.add_argument("--esp", type=Path, default=Path("/boot"), help="the EFI system partition")
+    pcb.add_argument("--remove", action="store_true", help="take them back")
     bb = sub.add_parser("build-sources", help="build source components for a node (#208)")
     bb.add_argument("--stage", type=Path, required=True)
     bb.add_argument("--repositories", default="")
@@ -432,6 +435,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         offset = bootart.swap_offset(args.root) if args.hibernate else None
         options = bootart.resume_options(args.options, offset)
         bootart.install(args.root, args.hostname, entries, options)
+    elif args.command == "boot-screens":  # IMG-51
+        from wraithdock.stick import bootart
+
+        if os.geteuid() != 0:
+            print("boot-screens changes the boot loader: run it with sudo", file=sys.stderr)
+            return 1
+        try:
+            (bootart.remove_pc if args.remove else bootart.install_pc)(args.esp)
+        except (RuntimeError, OSError, subprocess.CalledProcessError) as error:
+            print(f"boot-screens: {error}", file=sys.stderr)
+            return 1
+        print("boot screens removed" if args.remove else "boot screens installed")
     elif args.command == "install-self":
         install_self(args.root)
     elif args.command == "build-sources":
