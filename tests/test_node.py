@@ -1219,3 +1219,144 @@ def test_a_workload_is_added_with_a_full_upgrade_never_from_stale_package_lists(
     monkeypatch.setattr(updates, "pre_update_snapshot", broken)
     assert updates.workloads_change("add", ["go"], run) == 1
     assert ran == [["pacman", "-Sy"]]  # without the way back nothing is upgraded
+
+
+# -- remote unlock over Wi-Fi (IMG-50, AC-9b) ----------------------------------------------------
+
+HOME_WIFI = """[connection]
+id=Home
+type=wifi
+autoconnect-priority=5
+
+[wifi]
+mode=infrastructure
+ssid=IEEE
+
+[wifi-security]
+key-mgmt=wpa-psk
+psk=password
+
+[ipv4]
+method=auto
+"""
+
+
+def test_a_wpa_network_goes_in_as_its_derived_key_never_as_the_passphrase() -> None:
+    block = unlock.wifi_network(HOME_WIFI)
+    assert block is not None
+    assert "password" not in block
+    assert "ssid=49454545" in block  # "IEEE", hex: any byte of a name is safe
+    # IEEE 802.11i-2004 H.4.1, test vector 1
+    assert "psk=f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e" in block
+    assert "key_mgmt=WPA-PSK" in block and "priority=5" in block
+
+
+@pytest.mark.skipif(shutil.which("wpa_passphrase") is None, reason="needs wpa_supplicant")
+def test_the_derived_key_is_the_one_wpa_passphrase_derives() -> None:
+    """The oracle: wpa_supplicant's own tool, the passphrase on its stdin."""
+    for ssid, phrase in (("HomeNet", "correct horse battery"), ("Café 5G", "x-y-z 12345 ~!")):
+        done = subprocess.run(
+            ["wpa_passphrase", ssid], input=phrase, capture_output=True, text=True, check=True
+        )
+        want = next(x.strip() for x in done.stdout.splitlines() if x.strip().startswith("psk="))
+        text = HOME_WIFI.replace("ssid=IEEE", f"ssid={ssid}").replace(
+            "psk=password", f"psk={phrase}"
+        )
+        block = unlock.wifi_network(text)
+        assert block is not None and want in block
+
+
+def test_sae_open_hidden_and_byte_names_and_what_stays_out() -> None:
+    sae = unlock.wifi_network(HOME_WIFI.replace("key-mgmt=wpa-psk", "key-mgmt=sae"))
+    assert sae is not None and 'sae_password="password"' in sae and "ieee80211w=2" in sae
+    opened = HOME_WIFI.split("[wifi-security]")[0].replace("mode=infrastructure", "hidden=true")
+    block = unlock.wifi_network(opened)
+    assert block is not None and "key_mgmt=NONE" in block and "scan_ssid=1" in block
+    raw = unlock.wifi_network(HOME_WIFI.replace("ssid=IEEE", "ssid=73;10;34;125;"))
+    assert raw is not None and "ssid=490a227d" in raw  # NetworkManager's list of bytes
+    escaped = unlock.wifi_network(HOME_WIFI.replace("ssid=IEEE", r"ssid=My\sNet"))
+    assert escaped is not None and f"ssid={b'My Net'.hex()}" in escaped
+    for out in (
+        HOME_WIFI.replace("key-mgmt=wpa-psk", "key-mgmt=wpa-eap"),  # enterprise
+        HOME_WIFI.replace("psk=password", "psk-flags=1"),  # the secret lives in an agent
+        HOME_WIFI.replace("key-mgmt=wpa-psk", "key-mgmt=none\nwep-key0=abcde"),  # WEP
+        HOME_WIFI.replace("type=wifi", "type=ethernet"),
+        HOME_WIFI.replace("[connection]\n", "[connection]\nautoconnect=false\n"),
+        HOME_WIFI.replace("mode=infrastructure", "mode=ap"),
+        HOME_WIFI.replace("psk=password", "psk=short"),  # no valid WPA passphrase
+        HOME_WIFI.replace("key-mgmt=wpa-psk", "key-mgmt=sae").replace("psk=password", 'psk=a"b\\c'),
+        "not a keyfile",
+    ):
+        assert unlock.wifi_network(out) is None, out
+
+
+def test_the_initramfs_gets_the_ticked_networks_and_follows_their_changes(
+    node: state.State,
+) -> None:
+    root = _unlock_root(node)
+    conf = root / unlock.BASE / "wifi.conf"
+    assert conf.exists() and conf.stat().st_mode & 0o777 == 0o600
+    assert "network={" not in conf.read_text()  # no Wi-Fi known: nothing to join
+    nm = root / "etc/NetworkManager/system-connections"
+    nm.mkdir(parents=True)
+    (nm / "home.nmconnection").write_text(HOME_WIFI)
+    (nm / "work.nmconnection").write_text(HOME_WIFI.replace("key-mgmt=wpa-psk", "key-mgmt=wpa-eap"))
+    unlock.allow(root, [b"IEEE"])
+    assert unlock.wifi(root) == 1
+    assert conf.read_text().count("network={") == 1 and "password" not in conf.read_text()
+    units = root / "etc/systemd/system"
+    assert (units / "sysinit.target.wants" / unlock.WIFI_UNIT).is_symlink()
+    service = (units / unlock.WIFI_UNIT).read_text()
+    assert "InitrdBinary=/usr/bin/wpa_supplicant" in service
+    assert f"source=/{unlock.BASE}/wifi.conf mode=600" in service
+    for crypto in ("ccm", "ctr", "gcm", "cmac"):  # mac80211 asks for these by name, at run time
+        assert f"add_module {crypto}?\n" in service  # mkinitcpio keeps quotes literally
+    network = root / unlock.BASE / "wifi.network"
+    assert "Type=wlan" in network.read_text() and "ClientIdentifier=mac" in network.read_text()
+    assert "/etc/NetworkManager/system-connections" in unlock.REBUILD_PATH
+    assert "unlock-wifi" in unlock.REBUILD_SERVICE
+    script = (root / unlock.BASE / "wifi.sh").read_text()
+    assert script.startswith("#!/bin/sh\n") and "wireless" in script
+
+
+def test_the_wifi_script_joins_the_first_wireless_interface(tmp_path: Path) -> None:
+    """The initramfs names interfaces its own way: the script finds the radio itself."""
+    net = tmp_path / "sys/class/net"
+    (net / "enp3s0").mkdir(parents=True)
+    (net / "wlp2s0/wireless").mkdir(parents=True)
+    conf = tmp_path / "unlock.conf"
+    conf.write_text("network={\n}\n")
+    fake = tmp_path / "wpa_supplicant"
+    fake.write_text('#!/bin/sh\necho "$@"\n')
+    fake.chmod(0o755)
+    script = unlock.WIFI_SCRIPT.replace("/sys/class/net", str(net))
+    script = script.replace("/usr/bin/wpa_supplicant", str(fake))
+    script = script.replace("/etc/wpa_supplicant/unlock.conf", str(conf))
+    done = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=10)
+    assert done.stdout.split() == ["-i", "wlp2s0", "-c", str(conf)]
+    conf.write_text("ctrl_interface=\n")  # no network known
+    done = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=10)
+    assert done.returncode == 0 and done.stdout == ""
+
+
+def test_only_the_networks_ticked_for_boot_unlock_go_into_the_initramfs(node: state.State) -> None:
+    """IMG-50: the owner ticks each network; none is ticked unless asked for."""
+    root = _unlock_root(node)
+    nm = root / "etc/NetworkManager/system-connections"
+    nm.mkdir(parents=True)
+    (nm / "home.nmconnection").write_text(HOME_WIFI)
+    (nm / "cafe.nmconnection").write_text(HOME_WIFI.replace("ssid=IEEE", "ssid=Cafe"))
+    conf = root / unlock.BASE / "wifi.conf"
+    assert unlock.wifi(root) == 0 and "network={" not in conf.read_text()  # nothing ticked
+    assert unlock.allow(root, [b"IEEE"])
+    assert not unlock.allow(root, [b"IEEE"])  # the same choice: no new initramfs
+    assert unlock.wifi(root) == 1 and "ssid=49454545" in conf.read_text()
+    assert unlock.allowed(root) == {b"IEEE"}
+    assert (root / unlock.TICKED).stat().st_mode & 0o777 == 0o644  # names only, as nmcli shows
+    assert f"PathChanged=/{unlock.TICKED}" in unlock.REBUILD_PATH
+    assert cli.main(["unlock-wifi", "--root", str(root), "--allow-hex", b"Cafe".hex()]) == 0
+    assert unlock.allowed(root) == {b"Cafe"} and "ssid=43616665" in conf.read_text()
+    assert cli.main(["unlock-wifi", "--root", str(root), "--allow-hex"]) == 0  # none any more
+    assert "network={" not in conf.read_text()
+    with pytest.raises(SystemExit):
+        cli.main(["unlock-wifi", "--root", str(root), "--allow-hex", "zz"])
