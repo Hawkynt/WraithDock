@@ -242,6 +242,7 @@ class Service:
         self.unlocking: set[str] = set()
         self.restored_terminals: set[str] = set()
         self.feeds: status.Feeds | None = None
+        self.mounts = files.Mounts()
 
     def broadcast(self, event: dict[str, object]) -> None:
         line = (json.dumps(event) + "\n").encode()
@@ -334,6 +335,7 @@ class Service:
                 )
         with contextlib.suppress(OSError):  # the sidebar of file dialogs follows (DESK-21)
             files.sync(reg.nodes())
+            self.mounts.sync(reg.nodes(), prefs.file_bookmarks, now)  # and of file managers
         if self.feeds is not None:
             with contextlib.suppress(OSError):  # the status widget (DESK-20)
                 self.feeds.sync(list(reg.nodes()), time.time())
