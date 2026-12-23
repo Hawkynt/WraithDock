@@ -57,7 +57,7 @@ def test_default_profile_is_valid_and_round_trips(tmp_path: Path) -> None:
         ({"users": ()}, "users"),
         ({"users": (model.User("root"),)}, "users"),
         ({"workloads": ("rust",)}, "workloads"),
-        ({"tuning": model.Tuning(swap="zram+swapfile", swapfile_gib=0)}, "tuning.swapfile_gib"),
+        ({"tuning": model.Tuning(swap="zram+swapfile", swapfile_gib=-1)}, "tuning.swapfile_gib"),
         ({"tuning": model.Tuning(scheduler="scx_lavd", kernel="linux-lts")}, "tuning.scheduler"),
         ({"add_packages": ("htop",), "remove_packages": ("htop",)}, "packages"),
     ],
@@ -421,7 +421,7 @@ def test_a_new_stick_keeps_its_work_and_stays_current_unattended() -> None:
     """IMG-36, IMG-49, IMG-52, PROF-28 by default: a swapfile to hibernate into, the power key
     and a low battery hibernate, the lid locks, and the node updates itself every night."""
     config = model.StickConfig("x", (model.User("dev"),))
-    assert config.tuning.swap == "zram+swapfile" and config.tuning.swapfile_gib == 16
+    assert config.tuning.swap == "zram+swapfile" and config.tuning.swapfile_gib == 0  # automatic
     assert config.nightly_updates and not model.validate(config, ram_gib=16)
     steps, _ = make_plan(config)
     files = {s.file: s.content for s in steps if s.file}
@@ -1805,3 +1805,20 @@ def test_each_wifi_row_has_a_boot_unlock_tick() -> None:
     assert rows == str([("home-5g", True, "Boot unlock"), ("office", False, "Boot unlock")])
     assert chosen == str(("home-5g", "office"))
     assert sensitive == str([False, False])  # without remote unlock no network goes in
+
+
+def test_the_swapfile_takes_a_quarter_of_the_stick_unless_sized() -> None:
+    """IMG-36: automatic (0) is a quarter of the stick, at least 1 and at most 16 GiB; a size
+    chosen is kept; the @swap subvolume comes with any swapfile."""
+    auto, chosen = model.Tuning(), model.Tuning(swapfile_gib=5)
+    gib = 2**30
+    assert [build.swapfile_gib(auto, n * gib) for n in (2, 8, 24, 64, 256)] == [1, 2, 6, 16, 16]
+    assert build.swapfile_gib(chosen, 8 * gib) == 5
+    for tuning, size, want in ((auto, 24, "6g"), (chosen, 24, "5g")):
+        target = build.Target("x.img", size * gib, image=True)
+        steps = build.plan(replace(DEV, tuning=tuning), workloads.resolve(DEV,
+                           workloads.catalog()), target, build.Ids())  # fmt: skip
+        (swap,) = [s for s in steps if "mkswapfile" in s.argv]
+        assert swap.argv[swap.argv.index("--size") + 1] == want
+        fstab = next(s.content for s in steps if s.file == "etc/fstab")
+        assert "subvol=@swap" in fstab

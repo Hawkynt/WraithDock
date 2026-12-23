@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 
@@ -276,3 +277,18 @@ def test_a_changed_boot_unlock_tick_rebuilds_the_initramfs() -> None:
         reconfigure.NODE, "unlock-wifi", "--root", "/", "--allow-hex", b"office".hex()
     )  # fmt: skip
     assert reconfigure.plan(new, new, Given(), FSTAB).steps == []
+
+
+def test_an_automatic_swapfile_is_sized_on_the_node_from_its_root() -> None:
+    """IMG-36 on a running stick: a quarter of its root filesystem, 1 to 16 GiB."""
+    new = replace(BASE, tuning=model.Tuning())  # zram+swapfile, automatic size
+    p = reconfigure.plan(BASE, new, Given(), FSTAB)
+    (swap,) = [s for s in p.steps if "mkswapfile" in " ".join(s.argv)]
+    script = swap.argv[2]
+    assert "df" in script and "/swap/swapfile" in " ".join(swap.argv)
+    assert "subvol=@swap" in files(p)["etc/fstab"]
+    for total, want in ((8, "2g"), (24, "6g"), (200, "16g"), (2, "1g")):
+        done = subprocess.run(["sh", "-c", script.replace("exec btrfs", "echo"), "sh"],
+                              env={"PATH": "/usr/bin:/bin", "WD_ROOT_GIB": str(total)},
+                              capture_output=True, text=True, check=True)  # fmt: skip
+        assert want in done.stdout.split(), (total, done.stdout)

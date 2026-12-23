@@ -40,7 +40,7 @@ class Tuning:
 
     preset: str = "balanced"
     swap: str = "zram+swapfile"  # none | zram | zram+swapfile; hibernation by default (IMG-36)
-    swapfile_gib: int = 16
+    swapfile_gib: int = 0  # 0: a quarter of the stick, 1 to 16 GiB (IMG-36)
     zram_fraction: float = 0.5
     zram_cap_gib: int = 8
     zram_algorithm: str = "zstd"
@@ -56,8 +56,8 @@ class Tuning:
 
 PRESETS: dict[str, tuple[str, Tuning]] = {
     "balanced": (
-        "zram plus a 16 GiB swapfile to hibernate into, tmpfs /tmp, kernel scheduler: right for "
-        "most nodes",
+        "zram plus a swapfile to hibernate into (a quarter of the stick, at most 16 GiB), tmpfs "
+        "/tmp, kernel scheduler: right for most nodes",
         Tuning(),
     ),
     "build-worker": (
@@ -144,8 +144,8 @@ def validate(config: StickConfig, ram_gib: float = 8.0) -> list[Problem]:
         out.append(Problem("workloads", "the core workload is always installed"))
     if t.swap not in ("none", "zram", "zram+swapfile"):
         out.append(Problem("tuning.swap", "one of none, zram, zram+swapfile"))
-    if t.swap == "zram+swapfile" and t.swapfile_gib < 1:
-        out.append(Problem("tuning.swapfile_gib", "a swapfile needs a size of at least 1 GiB"))
+    if t.swap == "zram+swapfile" and t.swapfile_gib < 0:
+        out.append(Problem("tuning.swapfile_gib", "a size in GiB, or 0 for a quarter of the stick"))
     if t.swap != "zram+swapfile" and t.swapfile_gib:
         out.append(Problem("tuning.swapfile_gib", "a swapfile size needs swap 'zram+swapfile'"))
     if not 0.05 <= t.zram_fraction <= 1.5:
