@@ -103,6 +103,7 @@ Each step has a GitHub issue (linked after its number) and is one or a few PRs t
 - [x] **4.13** [#267](https://github.com/Hawkynt/WraithDock/issues/267) The client service runs on desktops without `graphical-session.target`: the manager, tray and app picker start it. [CLI-18]
 - [x] **4.14** [#266](https://github.com/Hawkynt/WraithDock/issues/266) Login certificates last 90 days, renewed after 45. [TRUST-11, TRUST-14]
 - [x] **4.15** [#270](https://github.com/Hawkynt/WraithDock/issues/270) Remote unlock over Wi-Fi: the initramfs joins the networks NetworkManager knows. [IMG-50, AC-9b]
+- [x] **4.18** [#276](https://github.com/Hawkynt/WraithDock/issues/276) New sticks hibernate on the power key and a low battery, lock on lid close and update nightly by default. [IMG-36, IMG-49, IMG-52, PROF-28]
 
 **Gate 4 (M3):** online/offline icons, meaningful click errors, tmux reattach, two nodes at once, client restart with nothing lost.
 

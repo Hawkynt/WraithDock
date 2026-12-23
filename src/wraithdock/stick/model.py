@@ -39,8 +39,8 @@ class Tuning:
     """Memory, swap, /tmp and CPU options (IMG-35..41). Fractions are of the RAM found at boot."""
 
     preset: str = "balanced"
-    swap: str = "zram"  # none | zram | zram+swapfile
-    swapfile_gib: int = 0
+    swap: str = "zram+swapfile"  # none | zram | zram+swapfile; hibernation by default (IMG-36)
+    swapfile_gib: int = 16
     zram_fraction: float = 0.5
     zram_cap_gib: int = 8
     zram_algorithm: str = "zstd"
@@ -55,7 +55,11 @@ class Tuning:
 
 
 PRESETS: dict[str, tuple[str, Tuning]] = {
-    "balanced": ("zram only, tmpfs /tmp, kernel scheduler: right for most nodes", Tuning()),
+    "balanced": (
+        "zram plus a 16 GiB swapfile to hibernate into, tmpfs /tmp, kernel scheduler: right for "
+        "most nodes",
+        Tuning(),
+    ),
     "build-worker": (
         "large on-disk /tmp for big builds, throughput scheduler, performance governor",
         Tuning("build-worker", tmp="disk", scheduler="scx_rusty", governor="performance"),
@@ -94,7 +98,7 @@ class StickConfig:
     desktop_session: str = ""  # PROF-17: the default local session; "" = remote windows only
     display_manager: str = "sddm"
     autologin: bool = True  # PROF-17: the disk passphrase already proved who is at the stick
-    nightly_updates: bool = False  # PROF-28: the stick updates itself every night when chosen
+    nightly_updates: bool = True  # PROF-28: the stick updates itself every night unless declined
     schema: int = SCHEMA
 
     @property

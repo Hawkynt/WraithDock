@@ -57,7 +57,7 @@ def test_default_profile_is_valid_and_round_trips(tmp_path: Path) -> None:
         ({"users": ()}, "users"),
         ({"users": (model.User("root"),)}, "users"),
         ({"workloads": ("rust",)}, "workloads"),
-        ({"tuning": model.Tuning(swap="zram+swapfile")}, "tuning.swapfile_gib"),
+        ({"tuning": model.Tuning(swap="zram+swapfile", swapfile_gib=0)}, "tuning.swapfile_gib"),
         ({"tuning": model.Tuning(scheduler="scx_lavd", kernel="linux-lts")}, "tuning.scheduler"),
         ({"add_packages": ("htop",), "remove_packages": ("htop",)}, "packages"),
     ],
@@ -67,7 +67,7 @@ def test_conflicts_are_explained_not_fixed(change: dict[str, object], field: str
 
 
 def test_tmpfs_without_swap_on_small_ram_is_refused() -> None:
-    small = replace(DEV, tuning=model.Tuning(swap="none"))
+    small = replace(DEV, tuning=model.Tuning(swap="none", swapfile_gib=0))
     assert "tuning.tmp" in [p.field for p in model.validate(small, ram_gib=2)]
     assert model.validate(small, ram_gib=16) == []
 
@@ -106,8 +106,8 @@ def test_the_stick_updates_itself_every_night_only_when_asked() -> None:
         enabled = [a for s in steps if "enable" in s.argv for a in s.argv]
         return {**{s.file: s.content for s in steps if s.file}, "enabled": " ".join(enabled)}
 
-    assert not model.StickConfig("x", (model.User("dev"),)).nightly_updates
-    plain = files(DEV)
+    assert model.StickConfig("x", (model.User("dev"),)).nightly_updates  # on unless declined
+    plain = files(replace(DEV, nightly_updates=False))
     assert "etc/systemd/system/wraithdock-nightly-update.timer" not in plain
     nightly = files(replace(DEV, nightly_updates=True))
     timer = nightly["etc/systemd/system/wraithdock-nightly-update.timer"]
@@ -413,8 +413,28 @@ def test_disk_swap_enables_hibernation_on_the_stick_only() -> None:
     assert "resume=/dev/mapper/wd-forge resume_offset=421" in primary
     assert "noresume" not in primary
     assert "noresume" in fallback and "resume_offset" not in fallback
-    steps, _ = make_plan()
+    steps, _ = make_plan(replace(DEV, tuning=model.Tuning(swap="zram")))
     assert "--hibernate" not in next(step.argv for step in steps if "boot-theme" in step.argv)
+
+
+def test_a_new_stick_keeps_its_work_and_stays_current_unattended() -> None:
+    """IMG-36, IMG-49, IMG-52, PROF-28 by default: a swapfile to hibernate into, the power key
+    and a low battery hibernate, the lid locks, and the node updates itself every night."""
+    config = model.StickConfig("x", (model.User("dev"),))
+    assert config.tuning.swap == "zram+swapfile" and config.tuning.swapfile_gib == 16
+    assert config.nightly_updates and not model.validate(config, ram_gib=16)
+    steps, _ = make_plan(config)
+    files = {s.file: s.content for s in steps if s.file}
+    assert "HandlePowerKey=hibernate\n" in files[build.LOGIND_POWER]
+    upower = files["etc/UPower/UPower.conf.d/60-wraithdock-power.conf"]
+    assert "CriticalPowerAction=Hibernate\n" in upower and "PercentageAction=5.0\n" in upower
+    assert "UsePercentageForPolicy=true\n" in upower
+    core = workloads.catalog()["core"]
+    assert "upower" in core.packages and "upower" in core.services  # also without a desktop
+    assert "etc/systemd/system/wraithdock-nightly-update.timer" in files
+    assert "--hibernate" in next(step.argv for step in steps if "boot-theme" in step.argv)
+    no_swap = {s.file for s in make_plan(replace(config, tuning=model.Tuning(swap="zram")))[0]}
+    assert "etc/UPower/UPower.conf.d/60-wraithdock-power.conf" not in no_swap  # nowhere to go
 
 
 def test_the_stick_keeps_its_profile_for_later_changes() -> None:

@@ -280,6 +280,7 @@ done
 
 
 LOGIND_POWER = "etc/systemd/logind.conf.d/60-wraithdock-power.conf"
+UPOWER_POWER = "etc/UPower/UPower.conf.d/60-wraithdock-power.conf"
 
 
 def tuning_files(config: StickConfig) -> dict[str, str]:
@@ -290,6 +291,10 @@ def tuning_files(config: StickConfig) -> dict[str, str]:
     }
     if t.swap == "zram+swapfile":
         out[LOGIND_POWER] += "HandlePowerKey=hibernate\n"
+        out[UPOWER_POWER] = (  # IMG-52: hibernate before the battery runs out
+            "[UPower]\nUsePercentageForPolicy=true\nPercentageLow=15.0\n"
+            "PercentageCritical=8.0\nPercentageAction=5.0\nCriticalPowerAction=Hibernate\n"
+        )
         # The boot entry names the swapfile explicitly. Keep systemd's optional EFI
         # hibernation location off the host's NVRAM for every disk sleep mode (IMG-03).
         for mode in ("hibernate", "hybrid-sleep", "suspend-then-hibernate"):

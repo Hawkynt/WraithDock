@@ -16,6 +16,7 @@ BASE = model.StickConfig(
     (model.User("dev", ("wheel",), ("ssh-ed25519 AAAA dev@laptop",)),),
     wifi=("home",),
     workloads=("core", "repositories", "remote-gui"),
+    tuning=model.Tuning(swap="zram", swapfile_gib=0),  # a stick from before hibernation was default
 )
 FSTAB = (
     "UUID=abc / btrfs noatime,compress=zstd:3,subvol=@ 0 0\n"
@@ -134,7 +135,8 @@ def test_a_new_kernel_is_installed_and_the_boot_menu_follows() -> None:
     install = next(a for a in argvs(p) if a[:2] == ("pacman", "-Syu"))
     assert {"linux-zen", "linux-zen-headers", "scx-scheds"} & set(install) >= {"linux-zen"}
     theme = next(s for s in p.steps if "boot-theme" in s.argv)
-    assert theme.argv[-2:] == ("--options", reconfigure.OPTIONS) and "linux-zen" in theme.argv
+    at = theme.argv.index("--options")
+    assert theme.argv[at + 1] == reconfigure.OPTIONS and "linux-zen" in theme.argv
     assert ("systemctl", "enable", "--now", "scx.service") in argvs(p)
     assert argvs(p)[-1] == ("mkinitcpio", "-P")
     assert not any("linux" in a for a in argvs(p) if "pacman -Rs" in " ".join(a))
