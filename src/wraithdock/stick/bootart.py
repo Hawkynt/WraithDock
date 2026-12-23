@@ -627,6 +627,18 @@ def _ours(run: Run) -> list[str]:
     return re.findall(pattern, listed, re.M)
 
 
+KERNEL_OPTIONS = "refind_linux.conf"
+OURS = "# WraithDock: the options this PC booted with, for the plain kernels rEFInd lists\n"
+
+
+def kernel_options(root: Path) -> str:
+    """rEFInd's options file for /boot's plain kernels: those of the running boot, without the
+    loader's own (IMG-51); without it rEFInd guesses them and misses an encrypted root."""
+    words = (root / "proc/cmdline").read_text().split()
+    kept = " ".join(w for w in words if not w.startswith(("BOOT_IMAGE=", "initrd=")))
+    return f'{OURS}"Boot with standard options" "{kept}"\n'
+
+
 def install_pc(esp: Path, root: Path = Path("/"), run: Run = subprocess.run) -> None:
     loader = root / "usr/share/refind/refind_x64.efi"
     if not loader.exists():
@@ -646,10 +658,14 @@ def install_pc(esp: Path, root: Path = Path("/"), run: Run = subprocess.run) -> 
         (theme / name).write_bytes(draw())
     conf = root / "etc/plymouth/plymouthd.conf"
     kept = conf.with_name(conf.name + BEFORE)
+    conf.parent.mkdir(parents=True, exist_ok=True)
     if not kept.exists():
         kept.write_text(conf.read_text() if conf.exists() else "")
-    conf.parent.mkdir(parents=True, exist_ok=True)
     conf.write_text(PLYMOUTHD_CONF)
+    options = esp / KERNEL_OPTIONS
+    if any(esp.glob("vmlinuz-*")) and (root / "proc/cmdline").exists():
+        if not options.exists() or options.read_text().startswith(OURS):
+            options.write_text(kernel_options(root))
     if not _ours(run):
         source = run(
             ["findmnt", "-no", "SOURCE", str(esp)], capture_output=True, text=True, check=True
@@ -673,6 +689,9 @@ def remove_pc(esp: Path, root: Path = Path("/"), run: Run = subprocess.run) -> N
             ["efibootmgr", "--bootnum", number, "--delete-bootnum"], capture_output=True, check=True
         )
     shutil.rmtree(esp / PC_DIR, ignore_errors=True)
+    options = esp / KERNEL_OPTIONS
+    if options.exists() and options.read_text().startswith(OURS):
+        options.unlink()
     conf = root / "etc/plymouth/plymouthd.conf"
     kept = conf.with_name(conf.name + BEFORE)
     if kept.exists():
