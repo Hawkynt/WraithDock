@@ -182,7 +182,9 @@ def test_the_profile_is_read_back_from_a_node_created_before_profiles(tmp_path: 
     put("etc/systemd/system/timers.target.wants/wraithdock-nightly-update.timer", "")
     put("etc/systemd/system/sysinit.target.wants/wraithdock-unlock.service", "")
     put("home/developer/.ssh/authorized_keys", "ssh-ed25519 AAAA a@b\n")
+    put("etc/wraithdock/boot-unlock-wifi", b"home".hex() + "\n" + b"gone".hex() + "\n")
     c = reconfigure.derive(tmp_path, "developer", "anvil", networks=["home"])
+    assert c.unlock_wifi == ("home",)  # IMG-50: the ticks the node has, of networks it knows
     assert (c.hostname, c.locale, c.keymap, c.timezone) == (
         "anvil", "de_DE.UTF-8", "de", "Europe/Berlin"
     )  # fmt: skip
@@ -261,3 +263,14 @@ def test_remote_display_arguments_follow_their_workload() -> None:
         "usr/share/wraithdock/remote-args.json"
     ]
     assert json.loads(dropped) == {"schema": 1, "apps": {}}
+
+
+def test_a_changed_boot_unlock_tick_rebuilds_the_initramfs() -> None:
+    """IMG-50 on a running node: the choice goes to the node, which rebuilds its initramfs."""
+    new = replace(BASE, wifi=("home", "office"), unlock_wifi=("office",))
+    p = reconfigure.plan(replace(BASE, wifi=("home", "office")), new, Given(), FSTAB)
+    (step,) = [s for s in p.steps if "boot unlock" in s.what]
+    assert step.argv == (
+        reconfigure.NODE, "unlock-wifi", "--root", "/", "--allow-hex", b"office".hex()
+    )  # fmt: skip
+    assert reconfigure.plan(new, new, Given(), FSTAB).steps == []
