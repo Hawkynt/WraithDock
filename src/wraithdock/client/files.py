@@ -87,3 +87,77 @@ def open_files(node: registry.Node, run: Run = subprocess.run) -> str:
     except subprocess.TimeoutExpired:
         return f"{where} did not answer"
     return opened.stderr.strip() if opened.returncode else ""
+
+
+MOUNTED = re.compile(r"-> sftp://(wd-[a-z0-9-]+)/", re.M)  # the aliases are ours (ssh_config)
+RETRY_S = 60.0  # a mount that failed is tried again after this long, not on every tick
+
+
+def _listed() -> str:
+    try:
+        done = subprocess.run(
+            ["gio", "mount", "-l"],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout
+
+
+def _launch(argv: list[str]) -> Callable[[], bool]:
+    """gio in the background; answers whether it still runs."""
+    child = subprocess.Popen(  # an argv list of fixed words and our own alias; no gio: OSError
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return lambda: child.poll() is None
+
+
+class Mounts:
+    """While a node is online its home is mounted, so a file manager that lists mounts but no
+    network bookmarks (failBrauwser) shows it at once (DESK-21); offline, unbound or switched
+    off, the mount goes, so nothing hangs on a node that is away. gio runs in the background:
+    the service's tick never waits on a node."""
+
+    def __init__(
+        self,
+        listed: Callable[[], str] = _listed,
+        launch: Callable[[list[str]], Callable[[], bool]] = _launch,
+    ) -> None:
+        self.listed = listed
+        self.launch = launch
+        self.busy: dict[str, Callable[[], bool]] = {}
+        self.tried: dict[str, float] = {}
+
+    def sync(self, nodes: Iterable[registry.Node], enabled: bool, now: float) -> None:
+        want = {
+            n.alias: location(n)
+            for n in nodes
+            if enabled and n.bound and n.state == "online" and registry.SAFE_NAME.match(n.name)
+        }
+        mounted = set(MOUNTED.findall(self.listed()))
+        for alias in sorted(mounted - want.keys()):
+            self.start(alias, ["gio", "mount", "-u", "-f", "--", f"sftp://{alias}/"])
+        for alias in sorted(want.keys() - mounted):
+            waited = now - self.tried.get(alias, -RETRY_S) >= RETRY_S
+            if waited and self.start(alias, ["gio", "mount", "--", want[alias]]):
+                self.tried[alias] = now
+        for alias in mounted & want.keys():
+            self.tried.pop(alias, None)
+
+    def start(self, alias: str, argv: list[str]) -> bool:
+        running = self.busy.get(alias)
+        if running is not None and running():
+            return False
+        try:
+            self.busy[alias] = self.launch(argv)
+        except OSError:
+            return False
+        return True

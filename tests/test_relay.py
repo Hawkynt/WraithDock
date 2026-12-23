@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 
 from wraithdock.relay import xpra_6
 from wraithdock.relay.xpra_6 import State
@@ -124,3 +125,65 @@ def test_the_relay_shares_the_display_with_other_clients() -> None:
     off with `new client`."""
     argv = xpra_6.attach_argv(["ssh://node/100", "--splash=no"])
     assert "--sharing=yes" in argv
+
+
+class XpraWindow:
+    """The contract of Xpra 6.4's ClientWindowBase: `draw_region` runs on the draw thread and notes
+    the region before its pixels are decoded; the paint callbacks run later, on the UI thread, and
+    the last one redraws every region noted so far."""
+
+    def __init__(self) -> None:
+        self.pending_refresh: list[tuple[int, int, int, int]] = []
+        self.painted: set[tuple[int, int, int, int]] = set()
+        self.shown: set[tuple[int, int, int, int]] = set()
+
+    def draw_region(
+        self, x: int, y: int, width: int, height: int, coding: str, img_data: bytes,
+        rowstride: int, options: dict[str, int], callbacks: list[Callable[..., None]],
+    ) -> None:  # fmt: skip
+        self.pending_refresh.append((x, y, width, height))
+        if options.get("flush", 0) == 0:
+            callbacks.append(self.after_draw_refresh)
+
+    def after_draw_refresh(self, success: bool, message: str = "") -> None:
+        noted, self.pending_refresh = self.pending_refresh, []
+        self.shown |= self.painted & set(noted)
+
+
+def _receive(
+    window: XpraWindow, region: tuple[int, int, int, int], flush: int = 0
+) -> Callable[[], None]:
+    """A frame arrives; the result paints it, as the UI thread does later."""
+    callbacks: list[Callable[..., None]] = []
+    draw = xpra_6.redrawn_once_painted(XpraWindow.draw_region)
+    draw(window, *region, "webp", b"", 0, {"flush": flush}, callbacks)
+
+    def paint() -> None:
+        window.painted.add(region)
+        for callback in callbacks:
+            callback(True)
+
+    return paint
+
+
+def test_a_frame_that_arrives_while_the_one_before_is_painted_is_shown() -> None:
+    """RLY-13: the refresh of the first frame took the note of the second, whose pixels were not
+    there yet; the second was then never drawn, until a key press brought another frame (#178)."""
+    window = XpraWindow()
+    top, rest = (0, 0, 800, 200), (0, 200, 800, 200)
+    paint_top = _receive(window, top)
+    paint_rest = _receive(window, rest)
+    paint_top()
+    paint_rest()
+    assert window.shown == {top, rest}
+
+
+def test_a_frame_in_several_parts_is_shown_whole_with_its_last_part() -> None:
+    """RLY-13: the parts of one update still come up together."""
+    window = XpraWindow()
+    first, last = (0, 0, 800, 200), (0, 200, 800, 200)
+    paint_first, paint_last = _receive(window, first, flush=1), _receive(window, last)
+    paint_first()
+    assert not window.shown
+    paint_last()
+    assert window.shown == {first, last}
