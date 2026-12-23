@@ -701,6 +701,7 @@ class Wizard:
             active=self.config.remote_unlock,
         )
         box.pack_start(self.remote, False, False, 0)
+        self.remote.connect("toggled", lambda *_: self.boot_unlock_follows())
 
     def apply_profile(self) -> None:
         """Page 1's choice fills the pages that follow; nothing typed so far is a secret."""
@@ -737,7 +738,7 @@ class Wizard:
         for entry in list(self.wifi_rows):
             self.drop_wifi(entry)
         for ssid in c.wifi:
-            self.add_wifi(ssid, "")
+            self.add_wifi(ssid, "", ssid in c.unlock_wifi)
         for wid, check in self.picks.items():
             check.set_active(wid in c.workloads)
         self.preset.set_active_id(c.tuning.preset)
@@ -824,7 +825,7 @@ class Wizard:
         box.pack_start(gtk.Label(label="Wi-Fi networks", xalign=0), False, False, 0)
         self.wifi_box = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=6)
         box.pack_start(self.wifi_box, False, False, 0)
-        self.wifi_rows: list[tuple[Any, Any, Any]] = []
+        self.wifi_rows: list[tuple[Any, Any, Any, Any]] = []  # name, key, boot unlock, row
         buttons = gtk.Box(spacing=6)
         add = gtk.Button(label="Add network")
         add.connect("clicked", lambda *_: self.add_wifi("", ""))
@@ -837,30 +838,44 @@ class Wizard:
         self.note(
             box,
             "Keys go onto the encrypted stick as NetworkManager connections; they are never "
-            "stored in a profile.",
+            "stored in a profile. Boot unlock: the network also goes into the unencrypted boot "
+            "partition, so a bound computer can unlock the disk over it; whoever holds the "
+            "stick can read that network's key.",
         )
         for ssid in self.config.wifi:
-            self.add_wifi(ssid, "")
+            self.add_wifi(ssid, "", ssid in self.config.unlock_wifi)
 
-    def add_wifi(self, ssid: str, key: str) -> None:
+    def add_wifi(self, ssid: str, key: str, boot_unlock: bool = False) -> None:
         gtk = self.Gtk
         row = gtk.Box(spacing=6)
         name = self.entry(ssid, hint="SSID")
         secret = self.entry(key, secret=True, hint="WPA key")
+        unlock = gtk.CheckButton(label="Boot unlock", active=boot_unlock)
+        unlock.set_tooltip_text(  # IMG-50
+            "Also put this network into the unencrypted boot partition, so a bound computer can "
+            "unlock the disk over Wi-Fi. Whoever holds the stick can read its key."
+        )
+        unlock.set_sensitive(self.remote.get_active())
+        unlock.connect("toggled", lambda *_: self.refresh())
         drop = gtk.Button.new_from_icon_name("list-remove-symbolic", gtk.IconSize.BUTTON)
-        for widget, grow in ((name, True), (secret, True), (drop, False)):
+        for widget, grow in ((name, True), (secret, True), (unlock, False), (drop, False)):
             row.pack_start(widget, grow, grow, 0)
-        entry = (name, secret, row)
+        entry = (name, secret, unlock, row)
         drop.connect("clicked", lambda *_: self.drop_wifi(entry))
         self.wifi_rows.append(entry)
         self.wifi_box.pack_start(row, False, False, 0)
         row.show_all()
         self.refresh()
 
-    def drop_wifi(self, entry: tuple[Any, Any, Any]) -> None:
+    def drop_wifi(self, entry: tuple[Any, Any, Any, Any]) -> None:
         self.wifi_rows.remove(entry)
-        entry[2].destroy()
+        entry[3].destroy()
         self.refresh()
+
+    def boot_unlock_follows(self) -> None:
+        """Without remote unlock no network goes into the boot partition (IMG-50)."""
+        for _, _, unlock, _ in getattr(self, "wifi_rows", []):
+            unlock.set_sensitive(self.remote.get_active())
 
     def import_wifi(self, ask: bool = True) -> None:
         """Lists this machine's networks; each one is taken only when ticked (IMG-15)."""
@@ -882,7 +897,7 @@ class Wizard:
             if answer != gtk.ResponseType.OK:
                 return
             found = {ssid: found[ssid] for ssid in chosen}
-        known = {name.get_text().strip(): secret for name, secret, _ in self.wifi_rows}
+        known = {name.get_text().strip(): secret for name, secret, _, _ in self.wifi_rows}
         for ssid, key in found.items():
             if ssid in known:
                 known[ssid].set_text(key)
@@ -1259,7 +1274,14 @@ class Wizard:
             locale=self.locale.get_text().strip(),
             keymap=self.keymap.get_text().strip(),
             timezone=self.timezone.get_text().strip(),
-            wifi=tuple(n.get_text().strip() for n, _, _ in self.wifi_rows if n.get_text().strip()),
+            wifi=tuple(
+                n.get_text().strip() for n, _, _, _ in self.wifi_rows if n.get_text().strip()
+            ),
+            unlock_wifi=tuple(
+                n.get_text().strip()
+                for n, _, u, _ in self.wifi_rows
+                if n.get_text().strip() and u.get_active()
+            ),
             workloads=tuple(w for w, c in self.picks.items() if c.get_active()),
             add_packages=self.additions,
             remove_packages=self.removals,
@@ -1319,7 +1341,7 @@ class Wizard:
         known = set(self.base.wifi) if self.base else set()  # a node has their keys already
         keyless = [
             n.get_text()
-            for n, k, _ in self.wifi_rows
+            for n, k, _, _ in self.wifi_rows
             if n.get_text().strip() and not k.get_text() and n.get_text().strip() not in known
         ]
         wifi = about("wifi") + [f"{ssid!r} needs its key" for ssid in keyless]
@@ -1501,7 +1523,7 @@ class Wizard:
             held.passwords[c.developer.name] = secrets.Secret(self.user_password.get_text())
         if c.root == "password" and self.root_password.get_text():
             held.passwords["root"] = secrets.Secret(self.root_password.get_text())
-        for name, key, _ in self.wifi_rows:
+        for name, key, _, _ in self.wifi_rows:
             if name.get_text().strip() and key.get_text():
                 held.wifi[name.get_text().strip()] = secrets.Secret(key.get_text())
         return held
@@ -1656,7 +1678,7 @@ class Wizard:
             self.passphrase.get_text(),
             self.user_password.get_text(),
             self.root_password.get_text(),
-            [(name.get_text(), key.get_text()) for name, key, _ in self.wifi_rows],
+            [(name.get_text(), key.get_text()) for name, key, _, _ in self.wifi_rows],
         )
 
     def run_create(self) -> None:
@@ -1688,7 +1710,7 @@ class Wizard:
         ]
         if request.exists():
             argv += ["--prebind", str(request)]
-        keys = [key for _, key, _ in self.wifi_rows]
+        keys = [key for _, key, _, _ in self.wifi_rows]
         for e in (self.passphrase, self.passphrase2, self.user_password, self.root_password, *keys):
             self.GLib.idle_add(e.set_text, "")
         steps = [77.0]  # until the CLI says how many its plan has
@@ -1727,7 +1749,7 @@ class Wizard:
         packages: dict[str, bytes] | None = None
         plan, _ = self.change(config)
         password = self.sudo.get_text()
-        keys = [key for _, key, _ in self.wifi_rows]
+        keys = [key for _, key, _, _ in self.wifi_rows]
         for e in (self.current, self.passphrase, self.passphrase2, self.user_password,
                   self.root_password, self.sudo, *keys):  # fmt: skip
             self.GLib.idle_add(e.set_text, "")
@@ -1851,6 +1873,7 @@ DEMO = model.StickConfig(
     keymap="de-latin1",
     timezone="Europe/Berlin",
     wifi=("home-5g",),
+    unlock_wifi=("home-5g",),  # the network screenshot shows a boot-unlock tick
     nightly_updates=True,  # the tuning screenshot shows the option chosen
     workloads=(
         "core",

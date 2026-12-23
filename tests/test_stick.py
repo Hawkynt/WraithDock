@@ -1740,3 +1740,48 @@ def test_a_stick_does_not_listen_for_llmnr() -> None:
     steps = build.plan(DEV, workloads.resolve(DEV, workloads.catalog()), target, build.Ids())
     files = {s.file: s.content for s in steps if s.file}
     assert files["etc/systemd/resolved.conf.d/50-wraithdock.conf"] == "[Resolve]\nLLMNR=no\n"
+
+
+def test_only_the_wifi_ticked_for_boot_unlock_reaches_the_initramfs() -> None:
+    """IMG-50: one tick per network; a tick is only for a network the stick knows."""
+    config = replace(DEV, wifi=("home 5G", "café"), unlock_wifi=("home 5G",))
+    assert not model.validate(config)
+    assert model.validate(replace(config, unlock_wifi=("lab",)))[0].field == "unlock_wifi"
+    assert model.loads(model.dumps(config)).unlock_wifi == ("home 5G",)
+    assert model.StickConfig("wd-x", DEV.users).unlock_wifi == ()  # none unless ticked
+    (step,) = [s for s in plan_for(config) if "boot unlock" in s.what]
+    assert step.argv[-2:] == ("--allow-hex", "home 5G".encode().hex())
+    setup = next(i for i, s in enumerate(plan_for(config)) if "unlock-setup" in s.argv)
+    assert plan_for(config).index(step) > setup
+    plain = replace(config, unlock_wifi=())
+    (step,) = [s for s in plan_for(plain) if "boot unlock" in s.what]
+    assert step.argv[-1] == "--allow-hex"  # nothing ticked: nothing goes in
+    assert not [
+        s for s in plan_for(replace(config, remote_unlock=False)) if "boot unlock" in s.what
+    ]
+
+
+BOOT_UNLOCK = """
+from wraithdock.stick import wizard
+
+w = wizard.Wizard(wizard.DemoHost(), wizard.DEMO)
+w.add_wifi("office", "key two")
+print([(n.get_text(), u.get_active(), u.get_label()) for n, _, u, _ in w.wifi_rows])
+w.wifi_rows[-1][2].set_active(True)
+print(w.read().unlock_wifi)
+w.remote.set_active(False)
+print([u.get_sensitive() for _, _, u, _ in w.wifi_rows])
+"""
+
+
+def test_each_wifi_row_has_a_boot_unlock_tick() -> None:
+    with wizard_display() as (python, env):
+        done = subprocess.run(
+            [python, "-c", BOOT_UNLOCK], env=env, capture_output=True, text=True, timeout=120,
+            check=False,
+        )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    rows, chosen, sensitive = done.stdout.splitlines()
+    assert rows == str([("home-5g", True, "Boot unlock"), ("office", False, "Boot unlock")])
+    assert chosen == str(("home-5g", "office"))
+    assert sensitive == str([False, False])  # without remote unlock no network goes in

@@ -120,6 +120,9 @@ def _files(steps: Iterable[Step]) -> dict[str, Step]:
     return {s.file: s for s in steps if s.file}
 
 
+UNLOCK_WIFI = "etc/wraithdock/boot-unlock-wifi"  # IMG-50, as node/unlock.py keeps it
+
+
 def wifi_file(ssid: str) -> str:
     """One keyfile per network, named by a digest: a network name may hold any printable byte."""
     return (
@@ -432,11 +435,22 @@ def plan(
                         "systemctl",
                         "disable",
                         "wraithdock-unlock.service",
+                        "wraithdock-unlock-wifi.service",
                         "wraithdock-unlock-keys.path",
                     ),
                 )  # fmt: skip
             )
         out.notes.append(f"remote unlock {'on' if new.remote_unlock else 'off'}: {REBOOT}")
+    turned_on = new.remote_unlock and not old.remote_unlock
+    if new.remote_unlock and (turned_on or set(old.unlock_wifi) != set(new.unlock_wifi)):
+        initramfs = True  # IMG-50: only the ticked networks' keys go into the initramfs
+        ticked = (s.encode().hex() for s in new.unlock_wifi)
+        run.append(
+            Step(
+                "Wi-Fi for boot unlock (IMG-50)",
+                (NODE, "unlock-wifi", "--root", "/", "--allow-hex", *ticked),
+            )
+        )
 
     # -- what the workloads bring -----------------------------------------------------------------
     for asset in sn.assets:
@@ -732,6 +746,9 @@ def derive(
         keymap=_value(_read(root, "etc/vconsole.conf"), "KEYMAP") or "us",
         timezone=str(_link(root / "etc/localtime")).partition("zoneinfo/")[2] or "UTC",
         wifi=tuple(n for n in found if n),
+        unlock_wifi=tuple(
+            n for n in found if n and n.encode().hex() in _read(root, f"{UNLOCK_WIFI}").split()
+        ),
         workloads=chosen,
         tuning=replace(t, preset=preset),
         remote_unlock=_enabled(root, "wraithdock-unlock.service"),

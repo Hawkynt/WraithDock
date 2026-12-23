@@ -14,9 +14,11 @@ import configparser
 import hashlib
 import re
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
 
 BASE = Path("etc/wraithdock/unlock")
+TICKED = Path("etc/wraithdock/boot-unlock-wifi")  # IMG-50: the networks ticked for it
 AGENT = "/usr/bin/systemd-tty-ask-password-agent"
 UNIT = "wraithdock-unlock.service"
 # The client may arrive before sd-encrypt asks: wait for the request, then answer it once.
@@ -65,6 +67,7 @@ Description=WraithDock remote unlock keys changed
 [Path]
 PathChanged=/{BASE}/authorized_keys
 PathChanged=/etc/NetworkManager/system-connections
+PathChanged=/{TICKED}
 
 [Install]
 WantedBy=paths.target
@@ -194,11 +197,39 @@ def wifi_network(keyfile: str) -> str | None:
     return "network={\n" + "".join(f"\t{x}\n" for x in lines) + "}\n"
 
 
+def allowed(root: Path) -> set[bytes]:
+    """The networks the owner ticked for boot unlock (one SSID in hex a line); none when nothing
+    was ticked. Readable by everyone, as nmcli shows network names to everyone: the wizard on a
+    node reads it as its user."""
+    path = root / TICKED
+    lines = path.read_text().split() if path.exists() else []
+    return {bytes.fromhex(x) for x in lines if re.fullmatch(r"(?:[0-9a-f]{2}){1,32}", x)}
+
+
+def allow(root: Path, ssids: Iterable[bytes]) -> bool:
+    """Records the ticked networks; True when the choice changed."""
+    path = root / TICKED
+    text = "".join(f"{s.hex()}\n" for s in sorted(set(ssids)))
+    if path.exists() and path.read_text() == text:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text)
+    tmp.chmod(0o644)
+    tmp.replace(path)
+    return True
+
+
 def wifi(root: Path) -> int:
-    """The initramfs's wpa_supplicant.conf from every connection NetworkManager may join by
-    itself; the number of networks in it."""
+    """The initramfs's wpa_supplicant.conf from the connections NetworkManager may join by itself
+    and the owner ticked for boot unlock; the number of networks in it."""
     found = sorted((root / NM_CONNECTIONS).glob("*.nmconnection"))
-    blocks = [b for b in (wifi_network(p.read_text(errors="replace")) for p in found) if b]
+    ticked = {f"\tssid={s.hex()}\n" for s in allowed(root)}
+    blocks = [
+        b
+        for b in (wifi_network(p.read_text(errors="replace")) for p in found)
+        if b and any(t in b for t in ticked)
+    ]
     base = root / BASE
     base.mkdir(parents=True, exist_ok=True, mode=0o700)
     conf = base / "wifi.conf"

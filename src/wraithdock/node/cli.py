@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import pwd
+import re
 import signal
 import socket
 import struct
@@ -200,6 +201,13 @@ def start_now(root: Path, run: Callable[..., object] = subprocess.run) -> None:
 USER_UNITS = ("wraithdock-display", "wraithdock-tmux", "wraithdock-first-boot")
 
 
+def _ssid_hex(text: str) -> bytes:
+    """A network name as hex: any byte of it, never an option or a path on the command line."""
+    if not re.fullmatch(r"(?:[0-9a-fA-F]{2}){1,32}", text):
+        raise argparse.ArgumentTypeError(f"not a network name in hex: {text[:80]!r}")
+    return bytes.fromhex(text)
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="wraithdock-node", description=__doc__.split("\n")[0])
     p.add_argument("--version", action="version", version=f"wraithdock-node {__version__}")
@@ -234,6 +242,7 @@ def parser() -> argparse.ArgumentParser:
     us.add_argument("--root", type=Path, required=True)
     uw = sub.add_parser("unlock-wifi", help=argparse.SUPPRESS)  # IMG-50, before each rebuild
     uw.add_argument("--root", type=Path, default=Path("/"))
+    uw.add_argument("--allow-hex", nargs="*", type=_ssid_hex, metavar="SSID_HEX")
     up = sub.add_parser("update", help="agents, the system, or both (PRD-08)")
     what = up.add_mutually_exclusive_group()
     what.add_argument("--agents", dest="what", action="store_const", const="agents")
@@ -500,6 +509,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         case "prebind":
             prebind(args.root, args.user, sys.stdin.buffer.read(LIMIT + 1), args.reply)
         case "unlock-wifi":
+            if args.allow_hex is not None:  # the networks ticked for boot unlock
+                unlock.allow(args.root, args.allow_hex)
             print(f"{unlock.wifi(args.root)} Wi-Fi networks for the initramfs")
         case "unlock-setup":
             unlock.setup(args.root)

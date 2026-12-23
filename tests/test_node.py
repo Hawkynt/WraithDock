@@ -1290,7 +1290,7 @@ def test_sae_open_hidden_and_byte_names_and_what_stays_out() -> None:
         assert unlock.wifi_network(out) is None, out
 
 
-def test_the_initramfs_gets_every_known_network_and_follows_their_changes(
+def test_the_initramfs_gets_the_ticked_networks_and_follows_their_changes(
     node: state.State,
 ) -> None:
     root = _unlock_root(node)
@@ -1301,6 +1301,7 @@ def test_the_initramfs_gets_every_known_network_and_follows_their_changes(
     nm.mkdir(parents=True)
     (nm / "home.nmconnection").write_text(HOME_WIFI)
     (nm / "work.nmconnection").write_text(HOME_WIFI.replace("key-mgmt=wpa-psk", "key-mgmt=wpa-eap"))
+    unlock.allow(root, [b"IEEE"])
     assert unlock.wifi(root) == 1
     assert conf.read_text().count("network={") == 1 and "password" not in conf.read_text()
     units = root / "etc/systemd/system"
@@ -1336,3 +1337,26 @@ def test_the_wifi_script_joins_the_first_wireless_interface(tmp_path: Path) -> N
     conf.write_text("ctrl_interface=\n")  # no network known
     done = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=10)
     assert done.returncode == 0 and done.stdout == ""
+
+
+def test_only_the_networks_ticked_for_boot_unlock_go_into_the_initramfs(node: state.State) -> None:
+    """IMG-50: the owner ticks each network; none is ticked unless asked for."""
+    root = _unlock_root(node)
+    nm = root / "etc/NetworkManager/system-connections"
+    nm.mkdir(parents=True)
+    (nm / "home.nmconnection").write_text(HOME_WIFI)
+    (nm / "cafe.nmconnection").write_text(HOME_WIFI.replace("ssid=IEEE", "ssid=Cafe"))
+    conf = root / unlock.BASE / "wifi.conf"
+    assert unlock.wifi(root) == 0 and "network={" not in conf.read_text()  # nothing ticked
+    assert unlock.allow(root, [b"IEEE"])
+    assert not unlock.allow(root, [b"IEEE"])  # the same choice: no new initramfs
+    assert unlock.wifi(root) == 1 and "ssid=49454545" in conf.read_text()
+    assert unlock.allowed(root) == {b"IEEE"}
+    assert (root / unlock.TICKED).stat().st_mode & 0o777 == 0o644  # names only, as nmcli shows
+    assert f"PathChanged=/{unlock.TICKED}" in unlock.REBUILD_PATH
+    assert cli.main(["unlock-wifi", "--root", str(root), "--allow-hex", b"Cafe".hex()]) == 0
+    assert unlock.allowed(root) == {b"Cafe"} and "ssid=43616665" in conf.read_text()
+    assert cli.main(["unlock-wifi", "--root", str(root), "--allow-hex"]) == 0  # none any more
+    assert "network={" not in conf.read_text()
+    with pytest.raises(SystemExit):
+        cli.main(["unlock-wifi", "--root", str(root), "--allow-hex", "zz"])

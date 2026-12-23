@@ -80,6 +80,7 @@ class StickConfig:
     keymap: str = "us"
     timezone: str = "UTC"
     wifi: tuple[str, ...] = ()  # network names; keys are secrets
+    unlock_wifi: tuple[str, ...] = ()  # IMG-50: those ticked for boot unlock, in the initramfs
     workloads: tuple[str, ...] = ("core", "repositories", "remote-gui")
     add_packages: tuple[str, ...] = ()
     remove_packages: tuple[str, ...] = ()
@@ -168,6 +169,9 @@ def validate(config: StickConfig, ram_gib: float = 8.0) -> list[Problem]:
     for ssid in config.wifi:
         if not SSID.match(ssid) or len(ssid.encode()) > 32:
             out.append(Problem("wifi", f"{ssid!r}: 1-32 bytes of printable text, no '/' or '\\'"))
+    for ssid in config.unlock_wifi:
+        if ssid not in config.wifi:
+            out.append(Problem("unlock_wifi", f"{ssid!r} is not one of the stick's networks"))
     return out
 
 
