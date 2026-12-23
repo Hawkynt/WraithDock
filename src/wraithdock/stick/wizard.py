@@ -1114,7 +1114,8 @@ class Wizard:
         g = self.grid(box)
         self.preset = self.field(g, 0, "Preset", self.combo(presets, t.preset))
         self.preset.connect("changed", lambda c: self.apply_preset(c.get_active_id()))
-        swaps = {"none": "", "zram": "recommended", "zram+swapfile": "hibernation, USB flash wear"}
+        swaps = {"none": "", "zram": "no hibernation",
+                 "zram+swapfile": "recommended: hibernation, USB flash wear"}  # fmt: skip
         self.swap = self.field(g, 1, "Swap", self.combo(swaps, t.swap))
         tmps = {"tmpfs": "counts against RAM", "disk": ""}
         self.tmp = self.field(g, 2, "/tmp", self.combo(tmps, t.tmp))  # noqa: S108 - a label
@@ -1258,8 +1259,6 @@ class Wizard:
             tuning = replace(tuning, swapfile_gib=0)
         if self.base:
             tuning = replace(tuning, preset=preset or tuning.preset)
-        elif not tuning.swapfile_gib:
-            tuning = replace(tuning, swapfile_gib=8)
         if self.base:  # groups and anything else the pages do not show stay as they are
             user = replace(self.config.developer, ssh_keys=user.ssh_keys,
                            passwordless=user.passwordless)  # fmt: skip

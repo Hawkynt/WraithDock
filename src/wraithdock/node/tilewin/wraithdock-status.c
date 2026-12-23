@@ -27,9 +27,14 @@
  * one a bound node in status.d/<node>, streamed from the node while a widget asks for it: the
  * widget touches want/<source> (want/all) every second it shows one. Options of its card:
  *
- *   source <local | node>        the full card's machine; a click or the wheel shows the next
+ *   source <local | node>        the full card's machine; the one picked in its right-click
+ *                                menu (widget API 2) wins and is kept in
+ *                                ~/.config/wraithdock/widgets/<card>
  *   mode <full | compact>        compact: every machine (source all, or a list of them), a
  *                                line a resource with its value and its last two minutes
+ *
+ * A click opens the process view of the machine clicked: tanksmanager, or for a node
+ * tanksmanager --remote wd-<node> through its SSH connection.
  */
 #include <dirent.h>
 #include <fcntl.h>
@@ -322,16 +327,43 @@ struct state {
 	char names[MAX_SOURCES][NAME];
 	int shown; /* the compact card's machines */
 	char shown_name[MAX_SOURCES][NAME];
+	double bottom[MAX_SOURCES]; /* where each of their blocks ends on the card, as drawn */
 	struct status status[MAX_SOURCES]; /* the full card: [0] */
 };
+
+/* Where the machine picked for this card in its menu is kept. */
+static void picked_path(struct tw_widget *w, char *out, size_t size) {
+	const char *home = getenv("HOME"), *card = tw_widget_name(w);
+	snprintf(out, size, "%s/.config/wraithdock/widgets/%s", home ? home : "",
+		card && *card && !strchr(card, '/') ? card : "wraithdock-status");
+}
+
+/* The machine picked for this card, or "" for none. */
+static void read_picked(struct tw_widget *w, char *out) {
+	char path[512], line[NAME + 2] = "";
+	picked_path(w, path, sizeof(path));
+	FILE *file = fopen(path, "r");
+	out[0] = 0;
+	if (file) {
+		if (fgets(line, sizeof(line), file)) {
+			line[strcspn(line, "\n")] = 0;
+			if (valid_name(line)) {
+				snprintf(out, NAME, "%s", line);
+			}
+		}
+		fclose(file);
+	}
+}
 
 static void configure(struct tw_widget *w, struct state *st) {
 	st->ready = 1;
 	st->compact = strcmp(tw_widget_option(w, "mode", "full"), "compact") == 0;
 	const char *source = tw_widget_option(w, "source", "");
 	if (!st->compact) {
-		st->fixed = valid_name(source);
-		snprintf(st->current, NAME, "%s", st->fixed ? source : "local");
+		char picked[NAME];
+		read_picked(w, picked);
+		st->fixed = *picked || valid_name(source);
+		snprintf(st->current, NAME, "%s", *picked ? picked : st->fixed ? source : "local");
 	}
 }
 
@@ -746,7 +778,7 @@ static void draw_block(cairo_t *cr, double top, const struct status *s, const ch
 /* The machines of `list`, a block each, in a card `width` x `height`: the lines share what the
    card has beyond the design, so the graphs grow with it. */
 static void draw_compact(cairo_t *cr, const struct status *list, const char *const *names, int n,
-		double width, double height, double reserve) {
+		double width, double height, double reserve, double *bottom) {
 	int lines = 0;
 	for (int i = 0; i < n; i++) {
 		lines += block_lines(&list[i]);
@@ -771,6 +803,7 @@ static void draw_compact(cairo_t *cr, const struct status *list, const char *con
 		}
 		draw_block(cr, top, &list[i], names[i], width, crow, i == 0 ? reserve : 0);
 		top += block_height(&list[i], crow);
+		bottom[i] = top;
 	}
 }
 
@@ -824,7 +857,10 @@ static void draw(struct tw_widget *w, void *state, cairo_t *cr, double width, do
 		}
 		k = fit(width, height, COMPACT, compact_height(st->status, st->shown, CROW));
 		cairo_scale(cr, k, k);
-		draw_compact(cr, st->status, names, st->shown, width / k, height / k, 0);
+		draw_compact(cr, st->status, names, st->shown, width / k, height / k, 0, st->bottom);
+		for (int i = 0; i < st->shown; i++) {
+			st->bottom[i] *= k; /* on the card, as clicks arrive */
+		}
 	} else if (!s->valid) {
 		k = fit(width, height, WIDTH, 92);
 		cairo_scale(cr, k, k);
@@ -845,7 +881,7 @@ static void draw(struct tw_widget *w, void *state, cairo_t *cr, double width, do
 		double rows = s->rows ? (room - 70 - LINE * lines - fixed) / s->rows : 0;
 		cairo_scale(cr, k, k);
 		draw_panel(cr, s, several ? 40 : 0, width / k, fmax(MINROW, rows), lines);
-		if (several) { /* which of the machines, click for the next */
+		if (several) { /* which of the machines */
 			text_right(cr, width / k - 20, 41, which, 12, 0, 1, 1, 1, 0.75);
 		}
 	}
@@ -875,43 +911,96 @@ static void update(struct tw_widget *w, void *state) {
 	read_status(&st->status[0], path);
 }
 
-/* The next machine (or the one before), on the full card. */
-static void step(struct tw_widget *w, struct state *st, int direction) {
-	if (st->compact || st->count < 2) {
+/* The process view of `name`: tanksManager, for a node through its SSH connection. */
+static void open_processes(struct tw_widget *w, const char *name) {
+	char command[NAME + 64];
+	if (strcmp(name, "local") == 0) {
+		snprintf(command, sizeof(command), "exec tanksmanager");
+	} else if (valid_name(name)) { /* the registry's names: no character the shell would read */
+		snprintf(command, sizeof(command), "exec tanksmanager --remote wd-%s", name);
+	} else {
 		return;
 	}
-	int at = index_of(st, st->current);
-	at = at < 0 ? 0 : (at + direction + st->count) % st->count;
-	snprintf(st->current, NAME, "%s", st->names[at]);
-	st->fixed = 0;
-	update(w, st);
-	tw_widget_redraw(w);
+	tw_widget_command(w, command);
 }
 
 static bool click(struct tw_widget *w, void *state, int button, double x, double y) {
 	struct state *st = state;
-	if (button != TW_BUTTON_LEFT || st->compact || st->count < 2) {
+	(void)x;
+	if (button != TW_BUTTON_LEFT) {
 		return false;
 	}
-	step(w, st, 1);
-	return true;
-}
-
-static void scroll(struct tw_widget *w, void *state, int direction) {
-	step(w, state, direction);
+	if (!st->compact) {
+		open_processes(w, st->current);
+		return true;
+	}
+	for (int i = 0; i < st->shown; i++) {
+		if (y < st->bottom[i]) {
+			open_processes(w, st->shown_name[i]);
+			return true;
+		}
+	}
+	return false;
 }
 
 static char *tooltip(struct tw_widget *w, void *state) {
 	struct state *st = state;
-	if (st->compact || st->count < 2) {
-		return NULL;
-	}
+	(void)w;
 	char *out = malloc(TEXT);
 	if (out) {
-		snprintf(out, TEXT, "Click or scroll for the next machine (%d)", st->count);
+		snprintf(out, TEXT, st->compact ? "Click a machine for its processes"
+			: "Click for the processes of %s", strcmp(st->current, "local") ? st->current
+			: "this computer");
 	}
 	return out;
 }
+
+#if TW_WIDGET_API >= 2
+/* The right-click menu: the machines this card can show, the one it shows ticked. */
+static void menu(struct tw_widget *w, void *state, struct tw_menu *m) {
+	struct state *st = state;
+	(void)w;
+	if (st->compact) {
+		return;
+	}
+	for (int i = 0; i < st->count; i++) {
+		char label[NAME + 16];
+		snprintf(label, sizeof(label), "%s", strcmp(st->names[i], "local") ? st->names[i]
+			: "This computer");
+		tw_menu_add(m, label, i, strcmp(st->names[i], st->current) == 0);
+	}
+}
+
+static void menu_chosen(struct tw_widget *w, void *state, int id) {
+	struct state *st = state;
+	if (st->compact || id < 0 || id >= st->count) {
+		return;
+	}
+	snprintf(st->current, NAME, "%s", st->names[id]);
+	st->fixed = 1;
+	char path[512];
+	picked_path(w, path, sizeof(path));
+	char *slash = strrchr(path, '/');
+	if (slash) { /* ~/.config/wraithdock/widgets */
+		*slash = 0;
+		char *up = strrchr(path, '/');
+		if (up) {
+			*up = 0;
+			mkdir(path, 0755);
+			*up = '/';
+		}
+		mkdir(path, 0755);
+		*slash = '/';
+	}
+	FILE *file = fopen(path, "w");
+	if (file) {
+		fprintf(file, "%s\n", st->current);
+		fclose(file);
+	}
+	update(w, st);
+	tw_widget_redraw(w);
+}
+#endif
 
 static int width(struct tw_widget *w, void *state, int height) {
 	return 110;
@@ -925,6 +1014,9 @@ TW_WIDGET_CLASS = {
 	.width = width,
 	.draw = draw,
 	.click = click,
-	.scroll = scroll,
 	.tooltip = tooltip,
+#if TW_WIDGET_API >= 2
+	.menu = menu,
+	.menu_chosen = menu_chosen,
+#endif
 };

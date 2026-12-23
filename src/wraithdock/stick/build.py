@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from wraithdock.stick import bootart, sources
-from wraithdock.stick.model import StickConfig, dumps
+from wraithdock.stick.model import StickConfig, Tuning, dumps
 from wraithdock.stick.secrets import Secrets
 from wraithdock.stick.workloads import Selection
 
@@ -119,11 +119,19 @@ def cmdline(config: StickConfig, ids: Ids, serial_console: bool = False) -> str:
     return " ".join(args)
 
 
+SWAPFILE_MAX_GIB = 16
+
+
+def swapfile_gib(tuning: Tuning, size: int) -> int:
+    """IMG-36: the size chosen, or for 0 a quarter of the stick's `size` bytes, 1 to 16 GiB."""
+    return tuning.swapfile_gib or max(1, min(SWAPFILE_MAX_GIB, size // 4 // 2**30))
+
+
 def fstab(config: StickConfig, ids: Ids) -> str:
     rows = [
         f"UUID={ids.btrfs} {mnt} btrfs {MOUNT_OPTIONS},subvol={sv} 0 0"
         for sv, mnt in SUBVOLUMES.items()
-        if sv != "@swap" or config.tuning.swapfile_gib
+        if sv != "@swap" or config.tuning.swap == "zram+swapfile"
     ]
     rows.append(f"UUID={ids.esp_fs} /boot vfat noatime,umask=0077 0 2")
     t = config.tuning
@@ -280,6 +288,7 @@ done
 
 
 LOGIND_POWER = "etc/systemd/logind.conf.d/60-wraithdock-power.conf"
+UPOWER_POWER = "etc/UPower/UPower.conf.d/60-wraithdock-power.conf"
 
 
 def tuning_files(config: StickConfig) -> dict[str, str]:
@@ -290,6 +299,10 @@ def tuning_files(config: StickConfig) -> dict[str, str]:
     }
     if t.swap == "zram+swapfile":
         out[LOGIND_POWER] += "HandlePowerKey=hibernate\n"
+        out[UPOWER_POWER] = (  # IMG-52: hibernate before the battery runs out
+            "[UPower]\nUsePercentageForPolicy=true\nPercentageLow=15.0\n"
+            "PercentageCritical=8.0\nPercentageAction=5.0\nCriticalPowerAction=Hibernate\n"
+        )
         # The boot entry names the swapfile explicitly. Keep systemd's optional EFI
         # hibernation location off the host's NVRAM for every disk sleep mode (IMG-03).
         for mode in ("hibernate", "hybrid-sleep", "suspend-then-hibernate"):
@@ -645,7 +658,7 @@ def plan(
                     "filesystem",
                     "mkswapfile",
                     "--size",
-                    f"{t.swapfile_gib}g",
+                    f"{swapfile_gib(t, target.size)}g",
                     f"{MNT}/swap/swapfile",
                 ),
             )
@@ -1268,6 +1281,16 @@ def default_session(config: StickConfig) -> list[Step]:
         steps += autologin(config.display_manager, user, name)
     # NODE-17: tileWin starts XDG autostart entries, but not one whose program already runs:
     # wraithdock-desktop, never wraithdock-node, which the first-boot installs run as
+    if config.desktop_session:  # NODE-20: what the managers started, on this screen too
+        from wraithdock.node import mirror
+
+        steps.append(
+            Step(
+                "remote apps and terminals on the node's own screen",
+                file="etc/xdg/autostart/wraithdock-mirror.desktop",
+                content=mirror.AUTOSTART,
+            )
+        )
     if config.desktop_session == "tilewin":
         steps.append(
             Step(

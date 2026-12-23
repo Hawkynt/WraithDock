@@ -41,6 +41,15 @@ BUILD_CONF = "var/lib/wraithdock/build-pacman.conf"
 SOURCES = ("here", "sent")
 
 
+# IMG-36 on a running stick: an automatic swapfile is a quarter of its root, 1 to 16 GiB.
+AUTO_SWAPFILE = (
+    "mountpoint -q /swap || mount /swap; "
+    "g=$(( ${WD_ROOT_GIB:-$(df --output=size -BG / | tail -n 1 | tr -dc 0-9)} / 4 )); "
+    f"[ $g -gt {build.SWAPFILE_MAX_GIB} ] && g={build.SWAPFILE_MAX_GIB}; [ $g -lt 1 ] && g=1; "
+    'exec btrfs filesystem mkswapfile --size "${g}g" /swap/swapfile'
+)
+
+
 @dataclass(frozen=True)
 class Given:
     """Which secrets came with the change; their values never reach the plan."""
@@ -140,11 +149,12 @@ def retune_fstab(text: str, tuning: model.Tuning) -> str:
     ]
     rows = [line for line in keep if not re.search(r"\s/swap\s", line)]
     swap_volume = [line for line in keep if re.search(r"\s/swap\s", line)]
-    if tuning.swapfile_gib and not swap_volume:
+    swapfile = tuning.swap == "zram+swapfile"
+    if swapfile and not swap_volume:
         root = next((line for line in keep if re.search(r"\s/\s.*subvol=@(,|\s)", line)), "")
         if root:
             swap_volume = [root.replace(" / ", " /swap ", 1).replace("subvol=@", "subvol=@swap")]
-    rows += swap_volume if tuning.swapfile_gib else []
+    rows += swap_volume if swapfile else []
     if tuning.tmp == "tmpfs":
         rows.append(
             f"tmpfs /tmp tmpfs size={round(tuning.tmp_fraction * 100)}%,mode=1777,nosuid,nodev 0 0"
@@ -300,7 +310,9 @@ def plan(
                     "--size",
                     f"{t1.swapfile_gib}g",
                     "/swap/swapfile",
-                ),
+                )
+                if t1.swapfile_gib
+                else ("sh", "-c", AUTO_SWAPFILE),
             )  # fmt: skip
         )
     if t0.swap == "zram+swapfile" and t1.swap != "zram+swapfile":
