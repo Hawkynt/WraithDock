@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -136,6 +137,8 @@ def test_the_client_service_puts_every_bound_node_in_the_sidebar_as_it_comes_and
     path.parent.mkdir(parents=True)
     path.write_text("file:///tmp tmp\n")
     svc = service.Service()
+    gio = Gio()
+    svc.mounts = files.Mounts(listed=gio.listed, launch=gio.launch)
     forge, anvil = node(), node("anvil", "claudette")
 
     def tick() -> str:
@@ -146,6 +149,7 @@ def test_the_client_service_puts_every_bound_node_in_the_sidebar_as_it_comes_and
 
     reg.save(forge)
     assert tick() == "file:///tmp tmp\nsftp://wd-forge/home/dev forge (WraithDock)\n"
+    assert gio.started == [["gio", "mount", "--", "sftp://wd-forge/home/dev"]]  # and mounted
     reg.save(anvil)  # bound later, by the CLI, the manager or a pre-bound stick
     assert tick() == (
         "file:///tmp tmp\n"
@@ -156,3 +160,50 @@ def test_the_client_service_puts_every_bound_node_in_the_sidebar_as_it_comes_and
     assert tick() == "file:///tmp tmp\nsftp://wd-anvil/home/claudette anvil (WraithDock)\n"
     settings.save(settings.Settings(file_bookmarks=False))
     assert tick() == "file:///tmp tmp\n"
+
+
+class Gio:
+    """`gio mount -l` as GVFS answers it, and the mounts and unmounts started in the background."""
+
+    def __init__(self, mounted: str = "") -> None:
+        self.mounted = mounted
+        self.started: list[list[str]] = []
+        self.running = False
+
+    def listed(self) -> str:
+        return self.mounted
+
+    def launch(self, argv: list[str]) -> Callable[[], bool]:
+        self.started.append(argv)
+        return lambda: self.running
+
+
+def test_an_online_node_is_mounted_so_file_managers_list_it_at_once() -> None:
+    """DESK-21: file managers that list mounts but no network bookmarks (failBrauwser) show the
+    node as soon as it is online; offline, unbound or switched off, its mount goes."""
+    gio = Gio("Mount(0): Musik on nas -> smb://nas/musik/\n")
+    mounts = files.Mounts(listed=gio.listed, launch=gio.launch)
+    forge, anvil = node(), replace(node("anvil", "claudette"), state="offline")
+    mounts.sync([forge, anvil], enabled=True, now=0.0)
+    assert gio.started == [["gio", "mount", "--", "sftp://wd-forge/home/dev"]]
+    gio.running = True
+    mounts.sync([forge, anvil], enabled=True, now=1.0)  # still mounting: not a second gio
+    assert len(gio.started) == 1
+    gio.running = False
+    mounts.sync([forge, anvil], enabled=True, now=2.0)  # it failed: not again within a minute
+    assert len(gio.started) == 1
+    mounts.sync([forge, anvil], enabled=True, now=62.0)
+    assert len(gio.started) == 2
+    gio.started.clear()
+    gio.mounted += (
+        "Mount(1): wd-forge -> sftp://wd-forge/\nMount(2): wd-anvil -> sftp://wd-anvil/\n"
+    )
+    mounts.sync([forge, anvil], enabled=True, now=63.0)
+    assert gio.started == [["gio", "mount", "-u", "-f", "--", "sftp://wd-anvil/"]]  # not nas
+    gio.started.clear()
+    mounts.sync([anvil], enabled=True, now=64.0)  # forge unbound
+    assert ["gio", "mount", "-u", "-f", "--", "sftp://wd-forge/"] in gio.started
+    gio.started.clear()
+    mounts.sync([forge], enabled=False, now=65.0)
+    assert ["gio", "mount", "-u", "-f", "--", "sftp://wd-forge/"] in gio.started
+    assert not any(a[2] == "--" for a in gio.started)  # switched off: nothing mounted
