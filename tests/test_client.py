@@ -7,6 +7,7 @@ import contextlib
 import getpass
 import json
 import random
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -815,3 +816,53 @@ def test_attach_display_shares_seamless_and_desktop_displays(
     assert spawned == [cli.desktop_attach_argv(node, 201)]
     assert json.loads(capsys.readouterr().out) == {"node": node.alias, "display": 201}
     assert cli.main(["attach", "forge", "--display", "-1"]) == 2
+
+
+def test_the_ui_starts_the_client_service_when_its_socket_does_not_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CLI-18: a tileWin login never reaches graphical-session.target, so nothing started the
+    service, nothing renewed, and the certificates ran out."""
+    import socket as sockets
+
+    from wraithdock.client import service
+
+    ran: list[list[str]] = []
+
+    def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(shutil, "which", lambda tool: f"/usr/bin/{tool}")
+    assert service.ensure_running(run)
+    assert ran == [["systemctl", "--user", "start", "--no-block", "wraithdock.service"]]
+    path = service.socket_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with sockets.socket(sockets.AF_UNIX, sockets.SOCK_STREAM) as listening:
+        listening.bind(str(path))
+        listening.listen(1)
+        assert not service.ensure_running(run)  # it runs: nothing to start
+    assert len(ran) == 1
+    monkeypatch.setattr(shutil, "which", lambda tool: None)
+    path.unlink()
+    assert not service.ensure_running(run)  # no systemd user manager: the UI works in-process
+
+
+def test_every_ui_entry_point_but_the_screenshot_demo_ensures_the_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from wraithdock.client import service, ui
+
+    ensured: list[bool] = []
+
+    def ensure() -> bool:
+        ensured.append(True)
+        return True
+
+    monkeypatch.setattr(service, "ensure_running", ensure)
+    monkeypatch.setattr(ui, "tray", lambda backend: 0)
+    assert ui.main(["--tray"]) == 0
+    assert ensured == [True]
+    monkeypatch.setattr(ui, "screenshot", lambda scenario, out: None)
+    assert ui.main(["--screenshot-demo", "manager:x.png"]) == 0
+    assert ensured == [True]  # a demo in CI has no service and wants none
