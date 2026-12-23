@@ -1319,6 +1319,31 @@ def test_the_initramfs_gets_the_ticked_networks_and_follows_their_changes(
     assert script.startswith("#!/bin/sh\n") and "wireless" in script
 
 
+@pytest.mark.os_integration
+@pytest.mark.skipif(
+    not (shutil.which("wpa_supplicant") and shutil.which("unshare")), reason="needs wpa_supplicant"
+)
+def test_wpa_supplicant_itself_takes_the_initramfs_networks(node: state.State) -> None:
+    """IMG-50 with the real wpa_supplicant as the oracle: it reads the file the initramfs gets
+    and keeps running (an empty ctrl_interface= made it exit at once, every 3 s, at boot)."""
+    root = _unlock_root(node)
+    nm = root / "etc/NetworkManager/system-connections"
+    nm.mkdir(parents=True)
+    (nm / "home.nmconnection").write_text(HOME_WIFI)
+    unlock.allow(root, [b"IEEE"])
+    assert unlock.wifi(root) == 1
+    conf = root / unlock.BASE / "wifi.conf"
+    argv = ["unshare", "-rn", "wpa_supplicant", "-D", "none", "-i", "lo", "-c", str(conf)]
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as run:
+        try:
+            out, _ = run.communicate(timeout=2)
+        except subprocess.TimeoutExpired:
+            run.kill()
+            out, _ = run.communicate()
+            return  # still running with the network: what the initramfs needs
+    raise AssertionError(f"wpa_supplicant exited {run.returncode}: {out.decode(errors='replace')}")
+
+
 def test_the_wifi_script_joins_the_first_wireless_interface(tmp_path: Path) -> None:
     """The initramfs names interfaces its own way: the script finds the radio itself."""
     net = tmp_path / "sys/class/net"
@@ -1334,7 +1359,7 @@ def test_the_wifi_script_joins_the_first_wireless_interface(tmp_path: Path) -> N
     script = script.replace("/etc/wpa_supplicant/unlock.conf", str(conf))
     done = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=10)
     assert done.stdout.split() == ["-i", "wlp2s0", "-c", str(conf)]
-    conf.write_text("ctrl_interface=\n")  # no network known
+    conf.write_text("update_config=0\n")  # no network known
     done = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=10)
     assert done.returncode == 0 and done.stdout == ""
 

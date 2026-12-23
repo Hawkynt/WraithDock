@@ -233,7 +233,8 @@ def wifi(root: Path) -> int:
     base = root / BASE
     base.mkdir(parents=True, exist_ok=True, mode=0o700)
     conf = base / "wifi.conf"
-    text = "ctrl_interface=\nupdate_config=0\n\n" + "\n".join(blocks)
+    # no ctrl_interface line: nothing talks to it here, and an empty one makes it exit
+    text = "update_config=0\n\n" + "\n".join(blocks)
     if not conf.exists() or conf.read_text() != text:
         tmp = conf.with_suffix(".tmp")
         tmp.write_text(text)

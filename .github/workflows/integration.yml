@@ -73,6 +73,9 @@ jobs:
               /sys/kernel/security/apparmor/profiles | grep -vx docker-default |
             while IFS= read -r p; do printf %s "$p" > /sys/kernel/security/apparmor/.remove || :; done'
           sudo cat /sys/kernel/security/apparmor/profiles
+      - name: wpa_supplicant, the oracle for the initramfs's Wi-Fi networks (IMG-50)
+        if: ${{ matrix.part == 'lab' }}
+        run: sudo apt-get install -y --no-install-recommends wpasupplicant
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
