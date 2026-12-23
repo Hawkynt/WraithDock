@@ -1750,7 +1750,7 @@ def test_only_the_wifi_ticked_for_boot_unlock_reaches_the_initramfs() -> None:
     assert model.loads(model.dumps(config)).unlock_wifi == ("home 5G",)
     assert model.StickConfig("wd-x", DEV.users).unlock_wifi == ()  # none unless ticked
     (step,) = [s for s in plan_for(config) if "boot unlock" in s.what]
-    assert step.argv[-2:] == ("--allow-hex", "home 5G".encode().hex())
+    assert step.argv[-2:] == ("--allow-hex", b"home 5G".hex())
     setup = next(i for i, s in enumerate(plan_for(config)) if "unlock-setup" in s.argv)
     assert plan_for(config).index(step) > setup
     plain = replace(config, unlock_wifi=())
