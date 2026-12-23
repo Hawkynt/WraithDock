@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import os
+import pty
 import shutil
 import subprocess
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -41,17 +44,14 @@ def test_each_terminal_session_opens_here_once() -> None:
     node, opened, m = watch()
     node.sessions = ["main", "tui-btop"]
     m.step()
-    assert opened == [
-        [*TERM, "tmux", "attach-session", "-t", "=main"],
-        [*TERM, "tmux", "attach-session", "-t", "=tui-btop"],
-    ]  # "=": exactly that session, tmux would otherwise take one that starts with the name
+    assert opened == [mirror.local_terminal(TERM, "main"), mirror.local_terminal(TERM, "tui-btop")]
     m.step()
     assert len(opened) == 2  # the window closed here, the session still runs: not again
     node.sessions = ["main"]
     m.step()
     node.sessions = ["main", "tui-btop"]  # started anew from a manager
     m.step()
-    assert opened[-1] == [*TERM, "tmux", "attach-session", "-t", "=tui-btop"] and len(opened) == 3
+    assert opened[-1] == mirror.local_terminal(TERM, "tui-btop") and len(opened) == 3
 
 
 def test_the_shared_display_is_joined_once_each_time_it_starts() -> None:
@@ -95,9 +95,55 @@ def test_a_real_tmux_session_opens_a_terminal_attached_to_it(tmp_path: Path) -> 
             return subprocess.run(argv, env=env, capture_output=True, text=True, check=False)
 
         mirror.Mirror(TERM, run, opened.append).step()
-        assert opened == [[*TERM, "tmux", "attach-session", "-t", "=main"]]
+        assert opened == [mirror.local_terminal(TERM, "main")]
     finally:
         subprocess.run(["tmux", "kill-server"], env=env, check=False)
+
+
+def _tmux(env: dict[str, str], *argv: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["tmux", *argv], env=env, capture_output=True, text=True, check=False)
+
+
+def _until(test: Callable[[], bool]) -> bool:
+    for _ in range(100):
+        if test():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def _in_a_terminal(env: dict[str, str], name: str) -> tuple[int, int]:
+    """The local terminal's command on a pty of its own, as the emulator runs it."""
+    argv = mirror.local_terminal([], name)
+    pid, master = pty.fork()
+    if pid == 0:  # the child: the pty is its controlling terminal, as in the emulator
+        os.execvpe(argv[0], argv, env)  # noqa: S606 -- the argv is the mirror's own
+    assert _until(lambda: _tmux(env, "list-clients", "-t", f"={name}").stdout.strip() != "")
+    return pid, master
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="needs tmux")
+def test_closing_the_terminal_on_the_node_ends_the_session_detaching_does_not(
+    tmp_path: Path,
+) -> None:
+    """The node's own screen has the say over its hardware: its window closed, the session ends
+    for every viewer. A detach (prefix d) only leaves the view, as from a manager."""
+    env = {**os.environ, "TMUX_TMPDIR": str(tmp_path)}
+    env.pop("TMUX", None)
+    for name in ("closed", "detached"):
+        _tmux(env, "new-session", "-d", "-s", name, "sleep", "30")
+    try:
+        pid, master = _in_a_terminal(env, "closed")
+        os.close(master)  # the window is closed: the terminal hangs up
+        os.waitpid(pid, 0)
+        assert _until(lambda: _tmux(env, "has-session", "-t", "=closed").returncode != 0)
+        pid, master = _in_a_terminal(env, "detached")
+        _tmux(env, "detach-client", "-s", "=detached")
+        os.waitpid(pid, 0)
+        os.close(master)
+        assert _tmux(env, "has-session", "-t", "=detached").returncode == 0
+    finally:
+        _tmux(env, "kill-server")
 
 
 def test_the_terminal_is_the_configured_one_else_the_first_found(

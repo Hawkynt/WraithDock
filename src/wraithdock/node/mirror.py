@@ -3,8 +3,12 @@
 `wraithdock-mirror` runs in the node's graphical session (XDG autostart). It joins the shared
 display as one more Xpra client, so the remote apps' windows show here as well, and opens a local
 terminal on every tmux session as it appears. tmux and Xpra let any number of viewers in at once,
-so a manager and the node's own screen control the same windows and panes. Leaving a local view
-ends nothing, and the view does not come back until that session or the display starts anew.
+so a manager and the node's own screen control the same windows and panes.
+
+The node's own screen has the say over its hardware: closing a local terminal window ends that
+session for every viewer, and closing an app's window closes the app. Detaching (tmux prefix d) or
+disconnecting the local display client only leaves the view, which then stays closed until that
+session or the display starts anew.
 """
 
 from __future__ import annotations
@@ -28,6 +32,17 @@ Exec=wraithdock-mirror
 NoDisplay=true
 """
 Run = Callable[..., "subprocess.CompletedProcess[str]"]
+
+
+# The terminal hangs up when its window closes (SIGHUP to the shell and the tmux client in it): the
+# trap then ends the session. A detach or a session that ended returns without a hangup.
+CLOSE_ENDS = 'trap \'tmux kill-session -t "=$1"\' HUP; tmux attach-session -t "=$1"'
+
+
+def local_terminal(terminal: Sequence[str], name: str) -> list[str]:
+    """A local terminal on exactly the tmux session `name` ("=": tmux would otherwise take one
+    whose name starts with it). The name is an argument of the shell, never part of its code."""
+    return [*terminal, "sh", "-c", CLOSE_ENDS, "wraithdock-mirror", name]
 
 
 def _open(argv: list[str]) -> None:
@@ -76,7 +91,7 @@ class Mirror:
     def step(self) -> None:
         running = self.sessions()
         for name in sorted(running - self.shown):
-            self.open([*self.terminal, "tmux", "attach-session", "-t", f"={name}"])
+            self.open(local_terminal(self.terminal, name))
         self.shown = running
         invocation = self.display()
         if invocation and invocation != self.joined:
