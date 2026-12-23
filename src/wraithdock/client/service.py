@@ -37,6 +37,23 @@ def socket_path() -> Path:
     return base / "wraithdock.sock"
 
 
+def ensure_running(run: Callable[..., Any] = subprocess.run) -> bool:
+    """Starts the user service when its socket does not answer (CLI-18): a desktop that never
+    reaches graphical-session.target, such as tileWin, starts nothing that is wanted by it.
+    True when a start was asked for."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        try:
+            s.connect(str(socket_path()))
+            return False
+        except OSError:
+            pass
+    if not shutil.which("systemctl"):
+        return False
+    start = ["systemctl", "--user", "start", "--no-block", "wraithdock.service"]
+    run(start, capture_output=True, check=False, timeout=30)
+    return True
+
+
 # -- launchers (DESK-08..12) ---------------------------------------------------------------------
 
 MANAGED = "X-WraithDock-Managed=true"
