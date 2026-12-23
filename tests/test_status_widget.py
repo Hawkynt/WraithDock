@@ -50,9 +50,11 @@ def _draw(
     options: str = "",
     clicks: int = 0,
     size: tuple[int, int] = (500, 600),
+    click_at: tuple[int, int] = (10, 10),
 ) -> tuple[int, ...]:
     env = {**os.environ, "XDG_RUNTIME_DIR": str(runtime), "HARNESS_OPTIONS": options,
-           "HARNESS_CLICKS": str(clicks)}  # fmt: skip
+           "HARNESS_CLICKS": str(clicks), "HARNESS_CLICK_AT": f"{click_at[0]} {click_at[1]}",
+           "HARNESS_COMMANDS": str(runtime / "commands"), "HOME": str(runtime)}  # fmt: skip
     done = subprocess.run(
         [str(harness), str(png), str(size[0]), str(size[1]), str(at[0]), str(at[1])],
         env=env,
@@ -99,19 +101,55 @@ def _node_status(runtime: Path, name: str, online: bool) -> None:
     panel.publish(runtime / "wraithdock/status.d" / name, panel.snapshot(head, _rows()))
 
 
-def test_on_a_client_the_full_card_shows_a_node_and_a_click_shows_the_next(
+def _commands(runtime: Path) -> list[str]:
+    path = runtime / "commands"
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def test_on_a_client_a_click_opens_the_process_view_of_the_machine_shown(
+    harness: Path, tmp_path: Path
+) -> None:
+    """DESK-20: the card keeps its machine; a click opens tanksManager for it."""
+    _node_status(tmp_path, "anvil", True)
+    _node_status(tmp_path, "forge", False)
+    head = _draw(harness, tmp_path, tmp_path / "first.png", (250, 20), clicks=1)
+    assert head[1] > head[0]  # nothing of this computer yet: the first node, online, still
+    assert (tmp_path / "wraithdock/want/anvil").exists()  # asked for it to be streamed
+    assert _commands(tmp_path) == ["exec tanksmanager --remote wd-anvil"]
+    head = _draw(harness, tmp_path, tmp_path / "fixed.png", (250, 20), "source=forge", clicks=1)
+    assert head[0] > head[1]  # forge: offline, the click changed nothing
+    assert _commands(tmp_path)[-1] == "exec tanksmanager --remote wd-forge"
+    panel.publish(tmp_path / "wraithdock/status", panel.snapshot(
+        desktop.header("here", desktop.Net(True, ()), [], ()), _rows()))  # fmt: skip
+    _draw(harness, tmp_path, tmp_path / "local.png", (250, 20), "source=local", clicks=1)
+    assert _commands(tmp_path)[-1] == "exec tanksmanager"  # this computer: no ssh
+
+
+def test_a_card_keeps_the_machine_picked_for_it(harness: Path, tmp_path: Path) -> None:
+    """The right-click menu's choice outlives the taskbar, and wins over `source`."""
+    _node_status(tmp_path, "anvil", True)
+    _node_status(tmp_path, "forge", False)
+    picked = tmp_path / ".config/wraithdock/widgets/wraithdock-status"
+    picked.parent.mkdir(parents=True)
+    picked.write_text("forge\n")
+    head = _draw(harness, tmp_path, tmp_path / "picked.png", (250, 20), "source=anvil")
+    assert head[0] > head[1]  # forge, offline
+    picked.write_text("../../etc\n")  # not a machine's name: ignored
+    head = _draw(harness, tmp_path, tmp_path / "bad.png", (250, 20), "source=anvil")
+    assert head[1] > head[0]
+
+
+def test_a_click_on_the_compact_card_opens_the_machine_under_it(
     harness: Path, tmp_path: Path
 ) -> None:
     _node_status(tmp_path, "anvil", True)
     _node_status(tmp_path, "forge", False)
-    head = _draw(harness, tmp_path, tmp_path / "first.png", (250, 20))
-    assert head[1] > head[0]  # nothing of this computer yet: the first node, online
-    assert (tmp_path / "wraithdock/want/anvil").exists()  # asked for it to be streamed
-    head = _draw(harness, tmp_path, tmp_path / "next.png", (250, 20), clicks=1)
-    assert head[0] > head[1]  # forge: offline
-    assert (tmp_path / "wraithdock/want/forge").exists()
-    head = _draw(harness, tmp_path, tmp_path / "fixed.png", (250, 20), "source=forge")
-    assert head[0] > head[1]
+    _draw(harness, tmp_path, tmp_path / "c1.png", (5, 5), "mode=compact", clicks=1,
+          click_at=(100, 20))  # fmt: skip
+    _draw(harness, tmp_path, tmp_path / "c2.png", (5, 5), "mode=compact", clicks=1,
+          click_at=(100, 580))  # fmt: skip
+    assert _commands(tmp_path) == ["exec tanksmanager --remote wd-anvil",
+                                   "exec tanksmanager --remote wd-forge"]  # fmt: skip
 
 
 def test_the_compact_card_lists_every_machine_with_a_line_a_resource(
