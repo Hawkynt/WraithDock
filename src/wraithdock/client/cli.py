@@ -725,25 +725,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def terminal_emulator() -> list[str]:
     """`$WRAITHDOCK_TERMINAL`, else the first emulator found; each takes `-e argv…`."""
-    import shlex
 
     from wraithdock.client import settings
+    from wraithdock.common import terminal
 
-    if configured := os.environ.get("WRAITHDOCK_TERMINAL") or settings.load().terminal:
-        return shlex.split(configured)
-    for name, flag in (
-        ("kgx", "--"),
-        ("gnome-terminal", "--"),
-        ("konsole", "-e"),
-        ("xfce4-terminal", "-x"),
-        ("foot", ""),
-        ("kitty", ""),
-        ("alacritty", "-e"),
-        ("xterm", "-e"),
-    ):
-        if shutil.which(name):
-            return [name, *([flag] if flag else [])]
-    raise LookupError("no terminal emulator found; set WRAITHDOCK_TERMINAL")
+    return terminal.emulator(os.environ.get("WRAITHDOCK_TERMINAL") or settings.load().terminal)
 
 
 def diagnose(reg: registry.Registry, node: registry.Node) -> int:

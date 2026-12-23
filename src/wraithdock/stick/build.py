@@ -1281,6 +1281,16 @@ def default_session(config: StickConfig) -> list[Step]:
         steps += autologin(config.display_manager, user, name)
     # NODE-17: tileWin starts XDG autostart entries, but not one whose program already runs:
     # wraithdock-desktop, never wraithdock-node, which the first-boot installs run as
+    if config.desktop_session:  # NODE-20: what the managers started, on this screen too
+        from wraithdock.node import mirror
+
+        steps.append(
+            Step(
+                "remote apps and terminals on the node's own screen",
+                file="etc/xdg/autostart/wraithdock-mirror.desktop",
+                content=mirror.AUTOSTART,
+            )
+        )
     if config.desktop_session == "tilewin":
         steps.append(
             Step(
