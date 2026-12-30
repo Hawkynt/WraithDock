@@ -174,7 +174,7 @@ def restore_terminals(reg: registry.Registry, nodes: list[registry.Node]) -> lis
             continue
         raw = reply.get("tmux")
         if not isinstance(raw, list):
-            continue  # CLI-18: the node could not list its sessions; forget none on a guess
+            continue  # CLI-19: the node could not list its sessions; forget none on a guess
         live = {str(t["name"]) for t in raw if isinstance(t, dict) and t.get("name")}
         for session in wanted:
             if session not in live:
@@ -362,6 +362,7 @@ class Service:
                 f.flush()
 
     def serve(self) -> None:
+        end_strays()  # CLI-20: what an earlier start of the unit left behind
         reg = registry.Registry()
         restore(reg, list(reg.nodes()))  # RLY-08: reachable or not; placeholders meanwhile
         with contextlib.suppress(OSError):
@@ -388,7 +389,7 @@ class Service:
 
     def step(self, now: float) -> None:
         """One probe round. A busy registry or a failing file is tried again on the next
-        round instead of ending the service, and with it every launcher's state (CLI-18)."""
+        round instead of ending the service, and with it every launcher's state (CLI-19)."""
         try:
             self.tick(now)
         except (sqlite3.Error, OSError) as e:
@@ -406,9 +407,55 @@ def _end_with_parent() -> None:
     ctypes.CDLL(None, use_errno=True).prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
 
 
+UNIT = "wraithdock.service"
+
+
+def _session(pid: int) -> int | None:
+    """The process session of `pid`; None once it has ended (a zombie has too)."""
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    except (OSError, IndexError):
+        return None
+    return None if fields[0] == "Z" else int(fields[3])
+
+
+def strays(own: int, members: list[int]) -> list[int]:
+    """The processes of `members` left from an earlier start (CLI-20). Its helpers ran in its own
+    session; what it launched for the user has a session of its own and is not among them. So a
+    stray is a process whose session's leader has ended."""
+    left = []
+    for pid in members:
+        sid = _session(pid)
+        if pid != own and sid is not None and sid != own and _session(sid) is None:
+            left.append(pid)
+    return left
+
+
+def end_strays(
+    own: int | None = None,
+    cgroup: Path = Path("/proc/self/cgroup"),
+    root: Path = Path("/sys/fs/cgroup"),
+) -> list[int]:
+    """Ends the strays in the unit's control group. Started from a terminal the group is the
+    terminal's, shared with the user's programs: then it ends nothing."""
+    own = os.getpid() if own is None else own
+    try:
+        group = cgroup.read_text().splitlines()[0].split("::", 1)[1]
+        members = [int(p) for p in (root / group.lstrip("/") / "cgroup.procs").read_text().split()]
+    except (OSError, IndexError, ValueError):
+        return []
+    if not group.endswith(f"/{UNIT}"):
+        return []
+    left = strays(own, members)
+    for pid in left:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGTERM)
+    return left
+
+
 def login_watcher(argv: list[str] | None = None) -> subprocess.Popen[str]:
     """logind's signals as text lines. The unit's KillMode=process keeps relays and ssh masters
-    through a restart; this helper must end with the service, or each start leaves one (CLI-18)."""
+    through a restart; this helper must end with the service, or each start leaves one (CLI-19)."""
     return subprocess.Popen(
         argv or LOGIN_WATCHER,
         stdout=subprocess.PIPE,
@@ -466,7 +513,7 @@ def terminal(
                     attempt = 1 if screen.live else attempt + 1  # it was up: a fresh outage
                     screen.lost()
                     if screen.wait(machine.backoff(attempt, rng)):
-                        # CLI-18: busy (another process writes) or gone: keep what we had
+                        # CLI-19: busy (another process writes) or gone: keep what we had
                         with contextlib.suppress(sqlite3.Error, LookupError):
                             node = reg.get(node.id)
                         continue

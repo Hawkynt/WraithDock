@@ -77,7 +77,7 @@ class Registry:
     def __init__(self, base: Path | None = None) -> None:
         self.base = base or data_home()
         self.base.mkdir(parents=True, exist_ok=True, mode=0o700)
-        # CLI-18: a write waits up to 30 s for another process's instead of failing at once
+        # CLI-19: a write waits up to 30 s for another process's instead of failing at once
         self.db = sqlite3.connect(self.base / "registry.db", timeout=WRITE_WAIT)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.migrate()
@@ -93,7 +93,7 @@ class Registry:
     def nodes(self) -> Iterator[Node]:
         self.db.row_factory = sqlite3.Row
         # read in full first: a read left open while the caller saves a node turns that save into
-        # "database is locked" as soon as another process has written meanwhile (CLI-18)
+        # "database is locked" as soon as another process has written meanwhile (CLI-19)
         rows = self.db.execute("SELECT * FROM nodes ORDER BY name").fetchall()
         for row in rows:
             data = dict(row)

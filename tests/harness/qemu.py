@@ -15,7 +15,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from harness.lab import docker
+from harness.lab import claim, docker
 
 IMAGE = "wraithdock-builder"
 REPO = Path(__file__).resolve().parents[2]
@@ -35,7 +35,7 @@ class Builder:
         docker("build", "-q", "-t", IMAGE, "-f", str(REPO / "tests/harness/Builder.Containerfile"),
                str(REPO))  # fmt: skip
         kvm = ["--device", "/dev/kvm"] if Path("/dev/kvm").exists() else []
-        docker("run", "-d", "--privileged", "--name", self.name, "-v", "/dev:/dev",
+        docker("run", "-d", *claim(), "--privileged", "--name", self.name, "-v", "/dev:/dev",
                "--tmpfs", "/run", "-v", f"{self.work}:/work", *kvm, IMAGE)  # fmt: skip
         try:  # systemd is PID 1 (Builder.Containerfile); the tools need it running
             docker("exec", self.name, "timeout", "120", "systemctl", "is-system-running", "--wait",

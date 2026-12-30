@@ -1808,7 +1808,7 @@ def test_each_wifi_row_has_a_boot_unlock_tick() -> None:
 
 
 def test_a_stick_with_a_desktop_shows_the_remote_apps_and_terminals_there_too() -> None:
-    """NODE-20: on any desktop session; a stick without one has no screen session to show."""
+    """NODE-21: on any desktop session; a stick without one has no screen session to show."""
     from wraithdock.node import mirror
 
     for session in ("tilewin", "gnome"):

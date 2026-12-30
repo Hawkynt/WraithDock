@@ -1,4 +1,4 @@
-"""What the managers started, on the node's own screen too (PRD-03 NODE-20).
+"""What the managers started, on the node's own screen too (PRD-03 NODE-21).
 
 `wraithdock-mirror` runs in the node's graphical session (XDG autostart). It joins the shared
 display as one more Xpra client, so the remote apps' windows show here as well, and opens a local
@@ -74,9 +74,12 @@ class Mirror:
         except (OSError, subprocess.TimeoutExpired):
             return None
 
-    def sessions(self) -> set[str]:
+    def sessions(self) -> set[str] | None:
+        """The running tmux sessions; None when tmux gave no answer in time (a busy node)."""
         done = self._ask("tmux", "list-sessions", "-F", "#{session_name}")
-        if done is None or done.returncode != 0:
+        if done is None:
+            return None
+        if done.returncode != 0:
             return set()  # no server: no session
         return {line for line in done.stdout.splitlines() if line}
 
@@ -90,9 +93,10 @@ class Mirror:
 
     def step(self) -> None:
         running = self.sessions()
-        for name in sorted(running - self.shown):
-            self.open(local_terminal(self.terminal, name))
-        self.shown = running
+        if running is not None:  # NODE-21: no answer is not "no sessions"; it opens nothing again
+            for name in sorted(running - self.shown):
+                self.open(local_terminal(self.terminal, name))
+            self.shown = running
         invocation = self.display()
         if invocation and invocation != self.joined:
             self.open(

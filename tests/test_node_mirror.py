@@ -1,4 +1,4 @@
-"""What the managers started, on the node's own screen too (PRD-03 NODE-20)."""
+"""What the managers started, on the node's own screen too (PRD-03 NODE-21)."""
 
 from __future__ import annotations
 
@@ -23,9 +23,12 @@ class Node:
 
     def __init__(self) -> None:
         self.sessions: list[str] = []
+        self.hung = False  # tmux does not answer in time (a busy node)
         self.display = ""  # the display unit's invocation id; "" while it does not run
 
     def __call__(self, argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        if argv[0] == "tmux" and self.hung:
+            raise subprocess.TimeoutExpired(argv, 10)
         if argv[0] == "tmux":
             code, out = (0, "".join(f"{s}\n" for s in self.sessions)) if self.sessions else (1, "")
         elif "is-active" in argv:
@@ -52,6 +55,19 @@ def test_each_terminal_session_opens_here_once() -> None:
     node.sessions = ["main", "tui-btop"]  # started anew from a manager
     m.step()
     assert opened[-1] == mirror.local_terminal(TERM, "tui-btop") and len(opened) == 3
+
+
+def test_a_listing_that_hung_opens_no_terminal_a_second_time() -> None:
+    """NODE-21: a busy node's tmux runs out of time; that is no answer, not "no sessions", so the
+    terminals already open here are not opened once more when it answers again."""
+    node, opened, m = watch()
+    node.sessions = ["main", "wd"]
+    m.step()
+    node.hung = True
+    m.step()
+    node.hung = False
+    m.step()
+    assert len(opened) == 2
 
 
 def test_the_shared_display_is_joined_once_each_time_it_starts() -> None:

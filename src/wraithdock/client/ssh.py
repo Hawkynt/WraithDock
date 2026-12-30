@@ -52,6 +52,13 @@ def ssh_argv(node: registry.Node, *remote: str, tty: bool = False, batch: bool =
     return ["ssh", "-F", str(conf), "-t" if tty else "-T", *mode, node.alias, *remote]
 
 
+def node_argv(node: registry.Node, *command: str, tty: bool = False) -> list[str]:
+    """One of the client's own commands on the node. sshd runs it under the login shell; `exec`
+    puts the command in the shell's place, so no shell is left waiting for it on the node once
+    the SSH session is gone (NODE-22)."""
+    return ssh_argv(node, "exec", *command, tty=tty)
+
+
 def classify(stderr: str) -> str:
     """Maps ssh's complaint to a state-machine event (CLI-17 exit codes follow)."""
     s = stderr.lower()
@@ -89,7 +96,7 @@ def rpc(
     """One request to the node's RPC; replies past `limit` bytes are refused, control replies
     are small, the app list (`APPS_LIMIT`) is not."""
     request = json.dumps({"op": op} | (body or {}))
-    done = _run(ssh_argv(node, "wraithdock-node", "rpc"), request, timeout)
+    done = _run(node_argv(node, "wraithdock-node", "rpc"), request, timeout)
     if done.returncode == 255:
         raise ConnectionError(classify(done.stderr), done.stderr.strip())
     reply = parse(done.stdout, limit)
@@ -105,7 +112,7 @@ SUDO = ("sudo", "-k", "-S", "--prompt=")  # stdin, never a cached one; ssh drops
 
 def profile(node: registry.Node, timeout: float = 30) -> str:
     """The node's profile as the wizard starts from it (no secrets in it)."""
-    done = _run(ssh_argv(node, "wraithdock-node", "config", "show"), None, timeout)
+    done = _run(node_argv(node, "wraithdock-node", "config", "show"), None, timeout)
     if done.returncode == 255:
         raise ConnectionError(classify(done.stderr), done.stderr.strip())
     if done.returncode:
@@ -118,7 +125,7 @@ def may_change(node: registry.Node, password: bytes, timeout: float = 30) -> boo
     has sudo read the change itself as further attempts."""
     try:
         done = subprocess.run(
-            ssh_argv(node, *SUDO, "true"), input=password + b"\n",
+            node_argv(node, *SUDO, "true"), input=password + b"\n",
             capture_output=True, timeout=timeout, check=False,
         )  # fmt: skip
     except subprocess.TimeoutExpired:
@@ -136,7 +143,7 @@ def change(
     """Runs `wraithdock-node config apply` under sudo: the password line, then the request, on
     ssh's stdin (TRUST-09); its output comes back line by line."""
     with subprocess.Popen(
-        ssh_argv(node, *SUDO, "wraithdock-node", "config", "apply"),
+        node_argv(node, *SUDO, "wraithdock-node", "config", "apply"),
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     ) as proc:  # fmt: skip
         assert proc.stdin is not None and proc.stdout is not None  # noqa: S101 - PIPE

@@ -34,6 +34,53 @@ def docker(*argv: str, check: bool = True, stdin: str | None = None) -> str:
     return done.stdout.strip()
 
 
+# TEST-09: every container and network carries the process id of the run that made it. A run
+# killed before its teardown is cleaned up by its watcher, and by the next run if that failed too.
+RUN_LABEL = "wraithdock.test.run"
+REAPER = (
+    'while kill -0 "$1" 2>/dev/null; do sleep 2; done; f="label=wraithdock.test.run=$1"; '
+    'for c in $(docker ps -aq --filter "$f"); do docker rm -f "$c"; done >/dev/null 2>&1; '
+    'for n in $(docker network ls -q --filter "$f"); do docker network rm "$n"; done '
+    ">/dev/null 2>&1"
+)
+_reaper: list[subprocess.Popen[bytes]] = []
+
+
+def owned() -> list[str]:
+    """The `docker run` / `docker network create` arguments that tie it to this run."""
+    return ["--label", f"{RUN_LABEL}={os.getpid()}"]
+
+
+def stale(rows: str) -> list[str]:
+    """Of `id pid` rows, the ids whose run no longer exists."""
+    left = []
+    for row in rows.splitlines():
+        parts = row.split()
+        if len(parts) == 2 and parts[1].isdigit() and not Path(f"/proc/{parts[1]}").exists():
+            left.append(parts[0])
+    return left
+
+
+def start_reaper(run: int, env: dict[str, str] | None = None) -> subprocess.Popen[bytes]:
+    """A watcher outside the run's process group: it outlives a killed run and then removes
+    what that run made."""
+    return subprocess.Popen(["sh", "-c", REAPER, "reaper", str(run)], env=env,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
+
+
+def claim() -> list[str]:
+    """Once per run: removes what dead runs left, starts this run's watcher; then `owned()`."""
+    if not _reaper:
+        fmt = '{{.ID}} {{.Label "' + RUN_LABEL + '"}}'
+        for c in stale(docker("ps", "-a", "--filter", f"label={RUN_LABEL}", "--format", fmt)):
+            docker("rm", "-f", c, check=False)
+        for n in stale(docker("network", "ls", "--filter", f"label={RUN_LABEL}", "--format", fmt)):
+            docker("network", "rm", n, check=False)
+        _reaper.append(start_reaper(os.getpid()))
+    return owned()
+
+
 def wait(what: str, probe: Callable[[], bool], timeout: float = 60.0) -> float:
     """Polls `probe` until it holds and returns the seconds that took."""
     start = time.monotonic()
@@ -87,9 +134,10 @@ class Lab:
                     if attempt == 2:
                         raise
                     time.sleep(20)
-        docker("network", "create", "--internal", "--subnet", f"{self.subnet}.0/24", self.net)
+        docker("network", "create", *claim(), "--internal", "--subnet", f"{self.subnet}.0/24",
+               self.net)  # fmt: skip
         for name, host, last in ((self.node, self.node_host, 10), (self.client, "wd-client", 20)):
-            docker("run", "-d", "--privileged", "--name", name, "--hostname", host,
+            docker("run", "-d", *claim(), "--privileged", "--name", name, "--hostname", host,
                    "--network", self.net, "--ip", f"{self.subnet}.{last}", "--tmpfs", "/run",
                    DESKTOPS_IMAGE if self.desktops and name == self.client else IMAGE)  # fmt: skip
         for name in (self.node, self.client):
