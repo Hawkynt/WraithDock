@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -12,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from wraithdock.client import attachments, registry
+from wraithdock.client import attachments, registry, service
 from wraithdock.client.attachments import Window
 
 
@@ -407,7 +409,7 @@ def test_service_restores_terminals_once_when_online_not_every_probe_tick(
 
 
 def test_saving_while_walking_the_nodes_survives_another_process_s_write(tmp_path: Path) -> None:
-    """CLI-18: the service saves a node while it walks all of them. A write by another process
+    """CLI-19: the service saves a node while it walks all of them. A write by another process
     (the tray, a terminal) in between must not end that save with "database is locked"."""
     service_side, other = registry.Registry(tmp_path), registry.Registry(tmp_path)
     for name, nid in (("alpha", "n1"), ("beta", "n2")):
@@ -420,7 +422,7 @@ def test_saving_while_walking_the_nodes_survives_another_process_s_write(tmp_pat
 
 
 def test_a_hung_session_listing_forgets_no_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
-    """CLI-18: a busy node whose tmux listing hung answers `"tmux": null`; the terminals
+    """CLI-19: a busy node whose tmux listing hung answers `"tmux": null`; the terminals
     remembered for it stay remembered and none is reopened on a guess."""
     from wraithdock.client import cli, service, ssh
 
@@ -437,7 +439,7 @@ def test_a_hung_session_listing_forgets_no_terminal(monkeypatch: pytest.MonkeyPa
 
 
 def test_a_busy_registry_does_not_end_the_service(monkeypatch: pytest.MonkeyPatch) -> None:
-    """CLI-18: a probe round that fails on a busy registry is tried again on the next tick."""
+    """CLI-19: a probe round that fails on a busy registry is tried again on the next tick."""
     from wraithdock.client import service
 
     svc = service.Service()
@@ -455,7 +457,7 @@ def test_a_busy_registry_does_not_end_the_service(monkeypatch: pytest.MonkeyPatc
 
 
 def test_the_login_watcher_ends_with_the_service(tmp_path: Path) -> None:
-    """CLI-18: the service runs with KillMode=process so relays and ssh masters outlive a
+    """CLI-19: the service runs with KillMode=process so relays and ssh masters outlive a
     restart; its logind watcher must not, or every restart leaves one behind."""
     pid_file = tmp_path / "pid"
     code = (
@@ -477,3 +479,69 @@ def _alive(pid: int) -> bool:
     except OSError:
         return False
     return state != "Z"
+
+
+def _left_behind(new_session: bool, argv: list[str]) -> int:
+    """A process whose starter has ended. new_session=False: it stayed in the starter's session,
+    as a helper of an earlier service start does; True: it has a session of its own, as a relay,
+    a terminal window or an ssh master has."""
+    code = (
+        "import os, subprocess, sys; os.setsid(); "
+        f"p = subprocess.Popen({argv!r}, start_new_session={new_session}, "
+        "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); print(p.pid)"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                          check=True, timeout=10)  # fmt: skip
+    return int(done.stdout)
+
+
+def _wait_for_child(parent: int) -> int:
+    deadline = time.monotonic() + 5
+    while True:
+        kids = subprocess.run(["pgrep", "-P", str(parent)], capture_output=True, text=True)
+        if kids.stdout.split():
+            return int(kids.stdout.split()[0])
+        assert time.monotonic() < deadline, "the launched program did not start its child"
+        time.sleep(0.02)
+
+
+def test_strays_are_the_helpers_an_earlier_start_left_behind() -> None:
+    """CLI-20: what this start runs stays; so does what was launched for the user (a relay, a
+    terminal, an ssh master: sessions of their own) with its children. A process of a session
+    whose leader, an earlier service start, has ended is a leftover."""
+    mine = subprocess.Popen(["sleep", "60"])
+    leftover = _left_behind(False, ["sleep", "60"])
+    launched = _left_behind(True, ["bash", "-c", "sleep 60; true"])
+    launched_child = _wait_for_child(launched)
+    group = [os.getpid(), mine.pid, leftover, launched, launched_child]
+    try:
+        assert service.strays(os.getpid(), group) == [leftover]
+    finally:
+        for pid in group[1:]:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        mine.wait()
+
+
+def test_the_service_ends_the_strays_of_its_own_unit_only(tmp_path: Path) -> None:
+    """CLI-20: under wraithdock.service the leftovers end at start; started from a terminal, the
+    service shares its group with the terminal's programs and ends nothing."""
+    leftover = _left_behind(False, ["sleep", "60"])
+    group = tmp_path / "user.slice/app.slice/wraithdock.service"
+    group.mkdir(parents=True)
+    (group / "cgroup.procs").write_text(f"{os.getpid()}\n{leftover}\n")
+    try:
+        mine = tmp_path / "self-terminal"
+        mine.write_text("0::/user.slice/app.slice/vte-spawn-1.scope\n")
+        assert service.end_strays(cgroup=mine, root=tmp_path) == []
+        assert _alive(leftover)
+        unit = tmp_path / "self-unit"
+        unit.write_text("0::/user.slice/app.slice/wraithdock.service\n")
+        assert service.end_strays(cgroup=unit, root=tmp_path) == [leftover]
+        deadline = time.monotonic() + 5
+        while _alive(leftover):
+            assert time.monotonic() < deadline, "the leftover outlived the service's start"
+            time.sleep(0.02)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(leftover, signal.SIGKILL)

@@ -17,7 +17,16 @@ from pathlib import Path
 
 import pytest
 
-from wraithdock.client import attachments, cli, discovery, machine, registry, service, ssh
+from wraithdock.client import (
+    attachments,
+    cli,
+    discovery,
+    machine,
+    registry,
+    service,
+    ssh,
+    status,
+)
 from wraithdock.common.records import RecordError
 
 
@@ -691,9 +700,48 @@ def test_a_change_sends_the_sudo_password_then_the_request_on_stdin(
     assert ssh.change(node, b"pw", b"REQUEST", lines.append) == 0
     assert seen.read_bytes() == b"pw\nREQUEST" and lines == ["==> done"]
     # IMG-46, TRUST-09: no cached sudo, and an empty prompt that survives ssh joining argv
-    assert argv.read_text() == "sudo -k -S --prompt= wraithdock-node config apply"
+    assert argv.read_text() == "exec sudo -k -S --prompt= wraithdock-node config apply"
     monkeypatch.setattr(ssh, "ssh_argv", lambda *_a, **_k: ["sh", "-c", "read p; test $p = ok"])
     assert ssh.may_change(node, b"ok") and not ssh.may_change(node, b"bad")
+
+
+def test_the_client_s_own_node_commands_replace_the_login_shell(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """NODE-22: sshd starts a command under the user's login shell; with `exec` the command takes
+    the shell's place, so no shell is left waiting on the node once the session is gone."""
+    seen: list[str] = []
+
+    def fake(node: object, *remote: str, **_: object) -> list[str]:
+        seen.append(" ".join(remote))
+        return ["sh", "-c", "echo '{}'"]
+
+    monkeypatch.setattr(ssh, "ssh_argv", fake)
+    node = registry.Node(id="n", name="forge")
+    ssh.rpc(node, "sessions")
+    ssh.profile(node)
+    ssh.may_change(node, b"pw")
+    status.spawn(node).wait(timeout=10)
+    assert seen == [
+        "exec wraithdock-node rpc",
+        "exec wraithdock-node config show",
+        "exec sudo -k -S --prompt= true",
+        "exec wraithdock-node desktop --follow",
+    ]
+
+
+def test_exec_leaves_no_shell_behind() -> None:
+    """NODE-22: what the login shell gets runs in the shell's own process."""
+    argv = ssh.node_argv(registry.Node(id="n", name="forge"), "sleep", "30")
+    shell = subprocess.Popen(["sh", "-c", " ".join(argv[argv.index("exec") :])])
+    try:
+        deadline = time.monotonic() + 5
+        while Path(f"/proc/{shell.pid}/cmdline").read_bytes() != b"sleep\x0030\x00":
+            assert time.monotonic() < deadline, "the shell stayed and waits for its command"
+            time.sleep(0.02)
+    finally:
+        shell.kill()
+        shell.wait()
 
 
 def test_each_request_keeps_its_own_output_while_others_run() -> None:

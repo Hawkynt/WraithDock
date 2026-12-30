@@ -117,8 +117,7 @@ def _launch(argv: list[str]) -> Callable[[], bool]:
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    )  # in the service's own session: a helper that a later start ends (CLI-20)
     return lambda: child.poll() is None
 
 

@@ -180,7 +180,7 @@ def test_an_attempt_gives_up_soon_where_nothing_answers() -> None:
 def test_a_busy_registry_while_reconnecting_keeps_the_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """DESK-14, CLI-18: reading the node again fails while another process writes the registry;
+    """DESK-14, CLI-19: reading the node again fails while another process writes the registry;
     that is one more failed attempt, and the window reattaches once the node answers."""
     back = r"printf '\033[?1049hback\n'; sleep 0.2"
     b = Bridge(monkeypatch, [LOST, REFUSED, back], busy=2)

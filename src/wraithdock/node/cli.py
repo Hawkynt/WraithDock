@@ -388,7 +388,7 @@ def rpc(op: str, body: dict[str, object]) -> object:
 
 
 def mirror(argv: Sequence[str] | None = None) -> int:
-    """`wraithdock-mirror`: the remote apps and terminals on the node's own screen too (NODE-20).
+    """`wraithdock-mirror`: the remote apps and terminals on the node's own screen too (NODE-21).
     A program name of its own, as `wraithdock-desktop`: every manager keeps a `wraithdock-node`
     running on the node, and tileWin skips an autostart entry whose program already runs."""
     from wraithdock.common import terminal

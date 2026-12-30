@@ -889,7 +889,7 @@ def test_sessions_list_each_display_once_and_only_this_boots(
 def test_a_tmux_listing_that_hangs_is_no_listing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CLI-18: a tmux that does not answer in time is reported as unknown (`None`), never as
+    """CLI-19: a tmux that does not answer in time is reported as unknown (`None`), never as
     "no sessions", so the client forgets none of its terminals; a tmux without a server
     (it exits non-zero) has no sessions."""
     from wraithdock.node import tools
@@ -906,7 +906,7 @@ def test_a_tmux_listing_that_hangs_is_no_listing(
 
 
 def test_complete_tells_a_hung_tool_from_one_that_failed() -> None:
-    """CLI-18: `tools.complete` gives the exit code and output, or None when the tool is missing
+    """CLI-19: `tools.complete` gives the exit code and output, or None when the tool is missing
     or did not finish in time."""
     from wraithdock.node import tools
 

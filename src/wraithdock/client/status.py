@@ -125,12 +125,11 @@ def spawn(node: registry.Node) -> subprocess.Popen[bytes]:
     from wraithdock.client import ssh
 
     return subprocess.Popen(
-        ssh.ssh_argv(node, "wraithdock-node", "desktop", "--follow"),
+        ssh.node_argv(node, "wraithdock-node", "desktop", "--follow"),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    )  # in the service's own session: a helper that a later start ends if it outlives this one
 
 
 @dataclass

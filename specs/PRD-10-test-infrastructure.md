@@ -33,6 +33,7 @@ A test belongs to the fast tier unless it is marked. Opting out defers a test an
 | TEST-06 | **MUST** ship a secret/leak scanner that checks the journal, process listings, TXT records and image contents for code/token/key patterns generated during the test. |
 | TEST-07 | **MUST** keep a hardware matrix in `docs/compatibility/hardware.md`: machine, firmware, boot result, Wi-Fi, GPU, compositor, tester, date, WraithDock version. |
 | TEST-08 | **MUST** map each README acceptance case to at least one test ID, tracked in `tests/README.md`. |
+| TEST-09 | **MUST** leave no container or network behind, also when the test run is killed: each one carries the process id of the run that made it as a label, a watcher removes it once that process is gone, and a run first removes those of runs that no longer exist. |
 
 ## Acceptance criteria
 

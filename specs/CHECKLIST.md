@@ -104,10 +104,11 @@ Each step has a GitHub issue (linked after its number) and is one or a few PRs t
 - [x] **4.14** [#266](https://github.com/Hawkynt/WraithDock/issues/266) Login certificates last 90 days, renewed after 45. [TRUST-11, TRUST-14]
 - [x] **4.15** [#270](https://github.com/Hawkynt/WraithDock/issues/270) Remote unlock over Wi-Fi: the initramfs joins the networks NetworkManager knows. [IMG-50, AC-9b]
 - [x] **4.16** [#272](https://github.com/Hawkynt/WraithDock/issues/272) The stick boot screens on a PC that is no stick: `wraithdock-stick boot-screens`. [IMG-51]
-- [x] **4.17** [#274](https://github.com/Hawkynt/WraithDock/issues/274) Remote apps and terminals on the node's own screen too: `wraithdock-mirror`. [NODE-20]
+- [x] **4.17** [#274](https://github.com/Hawkynt/WraithDock/issues/274) Remote apps and terminals on the node's own screen too: `wraithdock-mirror`. [NODE-21]
 - [x] **4.18** [#276](https://github.com/Hawkynt/WraithDock/issues/276) New sticks hibernate on the power key and a low battery, lock on lid close and update nightly by default. [IMG-36, IMG-49, IMG-52, PROF-28]
 - [x] **4.19** [#280](https://github.com/Hawkynt/WraithDock/issues/280) A status card opens the process view of its machine; its node is picked in its settings or right-click menu. [DESK-20]
-- [x] **4.20** [#288](https://github.com/Hawkynt/WraithDock/issues/288) Remote terminals survive a busy registry and a busy node: windows stay open, the service keeps running, a hung listing forgets nothing. [CLI-18, DESK-14]
+- [x] **4.20** [#288](https://github.com/Hawkynt/WraithDock/issues/288) Remote terminals survive a busy registry and a busy node: windows stay open, the service keeps running, a hung listing forgets nothing. [CLI-19, DESK-14]
+- [x] **4.21** [#292](https://github.com/Hawkynt/WraithDock/issues/292) Nothing outlives what started it: no helper from an earlier service start, no shell on a node after its SSH session, no second terminal from a listing that failed, no test container after a killed run. [CLI-20, NODE-21, NODE-22, TEST-09]
 
 **Gate 4 (M3):** online/offline icons, meaningful click errors, tmux reattach, two nodes at once, client restart with nothing lost.
 
