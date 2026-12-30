@@ -1,7 +1,7 @@
 # Built at stick creation from upstream's source (PRD-08 PROF-16, PROF-31); upstream ships no
 # PKGBUILD and tags no release, so the commit is pinned. The layout follows its install.sh.
-# The commit is the fork's that adds --serve and --remote (KsmBl/tanksManager#1) until upstream
-# has it: the status widget opens a node's processes with it (PRD-06 DESK-20).
+# The commit is the first with --serve and --remote (KsmBl/tanksManager#1): the status widget opens
+# a node's processes with them (PRD-06 DESK-20).
 pkgname=tanksmanager
 pkgver=1.0.0.r20261223
 pkgrel=1
@@ -13,7 +13,7 @@ license=('GPL-3.0-or-later')
 depends=('python' 'python-gobject' 'python-psutil' 'gtk3' 'hicolor-icon-theme' 'wmctrl')
 makedepends=('git')
 _commit=afa2b83540c62b0cf47be967b1fc2efa181087d2
-source=("tanksManager::git+https://github.com/Hawkynt/tanksManager.git#commit=$_commit")
+source=("tanksManager::git+https://github.com/KsmBl/tanksManager.git#commit=$_commit")
 sha256sums=('SKIP')
 
 package() {
