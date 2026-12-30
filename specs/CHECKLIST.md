@@ -107,6 +107,7 @@ Each step has a GitHub issue (linked after its number) and is one or a few PRs t
 - [x] **4.17** [#274](https://github.com/Hawkynt/WraithDock/issues/274) Remote apps and terminals on the node's own screen too: `wraithdock-mirror`. [NODE-20]
 - [x] **4.18** [#276](https://github.com/Hawkynt/WraithDock/issues/276) New sticks hibernate on the power key and a low battery, lock on lid close and update nightly by default. [IMG-36, IMG-49, IMG-52, PROF-28]
 - [x] **4.19** [#280](https://github.com/Hawkynt/WraithDock/issues/280) A status card opens the process view of its machine; its node is picked in its settings or right-click menu. [DESK-20]
+- [x] **4.20** [#288](https://github.com/Hawkynt/WraithDock/issues/288) Remote terminals survive a busy registry and a busy node: windows stay open, the service keeps running, a hung listing forgets nothing. [CLI-18, DESK-14]
 
 **Gate 4 (M3):** online/offline icons, meaningful click errors, tmux reattach, two nodes at once, client restart with nothing lost.
 

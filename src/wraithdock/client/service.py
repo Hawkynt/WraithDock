@@ -16,7 +16,9 @@ import random
 import re
 import select
 import shutil
+import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -171,11 +173,9 @@ def restore_terminals(reg: registry.Registry, nodes: list[registry.Node]) -> lis
         except (ConnectionError, OSError, RuntimeError):
             continue
         raw = reply.get("tmux")
-        live = {
-            str(t["name"])
-            for t in (raw if isinstance(raw, list) else [])
-            if isinstance(t, dict) and t.get("name")
-        }
+        if not isinstance(raw, list):
+            continue  # CLI-18: the node could not list its sessions; forget none on a guess
+        live = {str(t["name"]) for t in raw if isinstance(t, dict) and t.get("name")}
         for session in wanted:
             if session not in live:
                 attachments.drop_terminal(node.id, session)
@@ -374,12 +374,7 @@ class Service:
         path.chmod(0o600)
         server.listen(8)
         # logind's PrepareForSleep(false) means "resumed": probe everything at once (CLI-07)
-        watcher = subprocess.Popen(
-            ["gdbus", "monitor", "--system", "--dest", "org.freedesktop.login1"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-        )
+        watcher = login_watcher()
         assert watcher.stdout is not None  # noqa: S101 - narrowing: stdout=PIPE
         events = watcher.stdout
         while True:
@@ -389,7 +384,38 @@ class Service:
                 threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
             if events.fileno() in ready and "PrepareForSleep (false" in events.readline():
                 self.network_changed()
-            self.tick(time.monotonic())
+            self.step(time.monotonic())
+
+    def step(self, now: float) -> None:
+        """One probe round. A busy registry or a failing file is tried again on the next
+        round instead of ending the service, and with it every launcher's state (CLI-18)."""
+        try:
+            self.tick(now)
+        except (sqlite3.Error, OSError) as e:
+            print(f"wraithdock: this round failed, the next one tries again: {e}", file=sys.stderr)
+
+
+LOGIN_WATCHER = ["gdbus", "monitor", "--system", "--dest", "org.freedesktop.login1"]
+PR_SET_PDEATHSIG = 1  # prctl(2)
+
+
+def _end_with_parent() -> None:
+    """In the child before exec: SIGTERM when the service ends, however it ends."""
+    import ctypes
+
+    ctypes.CDLL(None, use_errno=True).prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+
+
+def login_watcher(argv: list[str] | None = None) -> subprocess.Popen[str]:
+    """logind's signals as text lines. The unit's KillMode=process keeps relays and ssh masters
+    through a restart; this helper must end with the service, or each start leaves one (CLI-18)."""
+    return subprocess.Popen(
+        argv or LOGIN_WATCHER,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        preexec_fn=_end_with_parent,  # noqa: PLW1509 - only prctl, no locks taken
+    )
 
 
 # -- the terminal bridge (DESK-07..09) -----------------------------------------------------------
@@ -440,7 +466,9 @@ def terminal(
                     attempt = 1 if screen.live else attempt + 1  # it was up: a fresh outage
                     screen.lost()
                     if screen.wait(machine.backoff(attempt, rng)):
-                        node = reg.get(node.id)
+                        # CLI-18: busy (another process writes) or gone: keep what we had
+                        with contextlib.suppress(sqlite3.Error, LookupError):
+                            node = reg.get(node.id)
                         continue
                 screen.close()
                 if track and not screen.cancelled:
