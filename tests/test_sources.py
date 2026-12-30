@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -146,6 +147,20 @@ def test_dkms_modules_must_be_built_for_every_kernel() -> None:
     two = ok + "zfs/2.2.6, 6.12.1-lts, x86_64: built\n"
     assert sources.dkms_failures(two, ["6.12.1-arch1-1", "6.12.1-lts"]) == ["zfs/2.2.6"]
     assert sources.dkms_failures("", ["6.12.1-arch1-1"]) == []
+
+
+def test_bundled_git_sources_come_from_the_project_they_name() -> None:
+    """PROF-31: a bundled PKGBUILD downloads from its `url`, never from somebody's fork."""
+    pkgbuilds = Path(sources.__file__).parent / "pkgbuilds"
+    checked = []
+    for pkgbuild in sorted(pkgbuilds.glob("*/PKGBUILD")):
+        text = pkgbuild.read_text()
+        url = re.search(r"^url='([^']+)'", text, re.MULTILINE)
+        assert url is not None, pkgbuild
+        for repository in re.findall(r"git\+(https://[^\"'#]+)", text):
+            assert repository.removesuffix(".git") == url[1], pkgbuild
+            checked.append(pkgbuild.parent.name)
+    assert {"failbrauwser", "tanksmanager"} <= set(checked)
 
 
 def test_a_pkgbuild_may_live_in_a_subdirectory_or_ship_with_the_stick_tool() -> None:
