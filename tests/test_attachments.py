@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import time
@@ -403,3 +404,76 @@ def test_service_restores_terminals_once_when_online_not_every_probe_tick(
     svc.tick(100.0)
     svc.tick(200.0)  # second online probe 100s later: must not pop closed terminals back up
     assert restored == ["n1"]
+
+
+def test_saving_while_walking_the_nodes_survives_another_process_s_write(tmp_path: Path) -> None:
+    """CLI-18: the service saves a node while it walks all of them. A write by another process
+    (the tray, a terminal) in between must not end that save with "database is locked"."""
+    service_side, other = registry.Registry(tmp_path), registry.Registry(tmp_path)
+    for name, nid in (("alpha", "n1"), ("beta", "n2")):
+        service_side.save(node(name, nid))
+    for n in service_side.nodes():
+        other.save(node("gamma", "n3"))  # committed meanwhile by somebody else
+        n.state = "online"
+        service_side.save(n)
+    assert {n.id: n.state for n in registry.Registry(tmp_path).nodes()}["n2"] == "online"
+
+
+def test_a_hung_session_listing_forgets_no_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CLI-18: a busy node whose tmux listing hung answers `"tmux": null`; the terminals
+    remembered for it stay remembered and none is reopened on a guess."""
+    from wraithdock.client import cli, service, ssh
+
+    reg = registry.Registry()
+    n1 = node("alpha", "n1")
+    n1.state = "online"
+    attachments.want_terminal("n1", "main")
+    monkeypatch.setattr(ssh, "rpc", lambda n, op, *a, **k: {"v": 1, "tmux": None})
+    opened: list[tuple[str, str]] = []
+    monkeypatch.setattr(cli, "open_terminal", lambda n, s: opened.append((n.id, s)))
+    assert service.restore_terminals(reg, [n1]) == []
+    assert opened == []
+    assert attachments.restorable_terminals("n1") == ["main"]
+
+
+def test_a_busy_registry_does_not_end_the_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CLI-18: a probe round that fails on a busy registry is tried again on the next tick."""
+    from wraithdock.client import service
+
+    svc = service.Service()
+    rounds: list[float] = []
+
+    def tick(now: float) -> None:
+        rounds.append(now)
+        if len(rounds) == 1:
+            raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(svc, "tick", tick)
+    svc.step(1.0)
+    svc.step(2.0)
+    assert rounds == [1.0, 2.0]
+
+
+def test_the_login_watcher_ends_with_the_service(tmp_path: Path) -> None:
+    """CLI-18: the service runs with KillMode=process so relays and ssh masters outlive a
+    restart; its logind watcher must not, or every restart leaves one behind."""
+    pid_file = tmp_path / "pid"
+    code = (
+        "import sys; from wraithdock.client import service; "
+        "w = service.login_watcher(['sleep', '60']); "
+        f"open({str(pid_file)!r}, 'w').write(str(w.pid)); sys.exit(0)"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=30)
+    pid = int(pid_file.read_text())
+    deadline = time.monotonic() + 5
+    while _alive(pid):
+        assert time.monotonic() < deadline, "the watcher outlived its service"
+        time.sleep(0.05)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except OSError:
+        return False
+    return state != "Z"

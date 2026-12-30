@@ -45,6 +45,7 @@ States per node: `DISCOVERED → BOUND → CONNECTING → SYNCHRONIZING → ONLI
 | CLI-15 | **MUST** have `bind` accept a QR payload (`--qr-image <file>`, decoded locally with zbar) or a manual code, and show the fingerprint for confirmation before submitting (TRUST-06). |
 | CLI-16 | **MUST** have `doctor` print the versions (ssh, xpra, tmux, avahi), the registry schema, per-node state with the last error, and certificate expiry. Never secrets. |
 | CLI-17 | **MUST** use documented exit codes: 0 ok, 2 usage, 3 node offline, 4 auth, 5 host key, 6 remote error. |
+| CLI-18 | **MUST** keep what the user has open through a busy moment. A registry write waits up to 30 s for another process's; a probe round that still fails is tried again on the next tick, and never ends the client service. The service's own helpers, such as its logind watcher, end with it. A remembered tmux session (CLI-02) is forgotten only when the node's answer lists its sessions and that one is missing: a listing that failed or hung (`"tmux": null`) forgets none. |
 
 ## Acceptance criteria
 

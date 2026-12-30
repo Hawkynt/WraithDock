@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import pty
 import re
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -70,13 +71,17 @@ def test_grey_is_undone_completely() -> None:
 class Bridge:
     """`service.terminal` on a pseudo-terminal of its own, with scripts in ssh's place."""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, scripts: list[str]) -> None:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, scripts: list[str], busy: int = 0) -> None:
         self.master, self.slave = pty.openpty()
+        self.busy = busy  # how many reads of the registry fail as "database is locked"
         self.shown, self.code, self.started = b"", -1, 0
         node = registry.Node(id="n", name="forge", addresses=["192.0.2.7"], client_id="c")
 
         class Reg:
-            def get(self, _id: str) -> registry.Node:
+            def get(_reg, _id: str) -> registry.Node:  # noqa: N805 - the bridge is `self`
+                if self.busy > 0:
+                    self.busy -= 1
+                    raise sqlite3.OperationalError("database is locked")
                 return node
 
         def argv(_node: object, _remote: object, _tty: bool, batch: bool = False) -> list[str]:
@@ -170,3 +175,15 @@ def test_an_attempt_gives_up_soon_where_nothing_answers() -> None:
     node = registry.Node(id="n", name="forge", addresses=["192.0.2.7"], client_id="c")
     argv = cli.ssh_argv_tty(node, ["tmux"], True)
     assert "ConnectTimeout=10" in argv[: argv.index(node.alias)]
+
+
+def test_a_busy_registry_while_reconnecting_keeps_the_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DESK-14, CLI-18: reading the node again fails while another process writes the registry;
+    that is one more failed attempt, and the window reattaches once the node answers."""
+    back = r"printf '\033[?1049hback\n'; sleep 0.2"
+    b = Bridge(monkeypatch, [LOST, REFUSED, back], busy=2)
+    b.until(lambda: b"back" in b.shown)
+    b.thread.join(5)
+    assert not b.thread.is_alive() and b.code == 0 and b.busy == 0

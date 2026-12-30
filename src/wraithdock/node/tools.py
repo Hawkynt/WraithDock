@@ -11,14 +11,23 @@ _stuck: dict[str, subprocess.Popen[str]] = {}  # program -> the one that could n
 
 
 def output(argv: Sequence[str], timeout: float = TOOL_WAIT, must_succeed: bool = False) -> str:
-    """The tool's output, or "" when it is missing or hangs. A tool can block in the kernel where
-    not even SIGKILL ends it (`lspci`, `fastfetch` on a device that does not wake up), so it is
-    left behind rather than waited for, as `subprocess.run` does, and not started again while it
-    is there. It holds none of this process's descriptors: sshd keeps a session open until they
-    are closed, and refuses new ones after ten."""
+    """The tool's output, or "" when it is missing, hangs, or (with must_succeed) fails."""
+    done = complete(argv, timeout)
+    if done is None:
+        return ""
+    code, text = done
+    return "" if must_succeed and code else text
+
+
+def complete(argv: Sequence[str], timeout: float = TOOL_WAIT) -> tuple[int, str] | None:
+    """The tool's exit code and output, or None when it is missing or hangs. A tool can block in
+    the kernel where not even SIGKILL ends it (`lspci`, `fastfetch` on a device that does not
+    wake up), so it is left behind rather than waited for, as `subprocess.run` does, and not
+    started again while it is there. It holds none of this process's descriptors: sshd keeps a
+    session open until they are closed, and refuses new ones after ten."""
     if (old := _stuck.get(argv[0])) is not None:
         if old.poll() is None:
-            return ""
+            return None
         del _stuck[argv[0]]
     try:
         tool = subprocess.Popen(
@@ -26,7 +35,7 @@ def output(argv: Sequence[str], timeout: float = TOOL_WAIT, must_succeed: bool =
             stderr=subprocess.DEVNULL, text=True, errors="replace",
         )  # fmt: skip
     except OSError:
-        return ""
+        return None
     try:
         text = tool.communicate(timeout=timeout)[0]
     except subprocess.TimeoutExpired:
@@ -37,5 +46,5 @@ def output(argv: Sequence[str], timeout: float = TOOL_WAIT, must_succeed: bool =
             tool.wait(KILL_WAIT)
         except subprocess.TimeoutExpired:
             _stuck[argv[0]] = tool
-        return ""
-    return "" if must_succeed and tool.returncode else text
+        return None
+    return tool.returncode, text

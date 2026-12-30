@@ -66,11 +66,18 @@ def sessions(runtime: Path) -> dict[str, Any]:
     fields = ("name", "created", "attached", "activity", "command")
     fmt = "\t".join(f"#{{{f}}}" for f in (*(f"session_{f}" for f in fields[:4]),
                                           "pane_current_command"))  # fmt: skip
-    tmux = [
-        dict(zip(fields, line.split("\t"), strict=True))
-        for line in _run("tmux", "list-sessions", "-F", fmt).splitlines()
-        if line.count("\t") == len(fields) - 1
-    ]
+    # CLI-18: a tmux that hangs is no answer ("tmux": null), so the client forgets none of its
+    # terminals; one that exits non-zero has no server, and so no sessions
+    listed = tools.complete(["tmux", "list-sessions", "-F", fmt], TOOL_WAIT)
+    tmux = (
+        None
+        if listed is None
+        else [
+            dict(zip(fields, line.split("\t"), strict=True))
+            for line in (listed[1] if listed[0] == 0 else "").splitlines()
+            if line.count("\t") == len(fields) - 1
+        ]
+    )
     # `xpra list` names a display once per socket directory and keeps the sockets of earlier
     # boots: one entry per display, live wins, and one that is not live and has no instance file
     # (the runtime directory starts empty on every boot) belongs to no display of this boot (AC-5)

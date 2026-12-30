@@ -70,11 +70,15 @@ class Node:
 JSON_FIELDS = ("addresses", "inventory", "generation", "attachments", "favourites")
 
 
+WRITE_WAIT = 30.0  # s: how long a write waits for another process's
+
+
 class Registry:
     def __init__(self, base: Path | None = None) -> None:
         self.base = base or data_home()
         self.base.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.db = sqlite3.connect(self.base / "registry.db")
+        # CLI-18: a write waits up to 30 s for another process's instead of failing at once
+        self.db = sqlite3.connect(self.base / "registry.db", timeout=WRITE_WAIT)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.migrate()
 
@@ -88,7 +92,10 @@ class Registry:
 
     def nodes(self) -> Iterator[Node]:
         self.db.row_factory = sqlite3.Row
-        for row in self.db.execute("SELECT * FROM nodes ORDER BY name"):
+        # read in full first: a read left open while the caller saves a node turns that save into
+        # "database is locked" as soon as another process has written meanwhile (CLI-18)
+        rows = self.db.execute("SELECT * FROM nodes ORDER BY name").fetchall()
+        for row in rows:
             data = dict(row)
             for k in JSON_FIELDS:
                 data[k] = json.loads(data[k])

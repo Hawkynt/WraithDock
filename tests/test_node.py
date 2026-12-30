@@ -886,6 +886,35 @@ def test_sessions_list_each_display_once_and_only_this_boots(
     assert displays == [{"display": 100, "state": "live", "instance": "i-100"}]
 
 
+def test_a_tmux_listing_that_hangs_is_no_listing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CLI-18: a tmux that does not answer in time is reported as unknown (`None`), never as
+    "no sessions", so the client forgets none of its terminals; a tmux without a server
+    (it exits non-zero) has no sessions."""
+    from wraithdock.node import tools
+
+    monkeypatch.setattr(sessions, "_run", lambda *argv, **_: "")
+    monkeypatch.setattr(tools, "complete", lambda argv, timeout=0.0: None)
+    assert sessions.sessions(tmp_path)["tmux"] is None
+    monkeypatch.setattr(tools, "complete", lambda argv, timeout=0.0: (1, ""))
+    assert sessions.sessions(tmp_path)["tmux"] == []
+    monkeypatch.setattr(tools, "complete", lambda argv, timeout=0.0: (0, "main\t1\t1\t2\tfish\n"))
+    assert sessions.sessions(tmp_path)["tmux"] == [
+        {"name": "main", "created": "1", "attached": "1", "activity": "2", "command": "fish"}
+    ]
+
+
+def test_complete_tells_a_hung_tool_from_one_that_failed() -> None:
+    """CLI-18: `tools.complete` gives the exit code and output, or None when the tool is missing
+    or did not finish in time."""
+    from wraithdock.node import tools
+
+    assert tools.complete(["sh", "-c", "echo hi; exit 3"], 5) == (3, "hi\n")
+    assert tools.complete(["sleep", "5"], 0.2) is None
+    assert tools.complete(["/nonexistent/tool"], 1) is None
+
+
 def test_a_gui_app_keeps_its_own_options() -> None:
     """NODE-11: the app's argv goes after `--`, so `xpra control` takes none of it as its own."""
     argv = sessions.gui_argv(100, ["xfce4-terminal", "--title=wd", "-x", "sh", "-c", "a; b"])
