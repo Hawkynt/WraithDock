@@ -207,3 +207,39 @@ def test_an_online_node_is_mounted_so_file_managers_list_it_at_once() -> None:
     mounts.sync([forge], enabled=False, now=65.0)
     assert ["gio", "mount", "-u", "-f", "--", "sftp://wd-forge/"] in gio.started
     assert not any(a[2] == "--" for a in gio.started)  # switched off: nothing mounted
+
+
+def test_a_probe_or_a_short_absence_leaves_an_open_file_its_mount() -> None:
+    """DESK-21: the forced unmount cuts every open file off, so a routine probe or one missed
+    probe never starts it; a node that stays away for a minute loses its mount."""
+    gio = Gio("Mount(0): wd-forge -> sftp://wd-forge/\n")
+    mounts = files.Mounts(listed=gio.listed, launch=gio.launch)
+    unmount = ["gio", "mount", "-u", "-f", "--", "sftp://wd-forge/"]
+
+    def sync(state: str, now: float) -> list[list[str]]:
+        gio.started.clear()
+        mounts.sync([replace(node(), state=state)], enabled=True, now=now)
+        return list(gio.started)
+
+    assert sync("online", 0.0) == []
+    assert sync("probing", 1.0) == []
+    assert sync("probing", 500.0) == []  # however long the probe takes
+    assert sync("offline", 501.0) == []
+    assert sync("probing", 530.0) == []
+    assert sync("offline", 560.0) == []
+    assert sync("online", 560.5) == []  # back in time: the minute starts over
+    assert sync("offline", 562.0) == []
+    assert sync("probing", 600.0) == []  # a retry does not start it over
+    assert sync("offline", 621.0) == []
+    assert sync("offline", 622.0) == [unmount]
+    assert sync("online", 623.0) == []
+    assert sync("disconnected", 624.0) == [unmount]  # the user's own choice: at once
+
+
+def test_a_node_being_probed_is_not_mounted_before_it_answers() -> None:
+    """DESK-21: only an online node gets a mount."""
+    gio = Gio()
+    mounts = files.Mounts(listed=gio.listed, launch=gio.launch)
+    mounts.sync([replace(node(), state="probing")], enabled=True, now=0.0)
+    mounts.sync([replace(node(), state="offline")], enabled=True, now=1.0)
+    assert gio.started == []
