@@ -91,6 +91,8 @@ def open_files(node: registry.Node, run: Run = subprocess.run) -> str:
 
 MOUNTED = re.compile(r"-> sftp://(wd-[a-z0-9-]+)/", re.M)  # the aliases are ours (ssh_config)
 RETRY_S = 60.0  # a mount that failed is tried again after this long, not on every tick
+AWAY_S = 60.0  # offline for this long before the forced unmount, which cuts every open file off
+UNDECIDED = ("unknown", "probing")  # states that say nothing yet about whether the node is away
 
 
 def _listed() -> str:
@@ -122,9 +124,10 @@ def _launch(argv: list[str]) -> Callable[[], bool]:
 
 class Mounts:
     """While a node is online its home is mounted, so a file manager that lists mounts but no
-    network bookmarks (failBrauwser) shows it at once (DESK-21); offline, unbound or switched
-    off, the mount goes, so nothing hangs on a node that is away. gio runs in the background:
-    the service's tick never waits on a node."""
+    network bookmarks (failBrauwser) shows it at once (DESK-21); disconnected, unbound or
+    switched off, or offline for AWAY_S, the mount goes, so nothing hangs on a node that is away.
+    A probe under way or a short absence leaves it alone. gio runs in the background: the
+    service's tick never waits on a node."""
 
     def __init__(
         self,
@@ -135,15 +138,23 @@ class Mounts:
         self.launch = launch
         self.busy: dict[str, Callable[[], bool]] = {}
         self.tried: dict[str, float] = {}
+        self.away: dict[str, float] = {}  # offline since
 
     def sync(self, nodes: Iterable[registry.Node], enabled: bool, now: float) -> None:
-        want = {
-            n.alias: location(n)
-            for n in nodes
-            if enabled and n.bound and n.state == "online" and registry.SAFE_NAME.match(n.name)
-        }
+        want: dict[str, str] = {}
+        keep: set[str] = set()  # not mounted now, but not unmounted either
+        for n in nodes:
+            if not (enabled and n.bound and registry.SAFE_NAME.match(n.name)):
+                continue
+            if n.state == "online":
+                want[n.alias] = location(n)
+                self.away.pop(n.alias, None)
+            elif n.state in UNDECIDED or (
+                n.state == "offline" and now - self.away.setdefault(n.alias, now) < AWAY_S
+            ):
+                keep.add(n.alias)
         mounted = set(MOUNTED.findall(self.listed()))
-        for alias in sorted(mounted - want.keys()):
+        for alias in sorted(mounted - want.keys() - keep):
             self.start(alias, ["gio", "mount", "-u", "-f", "--", f"sftp://{alias}/"])
         for alias in sorted(want.keys() - mounted):
             waited = now - self.tried.get(alias, -RETRY_S) >= RETRY_S
