@@ -2,7 +2,9 @@
  * desktop card of the given size into a PNG; prints the colour of one pixel. The card's options
  * come from HARNESS_OPTIONS ("mode=compact;source=all"); HARNESS_CLICKS left clicks follow the
  * draw, at HARNESS_CLICK_AT ("x y" on the card, default 10 10), as on the card; the commands the
- * widget gives tileWin go to the file HARNESS_COMMANDS, a line each. */
+ * widget gives tileWin go to the file HARNESS_COMMANDS, a line each. With HARNESS_MENU set the
+ * card's own right-click entries go to stderr ("menu\tlabel\tid\tchecked"), after choosing the
+ * entry HARNESS_MENU_CHOOSE when it is set, as tileWin's menu does. */
 #include <cairo.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -65,6 +67,25 @@ void tw_widget_command(struct tw_widget *w, const char *command) {
 	}
 }
 
+#if TW_WIDGET_API >= 2
+void tw_menu_add(struct tw_menu *menu, const char *label, int id, bool checked) {
+	(void)menu;
+	fprintf(stderr, "menu\t%s\t%d\t%d\n", label, id, checked ? 1 : 0);
+}
+void tw_menu_separator(struct tw_menu *menu) { (void)menu; fprintf(stderr, "menu\t-\n"); }
+
+static void menu(void *state) {
+	const char *choose = getenv("HARNESS_MENU_CHOOSE");
+	if (!tw_widget_class.menu) {
+		return;
+	}
+	if (choose && tw_widget_class.menu_chosen) {
+		tw_widget_class.menu_chosen(NULL, state, atoi(choose));
+	}
+	tw_widget_class.menu(NULL, state, NULL);
+}
+#endif
+
 int main(int argc, char **argv) {
 	if (argc != 6) {
 		fprintf(stderr, "usage: harness out.png width height x y\n");
@@ -94,6 +115,11 @@ int main(int argc, char **argv) {
 		cairo_paint(cr);
 		tw_widget_class.draw(NULL, state, cr, width, height);
 	}
+#if TW_WIDGET_API >= 2
+	if (getenv("HARNESS_MENU")) {
+		menu(state);
+	}
+#endif
 	cairo_surface_flush(surface);
 	unsigned char *data = cairo_image_surface_get_data(surface);
 	uint32_t pixel = *(uint32_t *)(data + y * cairo_image_surface_get_stride(surface) + x * 4);

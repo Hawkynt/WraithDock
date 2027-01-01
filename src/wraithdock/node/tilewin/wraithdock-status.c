@@ -980,15 +980,8 @@ static void menu_chosen(struct tw_widget *w, void *state, int id) {
 	st->fixed = 1;
 	char path[512];
 	picked_path(w, path, sizeof(path));
-	char *slash = strrchr(path, '/');
-	if (slash) { /* ~/.config/wraithdock/widgets */
-		*slash = 0;
-		char *up = strrchr(path, '/');
-		if (up) {
-			*up = 0;
-			mkdir(path, 0755);
-			*up = '/';
-		}
+	for (char *slash = strchr(path + 1, '/'); slash; slash = strchr(slash + 1, '/')) {
+		*slash = 0; /* each folder of ~/.config/wraithdock/widgets, the ones there already too */
 		mkdir(path, 0755);
 		*slash = '/';
 	}
