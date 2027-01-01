@@ -29,7 +29,7 @@ def _toolchain() -> list[str]:
 
 @pytest.fixture(scope="module")
 def harness(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The widget and a stand-in for the taskbar, with tileWin's own header (v1.14)."""
+    """The widget and a stand-in for the taskbar, with tileWin's own header (API 2)."""
     cc, *cairo = _toolchain()
     out = tmp_path_factory.mktemp("widget") / "harness"
     widget = ROOT / "src/wraithdock/node/tilewin/wraithdock-status.c"
@@ -137,6 +137,31 @@ def test_a_card_keeps_the_machine_picked_for_it(harness: Path, tmp_path: Path) -
     picked.write_text("../../etc\n")  # not a machine's name: ignored
     head = _draw(harness, tmp_path, tmp_path / "bad.png", (250, 20), "source=anvil")
     assert head[1] > head[0]
+
+
+def _menu(harness: Path, runtime: Path, options: str = "", choose: int | None = None) -> list[str]:
+    """The card's own right-click entries, "label id checked" each, after choosing one."""
+    env = {**os.environ, "XDG_RUNTIME_DIR": str(runtime), "HARNESS_OPTIONS": options,
+           "HOME": str(runtime), "HARNESS_MENU": "1"}  # fmt: skip
+    if choose is not None:
+        env["HARNESS_MENU_CHOOSE"] = str(choose)
+    done = subprocess.run([str(harness), str(runtime / "m.png"), "500", "600", "250", "20"],
+                          env=env, capture_output=True, text=True, check=True)  # fmt: skip
+    return [line.removeprefix("menu\t") for line in done.stderr.splitlines()
+            if line.startswith("menu\t")]  # fmt: skip
+
+
+def test_the_right_click_menu_picks_the_machine_of_a_card(harness: Path, tmp_path: Path) -> None:
+    """DESK-20, tileWin widget API 2: every machine listed, the one shown ticked; a choice stays."""
+    _node_status(tmp_path, "anvil", True)
+    _node_status(tmp_path, "forge", False)
+    assert _menu(harness, tmp_path, "source=anvil") == ["anvil\t0\t1", "forge\t1\t0"]
+    after = _menu(harness, tmp_path, "source=anvil", choose=1)
+    assert after == ["anvil\t0\t0", "forge\t1\t1"]
+    picked = tmp_path / ".config/wraithdock/widgets/wraithdock-status"
+    assert picked.read_text() == "forge\n"
+    assert _menu(harness, tmp_path, "source=anvil") == ["anvil\t0\t0", "forge\t1\t1"]
+    assert _menu(harness, tmp_path, "mode=compact;source=all") == []  # it shows them all
 
 
 def test_a_click_on_the_compact_card_opens_the_machine_under_it(
